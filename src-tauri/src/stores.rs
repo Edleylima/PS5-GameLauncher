@@ -49,6 +49,20 @@ fn taskkill(image: &str, force: bool) -> bool {
     }
 }
 
+fn process_running(image: &str) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("IMAGENAME eq {image}"), "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .to_ascii_lowercase()
+                .contains(&image.to_ascii_lowercase())
+        })
+}
+
 fn steam_exe() -> Option<String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     RegKey::predef(HKEY_CURRENT_USER)
@@ -63,12 +77,15 @@ fn steam_exe() -> Option<String> {
 pub async fn close_stores() -> Value {
     tauri::async_runtime::spawn_blocking(|| {
         // Steam first, the graceful way, as in the .bat ("%STEAM_EXE%"
-        // -shutdown). It is only started, not waited on, so a Steam dialog
-        // cannot hold up closing the other stores. Without the registry
-        // entry, taskkill without /F is the fallback the .bat used.
+        // -shutdown), but only when Steam is already running: with Steam
+        // closed, that command starts it instead of closing anything. It is
+        // only started, not waited on, so a Steam dialog cannot hold up
+        // closing the other stores. Without the registry entry, taskkill
+        // without /F is the fallback the .bat used.
+        let steam_running = process_running("steam.exe");
         let steam = steam_exe();
         let steam_asked = match &steam {
-            Some(exe) => Command::new(exe)
+            Some(exe) if steam_running => Command::new(exe)
                 .arg("-shutdown")
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::null())
@@ -76,10 +93,10 @@ pub async fn close_stores() -> Value {
                 .stderr(Stdio::null())
                 .spawn()
                 .is_ok(),
-            None => false,
+            _ => false,
         };
         for image in GRACEFUL {
-            if image == "steam.exe" && steam_asked {
+            if image == "steam.exe" && (steam_asked || !steam_running) {
                 continue;
             }
             taskkill(image, false);
