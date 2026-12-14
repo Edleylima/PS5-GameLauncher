@@ -817,10 +817,15 @@ fn items(app: &AppHandle) -> Vec<Value> {
             since,
             json!({
                 "appid": a.appid,
+                "source": "steam",
                 "gameId": game.as_ref().map(|g| g["id"].clone()).unwrap_or(Value::Null),
                 "name": game.as_ref().map(|g| g["name"].clone()).unwrap_or(json!(a.name)),
                 "status": status,
                 "phase": phase,
+                // Not fully installed yet: this download is the install
+                // itself, so cancelling it removes the partial game
+                // (the interface confirms first).
+                "install": a.flags & INSTALLED == 0,
                 "total": total,
                 "done": done.min(total),
                 "stageTotal": stage_total,
@@ -1112,6 +1117,120 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
     .await;
     d(app).restarting_steam.store(false, Ordering::SeqCst);
     r
+}
+
+/// Pause or cancel a Steam download from the launcher. Steam has no
+/// protocol URL for either, so this goes the same way starting an update
+/// does: Steam closes, the manifest's StateFlags are marked, and Steam
+/// starts again in the tray if it was running. Pausing sets Update
+/// Paused (the download resumes from the Downloads screen). Cancelling
+/// an update just clears the started/paused marks — the game and what
+/// already downloaded stay. Cancelling an install removes the manifest
+/// and the partial download (steamapps\downloading, temp and the game's
+/// folder in common), like Steam's own uninstall; the interface asks
+/// for confirmation before calling this.
+pub async fn control(app: &AppHandle, appid: &str, what: &str) -> Result<Value, String> {
+    let appid = appid.to_string();
+    if steam_path(app).is_none() || !valid_appid(&appid) || !matches!(what, "pause" | "cancel") {
+        return Err("That download can't be changed here.".into());
+    }
+    if !launcher(app).monitor.is_empty() {
+        return Err("Close the game first: Steam restarts in the background to pause or cancel downloads.".into());
+    }
+    {
+        let a = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || refresh_manifests(&a)).await;
+    }
+    let found = d(app).inner.lock().unwrap().apps.iter().find(|x| x.appid == appid).cloned();
+    let Some(a) = found else {
+        // Asked for, but Steam hasn't written a manifest yet (its install
+        // dialog is still open): dropping the request is all there is.
+        let mut i = d(app).inner.lock().unwrap();
+        i.requests.remove(&appid);
+        i.installs.retain(|(x, _)| *x != appid);
+        drop(i);
+        publish(app, true);
+        return Ok(json!(true));
+    };
+    let _one = d(app).restart_queue.lock().await;
+    let was_running = steam_process();
+    d(app).restarting_steam.store(was_running, Ordering::SeqCst);
+    publish(app, true);
+    let cancel_install = what == "cancel" && a.flags & INSTALLED == 0;
+    let r: Result<(), String> = async {
+        stop_steam(app).await?; // Steam writes its manifests as it closes: change them after
+        if cancel_install {
+            let lib = Path::new(&a.file).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            let installdir = fs::read_to_string(&a.file).ok().map(|t| vdf::parse(&t)).and_then(|r| vdf::get_ci(&r, &["AppState"]).and_then(|s| vdf::str_ci(s, &["installdir"])).map(str::to_string)).unwrap_or_default();
+            let common = crate::util::join(&[&lib, "common"]);
+            // Only ever a folder inside steamapps\common, never common itself.
+            let dir = if installdir.is_empty() { None } else { Some(crate::util::resolve(&crate::util::join(&[&common, &installdir]))) };
+            let inside = dir.as_ref().is_some_and(|x| x.to_lowercase().starts_with(&format!("{}\\", common.to_lowercase())));
+            let mut paths = vec![
+                a.file.clone(),
+                crate::util::join(&[&lib, "downloading", &appid]),
+                crate::util::join(&[&lib, "temp", &appid]),
+            ];
+            if inside {
+                if let Some(x) = dir {
+                    paths.push(x);
+                }
+            }
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                for p in paths {
+                    let path = Path::new(&p);
+                    for _ in 0..4 {
+                        let r = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+                        if r.is_ok() || !path.exists() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            })
+            .await;
+            if Path::new(&a.file).exists() {
+                return Err("Steam's files for this download couldn't be removed.".into());
+            }
+        } else {
+            let text = fs::read_to_string(&a.file).map_err(|e| e.to_string())?;
+            static FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"("StateFlags"\s+")(\d+)(")"#).unwrap());
+            let Some(m) = FLAGS.captures(&text) else { return Err("That download can't be changed here.".into()) };
+            let old: u32 = m[2].parse().unwrap_or(0);
+            let flags = if what == "pause" {
+                (old & !UPDATE_RUNNING) | UPDATE_REQUIRED | UPDATE_STARTED | UPDATE_PAUSED
+            } else {
+                // Cancel an update: back to "update available", files kept.
+                (old & !(UPDATE_RUNNING | UPDATE_STARTED | UPDATE_PAUSED)) | UPDATE_REQUIRED
+            };
+            if flags != old {
+                let whole = m.get(0).unwrap();
+                let new_text = format!("{}{}{}{}{}", &text[..whole.start()], &m[1], flags, &m[3], &text[whole.end()..]);
+                crate::util::atomic_write(Path::new(&a.file), new_text)?;
+            }
+        }
+        if was_running {
+            start_steam(app).await?;
+        }
+        Ok(())
+    }
+    .await;
+    d(app).restarting_steam.store(false, Ordering::SeqCst);
+    {
+        let mut i = d(app).inner.lock().unwrap();
+        i.requests.remove(&appid);
+        i.waiting_steam.remove(&appid);
+        if what == "cancel" {
+            i.installs.retain(|(x, _)| *x != appid);
+            i.live.remove(&appid);
+        }
+    }
+    let a2 = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || read_all_manifests(&a2)).await;
+    publish(app, true);
+    schedule(app);
+    r?;
+    Ok(json!(true))
 }
 
 /// Install a game the user owns: Steam's install dialog opens (in front of the

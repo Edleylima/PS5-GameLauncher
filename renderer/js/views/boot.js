@@ -154,7 +154,9 @@ function bootLogoSvg(cls, id) {
  */
 function bootBackdrop() {
   const sparks = h('div', { class: 'cb-sparks' });
-  for (let i = 0; i < 34; i++) {
+  // 20 sparks, not 34: on the RX 580 + Xeon the opening ran at a low fps,
+  // and every spark is its own animated layer over the gold field.
+  for (let i = 0; i < 20; i++) {
     // A fixed spread (golden angle) so every start looks the same and the
     // sparks ring the mark instead of clustering: born near the centre,
     // travelling out along their angle and rising as they fade.

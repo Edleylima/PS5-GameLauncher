@@ -2193,16 +2193,32 @@ html.font-sst .gh-name {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* Dimmed like Most Played's art, so the black shade below can keep the
+     text readable over a bright cover (Valhalla's white sky ate the
+     title) while the game still shows through. */
+  opacity: 0.55;
 }
 
+/* The same black shade as Most Played (.ex-most-shade), plus a darker
+   left side where the text sits: "What's New" and the offer tag stay
+   legible whatever the cover's colours are. */
 .ex-news-shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(4, 18, 60, 0.25) 0%, rgba(4, 18, 60, 0.05) 38%, rgba(3, 12, 44, 0.88) 78%, rgba(3, 10, 38, 0.96) 100%);
+  background:
+    linear-gradient(90deg, rgba(5, 8, 18, 0.55) 0%, rgba(5, 8, 18, 0.18) 55%, rgba(5, 8, 18, 0) 100%),
+    linear-gradient(180deg, rgba(5, 8, 18, 0.62) 0%, rgba(5, 8, 18, 0.42) 42%, rgba(5, 8, 18, 0.88) 100%);
 }
 
 .ex-news > :not(.ex-news-glow):not(.ex-news-art):not(.ex-news-shade) {
   position: relative;
+}
+
+.ex-news .ex-title,
+.ex-news-game,
+.ex-news-price,
+.ex-news-more {
+  text-shadow: 0 0.2rem 0.9rem rgba(0, 0, 0, 0.75);
 }
 
 .ex-news-tag {
@@ -2212,6 +2228,7 @@ html.font-sst .gh-name {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #9fd8ff;
+  text-shadow: 0 0.2rem 0.9rem rgba(0, 0, 0, 0.85);
 }
 
 .ex-news-game {
@@ -2307,18 +2324,34 @@ html.font-sst .gh-name {
   white-space: nowrap;
 }
 
-/* Downloads */
+/* Downloads: one row tall, so head, name, bar, info and hint all have
+   to fit without pushing each other out of the card. */
 .ex-downloads {
   flex-direction: column;
   justify-content: center;
-  gap: 1rem;
+  gap: 0.55rem;
 }
 
 .ex-dl-name {
-  font-size: 2.2rem;
+  font-size: 2rem;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ex-dl-info {
+  font-size: 1.7rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ex-dl-hint {
+  font-size: 1.55rem;
+  line-height: 1.2;
+  opacity: 0.75;
 }
 
 /* These buttons grow when focused, and the ring grows with them (it is drawn

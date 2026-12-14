@@ -2,8 +2,9 @@
 // its theme fades in behind its hub, and fades out once it isn't. The main
 // process finds and downloads it (main/thememusic.js, YouTube with yt-dlp),
 // sound.js plays it. It stays quiet while another app plays media, a game
-// runs or starts, or the launcher is in the background; the menu music waits
-// while it plays.
+// runs, or the launcher is in the background — but it keeps playing over
+// the "Starting…" screen until the game's window is actually on screen;
+// the menu music waits while it plays.
 
 import { api, state, on, emit } from './state.js';
 import { playTheme, stopTheme, pauseTheme, setThemeVolume, setThemeLostHandler } from './sound.js';
@@ -201,7 +202,13 @@ export function themeChanged(id) {
   update(300);
 }
 
-/** A game is starting: the music fades out (and stays off while it runs). */
+/**
+ * The game's window is on screen: the music fades out and stays held
+ * while it runs. The hold releases itself once the launcher is back in
+ * front with no game running (see the window/running listeners below),
+ * so the music returns on its own; themeHold(false) is the manual
+ * release for a start that never got that far.
+ */
 export function themeHold(on) {
   held = !!on;
   update();
@@ -234,10 +241,15 @@ on('settings', (k) => {
   if (k === 'themeMusicVolume' || k === null) setThemeVolume(volume());
   update();
 });
-on('window', () => update());
-on('running', () => update());
-on('sleep', (asleep) => {
+/** Back in front with nothing running: a launch hold has done its job. */
+function releaseHold() {
+  if (held && state.window.focused !== false && !state.asleep && state.running.size === 0) held = false;
   update();
+}
+on('window', releaseHold);
+on('running', releaseHold);
+on('sleep', (asleep) => {
+  releaseHold();
   clearTimeout(sleepEvictTimer);
   sleepEvictTimer = 0;
   // Release cached audio blobs while gaming; files stay cached on disk.

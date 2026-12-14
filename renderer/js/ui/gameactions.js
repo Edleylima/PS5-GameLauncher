@@ -446,7 +446,11 @@ ${t('You’ll lose any unsaved progress.')}`,
   }
   launching = true;
   sfx.launch();
-  themeHold(true);
+  // The music keeps playing over the "Starting…" screen: it only stops
+  // once the game's window is actually on screen (themeHold below), or
+  // the launcher minimizes/sleeps behind it. Backing out or a failed
+  // start never cuts it at all.
+  let shownGame = false;
   const app = document.getElementById('app');
   // The PS5's ripple draws the game's picture (under the page, which fades
   // above it), then its slow zoom; this overlay only adds the shade, the logo
@@ -511,7 +515,13 @@ ${t('You’ll lose any unsaved progress.')}`,
       timeout = setTimeout(() => resolve('timeout'), 120000);
     });
     const how = await Promise.race([shown.promise.then(() => 'shown'), dismissed.then(() => 'back'), expired]);
-    if (how !== 'shown') api.launchCancel().catch(() => {});
+    if (how === 'shown') {
+      // The game is on screen now: the music fades out and stays held
+      // until the launcher is back in front with no game running
+      // (thememusic.js releases the hold then).
+      shownGame = true;
+      themeHold(true);
+    } else api.launchCancel().catch(() => {});
   } catch (err) {
     sfx.error();
     pushNotification({ error: true, title: t("Can't start {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'game', template: 'A', gameId: game.id });
@@ -524,7 +534,9 @@ ${t('You’ll lose any unsaved progress.')}`,
     ended = true;
     rippleOut(rip, 700);
     launching = false;
-    themeHold(false);
+    // Shown: keep the hold (released on return). Anything else: the
+    // music was never cut, and this just makes sure no hold lingers.
+    if (!shownGame) themeHold(false);
   }
 }
 

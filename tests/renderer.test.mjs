@@ -407,3 +407,16 @@ test('What\'s New keeps 30 big non-indie deals in Steam order', async () => {
   assert.equal(kept.length, 30);
   assert.deepEqual(kept.slice(0, 3).map((it) => it.appid), [1, 100, 101]);
 });
+
+test('download info line carries %, size, speed and time left', async () => {
+  const { infoLine } = await import('../renderer/js/ui/downloads.js');
+  const d = { status: 'downloading', total: 150 * 1024 ** 3, done: 63 * 1024 ** 3, speed: 10625000, eta: 8820 };
+  const line = infoLine(d);
+  assert.match(line, /^42% · /);
+  assert.match(line, /63 GB\/150 GB/);
+  assert.match(line, /85\.0 Mb\/s/);
+  assert.match(line, /2 h 27 min/);
+  // Parts a source doesn't report are left out, not shown as zeroes.
+  assert.equal(infoLine({ status: 'queued', total: 0, done: 0, speed: 0, eta: null }), '');
+  assert.equal(infoLine(null), '');
+});

@@ -1033,17 +1033,28 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             let g = steam_game(&app, &arg(&args, 0))?;
             steamdownloads::install_info(&app, &crate::util::js_str(&g["steamAppId"])).await
         }
-        // Pause, resume or cancel an Epic download running through Legendary (appid "legendary:<app>"),
-        // or an Xbox game in the Microsoft Store's install queue ("xbox:<Store ID>").
+        // Pause, resume or cancel a download: an Epic one running through
+        // Legendary (appid "legendary:<app>"), an Xbox game in the Microsoft
+        // Store's install queue ("xbox:<Store ID>"), or a Steam one (its
+        // numeric appid; pause/cancel go through its manifest, see
+        // steamdownloads::control). An Epic Games Launcher download
+        // ("epic:<app>") can't be changed from outside: the interface
+        // opens Epic instead.
         "downloads:control" => {
             let appid = s_or_empty(&arg(&args, 0));
             if let Some(product) = appid.strip_prefix("xbox:") {
                 crate::xboxinstalls::control(&app, product, &s_or_empty(&arg(&args, 1))).await?;
                 return Ok(steamdownloads::public_state(&app));
             }
-            let Some(app_name) = appid.strip_prefix("legendary:") else { return Err("That download can't be changed here.".into()) };
-            crate::legendary::control(&app, app_name, &s_or_empty(&arg(&args, 1)))?;
-            Ok(steamdownloads::public_state(&app))
+            if let Some(app_name) = appid.strip_prefix("legendary:") {
+                crate::legendary::control(&app, app_name, &s_or_empty(&arg(&args, 1)))?;
+                return Ok(steamdownloads::public_state(&app));
+            }
+            if !appid.is_empty() && appid.chars().all(|c| c.is_ascii_digit()) {
+                steamdownloads::control(&app, &appid, &s_or_empty(&arg(&args, 1))).await?;
+                return Ok(steamdownloads::public_state(&app));
+            }
+            Err("That download can't be changed here.".into())
         }
         "downloads:openSteam" => {
             winapi::open_external("steam://open/downloads");

@@ -19,7 +19,7 @@ import { mouseActive, connectedPads } from '../input.js';
 import { glyph } from './glyphs.js';
 import { tileArt } from './tiles.js';
 import { fillPicture } from './pictures.js';
-import { progressOf } from './downloads.js';
+import { progressOf, infoLine, statusText } from './downloads.js';
 import { loadStorage, fmtSize, driveName } from '../views/storage.js';
 import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { update } from '../updates.js';
@@ -693,8 +693,12 @@ export class ExploreHub {
     const list = activeDownloads();
     const d = list[0];
     const p = d ? Math.floor(progressOf(d) * 100) : 0;
+    // More than a bare %: status, downloaded/total, speed and time left
+    // (whatever the store reports), then how to pause or cancel it.
+    const info = d ? infoLine(d) || statusText(d) : '';
+    const more = list.length > 1 ? t('{n} downloads', { n: list.length }) : '';
     return `<span class="ex-head">${icon('download')}<span>${escapeHtml(t('Downloads'))}</span></span>
-      ${d ? `<span class="ex-dl-name">${escapeHtml(d.name || '')}</span><span class="ex-bar"><i style="width:${Math.max(1, p)}%"></i></span><span class="ex-dim">${escapeHtml(list.length > 1 ? t('{n} downloads · {p}%', { n: list.length, p }) : `${p}%`)}</span>` : `<span class="ex-dim">${escapeHtml(t('No downloads'))}</span>`}`;
+      ${d ? `<span class="ex-dl-name">${escapeHtml(d.name || '')}</span><span class="ex-bar"><i style="width:${Math.max(1, p)}%"></i></span><span class="ex-dim ex-dl-info">${escapeHtml(info)}</span><span class="ex-dim ex-dl-hint">${escapeHtml([more, t('Open to pause or cancel')].filter(Boolean).join(' · '))}</span>` : `<span class="ex-dim">${escapeHtml(t('No downloads'))}</span>`}`;
   }
 
   buildPc() {

@@ -11,7 +11,7 @@ import { FocusList } from '../ui/overlay.js';
 import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
 import { renderHints } from '../ui/glyphs.js';
 import { tileArt } from '../ui/tiles.js';
-import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing } from '../ui/downloads.js';
+import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing, controlDownload } from '../ui/downloads.js';
 import { t } from '../i18n.js';
 
 const SECTIONS = [
@@ -141,7 +141,10 @@ export class DownloadsView {
       if (!d) continue;
       const active = d.status === 'downloading' || d.status === 'installing';
       row.querySelector('.dl-state').textContent = statusText(d);
-      row.querySelector('.dl-size').textContent = d.status === 'error' ? '' : sizeLine(d);
+      // Progress %, downloaded/total and time left on one line; the
+      // speed has its own line under it.
+      const pct = d.total > 0 && d.status !== 'error' ? `${Math.floor(progressOf(d) * 100)}%` : '';
+      row.querySelector('.dl-size').textContent = [pct, d.status === 'error' ? '' : sizeLine(d)].filter(Boolean).join(' · ');
       const sub = d.status === 'downloading' && d.speed ? t('Download speed') : d.status === 'installing' && !d.install ? t('Installing the update') : '';
       const speed = d.status === 'downloading' ? fmtSpeed(d.speed) : '';
       row.querySelector('.dl-sub').textContent = sub;
@@ -191,21 +194,46 @@ export class DownloadsView {
 
   async rowMenu(d, anchor) {
     const g = d.gameId ? findGame(d.gameId) : null;
+    // Who owns the download decides what the launcher can do with it:
+    // Steam (through its manifest), Legendary and the Microsoft Store
+    // are the launcher's to pause or cancel; an Epic Games Launcher
+    // download can't be touched from outside, so that one opens Epic.
+    const epicLauncher = d.source === 'epic' && !d.legendary;
+    const controllable = !epicLauncher;
+    const busy = ['downloading', 'installing', 'queued', 'starting'].includes(d.status);
     await optionsMenu({
       title: d.name,
       anchor,
       items: [
         d.status === 'paused' || d.status === 'error' ? { label: d.status === 'error' ? 'Try Again' : 'Resume', icon: 'download', run: () => g && startUpdate(g) } : null,
-        // Running through Legendary (src-tauri/src/legendary.rs) or the Microsoft Store's
-        // install service (xboxinstalls.rs): the launcher's own to pause or cancel.
-        (d.legendary || d.xbox) && (d.status === 'downloading' || d.status === 'queued') ? { label: 'Pause', icon: 'pause', run: () => api.downloadsControl(d.appid, 'pause') } : null,
-        (d.legendary || d.xbox) && d.status !== 'available'
+        controllable && busy ? { label: 'Pause', icon: 'pause', run: () => controlDownload(d, 'pause') } : null,
+        controllable && d.status !== 'available'
           ? {
               label: d.install ? 'Cancel Download' : 'Cancel Update',
               icon: 'close',
               run: async () => {
-                if (d.install && !(await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true }))) return;
-                api.downloadsControl(d.appid, 'cancel');
+                // Cancelling an install deletes the partial download, so
+                // it always asks first; cancelling an update keeps the
+                // game and what already downloaded.
+                const ok = d.install
+                  ? await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true })
+                  : await confirmDialog({ title: t('Cancel the update of {name}?', { name: d.name }), message: 'The game stays installed. The update can be downloaded again later.', confirmLabel: 'Cancel Update', cancelLabel: 'Keep Downloading' });
+                if (ok) controlDownload(d, 'cancel');
+              },
+            }
+          : null,
+        epicLauncher && busy
+          ? {
+              label: 'Pause or Cancel in Epic',
+              icon: 'external',
+              run: async () => {
+                const ok = await confirmDialog({
+                  title: t('Pause or cancel in Epic'),
+                  message: 'Epic downloads can only be paused or cancelled in the Epic Games Launcher itself. Open it now?',
+                  confirmLabel: 'Open Epic Games Launcher',
+                  cancelLabel: 'Cancel',
+                });
+                if (ok) api.downloadsOpenEpic();
               },
             }
           : null,
@@ -214,7 +242,7 @@ export class DownloadsView {
           ? { label: 'Open in the Xbox App', icon: 'external', run: () => api.downloadsOpenXbox(d.appid) }
           : d.legendary
           ? null
-          : d.source === 'epic'
+          : epicLauncher
             ? { label: 'Open Epic Games Launcher', icon: 'external', run: () => api.downloadsOpenEpic() }
             : { label: 'Open Steam Downloads', icon: 'steam', run: () => api.downloadsOpenSteam() },
       ].filter(Boolean),

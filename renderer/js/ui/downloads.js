@@ -81,6 +81,41 @@ export function sizeLine(d) {
   return `${fmtBytes(d.done)}/${fmtBytes(d.total)}${left ? ` (${left})` : ''}`;
 }
 
+/**
+ * Everything known about a download in one line, for the Explore card:
+ * "42% · 8.0 GB/23.3 GB · 85 Mb/s · 10 min left". Parts the source
+ * doesn't report (no speed yet, no total) are simply left out.
+ */
+export function infoLine(d) {
+  if (!d) return '';
+  const parts = [];
+  if (d.total > 0) parts.push(`${Math.floor(progressOf(d) * 100)}%`, `${fmtBytes(d.done)}/${fmtBytes(d.total)}`);
+  if (d.status === 'downloading') {
+    const speed = fmtSpeed(d.speed);
+    if (speed) parts.push(speed);
+    const left = fmtLeft(d.eta);
+    if (left) parts.push(left);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Pause or cancel a download the launcher can control: Steam (through
+ * its manifest), Epic through Legendary, or an Xbox install. Errors
+ * land as a notification, in the interface's language when known.
+ */
+export async function controlDownload(d, what) {
+  if (!d) return;
+  try {
+    await api.downloadsControl(d.appid, what);
+    sfx.select();
+  } catch (err) {
+    sfx.error();
+    const body = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    pushNotification({ error: true, title: t(what === 'pause' ? "Can't pause {name}" : "Can't cancel {name}", { name: d.name }), body: t(body), icon: 'info', kind: 'downloads', gameId: d.gameId });
+  }
+}
+
 /** Ask Steam to update the game now (Epic: its launcher, where downloads are resumed). */
 export async function startUpdate(game) {
   if (!game) return;
