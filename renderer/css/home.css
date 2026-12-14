@@ -512,11 +512,15 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   pointer-events: auto;
 }
 
+/* Lower on the screen, as on the PS5: the tile row stays at the top and
+   the logo/buttons sit in the bottom band, leaving the middle of the art
+   (and the theme effect) clear. Buttons end at 94.2rem of the 108rem
+   stage, so nothing nears the bottom edge. */
 .hub-main {
   position: absolute;
   left: 17.4rem;
   right: 10rem;
-  top: 33rem;
+  top: 38rem;
   height: 58rem;
 }
 
@@ -1183,7 +1187,10 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 /* ------------------------------------------------------------------ */
 /* Explore (ui/explore.js): the first tile, and its widgets under the   */
 /* tile row, laid out as on the PS5 (measured from a 2560 × 1440 shot:  */
-/* "Welcome back" at 48.5rem, widgets 50.4 × 15.2rem, 2.4rem apart).    */
+/* widgets 50.4 × 15.2rem, 2.4rem apart), but anchored lower than the   */
+/* measurement ("Welcome back" at 51.2rem) so the middle of the screen  */
+/* shows the art/effect and the widgets sit in the bottom band, ending  */
+/* at 105.2rem of the 108rem stage — a safe margin for TV overscan.     */
 /* ------------------------------------------------------------------ */
 .explore-art {
   background: linear-gradient(160deg, #26282f, #111217);
@@ -1211,8 +1218,8 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 48.5rem;
-  height: 57rem;
+  top: 51.2rem;
+  height: 54.3rem;
   transition: transform calc(0.55s * var(--spd)) var(--ease-out);
 }
 
@@ -1229,7 +1236,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 4.3rem;
+  top: 3.6rem;
   height: 50.4rem;
 }
 
