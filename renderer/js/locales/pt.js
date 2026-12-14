@@ -1,6 +1,15 @@
 // Portuguese (Brazil) interface strings, keyed by the English text (see ../i18n.js).
 
 export default {
+  "Theme Effect": "Efeito do tema",
+  "Automatic (each game)": "Automático (cada jogo)",
+  "PS3 Waves": "Ondas do PS3",
+  "PS4 Particles": "Partículas do PS4",
+  "PS5 Light": "Luz do PS5",
+  "Background Quality": "Qualidade do fundo",
+  "Original": "Original",
+  "A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic gives each game its own: snow, rain, petals, fireflies, pixels and more. It pauses while a game is running.": "Um efeito em movimento sobre o tema do jogo, como os temas dinâmicos do PS3, PS4 e PS5. O automático dá um efeito próprio para cada jogo: neve, chuva, pétalas, vaga-lumes, pixels e mais. Ele pausa enquanto um jogo está rodando.",
+  "How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.": "O quanto a arte do fundo fica nítida. Alta usa a arte oficial de 3840 pixels e é o melhor equilíbrio. Original mantém todos os pixels e usa mais memória. Baixa e Média pesam menos no processador.",
   "Add a Game Folder": "Adicionar pasta de jogos",
   "Allow Messages": "Permitir mensagens",
   "Allow Pop-Up Notifications": "Permitir notificações pop-up",

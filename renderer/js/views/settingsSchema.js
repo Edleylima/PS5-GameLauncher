@@ -1344,6 +1344,33 @@ export function buildSchema(router) {
               options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
               desc: 'Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme with its official key art standing still behind Home. It also changes the background light and the colours. Sound effects stay as set in Sound › Sound Effects.',
             },
+            {
+              type: 'choice',
+              key: 'themeEffect',
+              label: 'Theme Effect',
+              icon: 'sparkle',
+              options: [
+                { value: 'auto', label: 'Automatic (each game)' },
+                { value: 'ps3', label: 'PS3 Waves' },
+                { value: 'ps4', label: 'PS4 Particles' },
+                { value: 'ps5', label: 'PS5 Light' },
+                { value: 'off', label: 'Off' },
+              ],
+              desc: 'A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic gives each game its own: snow, rain, petals, fireflies, pixels and more. It pauses while a game is running.',
+            },
+            {
+              type: 'choice',
+              key: 'themeQuality',
+              label: 'Background Quality',
+              icon: 'image',
+              options: [
+                { value: 'low', label: 'Low' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'high', label: 'High' },
+                { value: 'original', label: 'Original' },
+              ],
+              desc: 'How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.',
+            },
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'
               ? []

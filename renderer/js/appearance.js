@@ -18,7 +18,7 @@ import { setLightTheme } from './ui/ps5light.js';
 
 // Official store key art for the game themes. It is one still picture,
 // loaded only when that theme is selected; there is no animated banner.
-const steamHero = (appid) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_hero.jpg`;
+const steamHero = (appid, high = false) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_hero${high ? '_2x' : ''}.jpg`;
 
 // In the PS5's order, oldest first; the value is the light's theme number.
 export const APPEARANCES = [
@@ -27,16 +27,16 @@ export const APPEARANCES = [
   { value: 'ps3', label: 'PlayStation 3', light: 3 },
   { value: 'ps4', label: 'PlayStation 4', light: 4 },
   { value: 'ps5', label: 'PlayStation 5', light: 0 },
-  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true, art: steamHero(2322010) },
-  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true, art: steamHero(3405690) },
-  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true, art: steamHero(1551360) },
-  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true, art: steamHero(2231380) },
-  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true, art: steamHero(271590) },
-  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true, art: steamHero(1174180) },
-  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030) },
-  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500) },
-  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620) },
-  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773' },
+  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true, art: steamHero(2322010), artHigh: steamHero(2322010, true), effect: 'snow', effectColors: ['220,240,255','160,210,255','255,255,255'] },
+  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true, art: steamHero(3405690), artHigh: steamHero(3405690, true), effect: 'confetti', effectColors: ['80,255,150','255,255,255','255,210,80'] },
+  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true, art: steamHero(1551360), artHigh: steamHero(1551360, true), effect: 'petals', effectColors: ['255,120,190','255,180,220','120,220,255'] },
+  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true, art: steamHero(2231380), artHigh: steamHero(2231380, true), effect: 'rain', effectColors: ['170,210,255','255,170,90'] },
+  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true, art: steamHero(271590), artHigh: steamHero(271590, true), effect: 'leaves', effectColors: ['120,230,120','255,220,120','255,150,180'] },
+  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true, art: steamHero(1174180), artHigh: steamHero(1174180, true), effect: 'dust', effectColors: ['255,190,120','255,120,70','240,220,190'] },
+  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030), artHigh: steamHero(292030, true), effect: 'fireflies', effectColors: ['190,255,170','255,240,170','170,220,255'] },
+  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500), artHigh: steamHero(1091500, true), effect: 'neonrain', effectColors: ['250,230,40','0,240,255','255,60,180'] },
+  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620), artHigh: steamHero(1245620, true), effect: 'goldleaves', effectColors: ['255,205,90','255,170,60','255,240,190'] },
+  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773', artHigh: 'https://minecraft.wiki/images/MC_key_art_2024.jpg?d8807', effect: 'pixels', effectColors: ['120,220,90','255,220,120','120,210,255','255,255,255'] },
 ];
 
 /** The chosen design's id (ps1-ps5, or a game theme). */
@@ -76,7 +76,9 @@ export function designArt(part, id = appearance()) {
 /** A game theme's official key art, or null for a PlayStation design. */
 export function gameThemeArt(id = appearance()) {
   const a = APPEARANCES.find((x) => x.value === id);
-  return (a && a.art) || null;
+  if (!a || !a.art) return null;
+  const q = state.settings?.themeQuality || 'high';
+  return (q === 'high' || q === 'original') && a.artHigh ? a.artHigh : a.art;
 }
 
 export function designPreview(id = appearance()) {

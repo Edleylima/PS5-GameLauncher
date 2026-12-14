@@ -56,6 +56,8 @@
   "appearance": "ps5",
   "designFocus": false,
   "designBanner": true,
+  "themeEffect": "auto",
+  "themeQuality": "high",
   "soundPack": null,
   "musicPack": null,
   "notifPopups": true,

@@ -96,7 +96,7 @@ export class HomeView {
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
-      else if (k === 'exploreBackground') this.updateHero();
+      else if (k === 'exploreBackground' || k === 'themeQuality') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
     });
     on('appearance-art', () => this.updateBanner());

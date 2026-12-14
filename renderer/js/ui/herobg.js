@@ -5,6 +5,7 @@ import { on, state } from '../state.js';
 import { preparePicture } from './pictures.js';
 import { Ps5Particles } from './ps5particles.js';
 import { drawCover } from './ripple.js';
+import { syncThemeFx } from './themefx.js';
 
 const root = document.getElementById('hero-bg');
 const layers = [...root.querySelectorAll('.hero-layer')];
@@ -218,6 +219,7 @@ function cancelWipe() {
 
 /** Cross-fade to the finished picture (or video). dir: Home's move (+1 right, -1 left) wipes it in. */
 function show(pic, url, my, { blur, still, dir = 0 }) {
+  syncThemeFx();
   if (wipeRun) {
     wipeRun.rate = 2;
     if (wipeQueued && wipeQueued.pic !== pic) releasePic(wipeQueued.pic);
@@ -423,7 +425,8 @@ export const heroBg = {
     // here, it was decoded twice and scaled on the main thread: a 40-55 ms
     // frame after every move on Home.) The way below is the fallback.
     let pic = null;
-    const ready = await preparePicture(url, { width: window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12, tint: !tintCache.has(url), wanted: () => my === token });
+    const qualityCap = { low: 1280, medium: 1920, high: 2560, original: 3840 }[state.settings?.themeQuality] || 2560;
+    const ready = await preparePicture(url, { width: Math.min(qualityCap, window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12), tint: !tintCache.has(url), wanted: () => my === token });
     if (my !== token) {
       if (ready && ready !== 'skipped') ready.bmp.close();
       return;
