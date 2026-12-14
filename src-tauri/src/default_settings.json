@@ -59,6 +59,7 @@
   "themeEffect": "auto",
   "themeQuality": "high",
   "themeIcons": true,
+  "startupScreen": true,
   "backgroundMotion": "slow",
   "soundPack": null,
   "musicPack": null,

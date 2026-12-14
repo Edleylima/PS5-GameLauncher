@@ -39,22 +39,26 @@ const STEP = 35.2; // rem between avatar centres
  *   button pressed with no user select after it): their music fades out at
  *   once; Home's comes with its first tile.
  */
-export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false, coldBoot = false, whatsNew = null, music = () => {}, picked = () => {} }) {
+export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false, coldBoot = false, direct = false, whatsNew = null, music = () => {}, picked = () => {} }) {
   // The PS5's background light (ui/ps5light.js) behind the welcome screen too,
   // not the spotlight (the user's choice, 2026-11-29). The particles: the PS5's
   // login preset, or its setup one before a first-time setup.
   // (A new install's first start: the cold boot, then the setup from its
   // language step, as a new PS5's first boot. Its particles are the setup's.)
-  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot }).mount();
+  // Direct (the everyday start): the sequence from the reference video —
+  // the logo on black, golden particles over dark teal, "Press the PS
+  // button on your controller." waiting for the press, then the profile
+  // select. The stage's particles gather behind the logo meanwhile.
+  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot, coldStart: direct ? 4.6 : undefined }).mount();
   // The PS5's start-up sounds: its cold boot's (the PS5's own, whatever the
   // sound theme), else its first boot's (with the setup) or the theme's. The
   // cold boot's comes 1.45 s in (the user, by ear against the PS5,
   // 2026-12-05); its music is timed from it.
-  const chimeDelay = coldBoot ? 1.45 : 0;
+  const chimeDelay = coldBoot ? (direct ? 0.15 : 1.45) : 0;
   const chimeAt = performance.now() + chimeDelay * 1000;
   if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
   setHandler(() => {});
-  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt).run();
+  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt, direct).run();
   if (setup) {
     await setup(stage);
     // (The intro's music, if it still plays, goes as Home comes in.)
@@ -96,15 +100,93 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
  * (bgm_onboarding, from its first note) 6.05 s after it, playing on through
  * the press (enter) into the user select.
  */
+/**
+ * A simple geometric PlayStation-style mark drawn from scratch (no Sony
+ * asset): an upright P over a sweeping S base, in currentColor.
+ */
+function psLogoSvg(cls) {
+  return `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M38 6 L62 14 L62 52 L50 57 L50 30 L38 26 Z"/><path fill="currentColor" d="M14 78 L50 64 L86 78 L86 88 L50 74 L14 88 Z"/><path fill="currentColor" d="M38 58 L50 53 L50 72 L38 77 Z"/></svg>`;
+}
+
 class ColdBoot {
-  constructor(stage, setHandler, music, chimeAt = performance.now()) {
+  constructor(stage, setHandler, music, chimeAt = performance.now(), direct = false) {
     this.stage = stage;
     this.setHandler = setHandler;
     this.music = music;
     this.chimeAt = chimeAt;
+    this.direct = direct;
+  }
+
+  /**
+   * The everyday start, in the reference video's order: the logo alone on
+   * black for a couple of seconds, fading into dark teal with golden
+   * particles and soft light beams, then the white disc with the logo and
+   * "Press the PS button on your controller." below it, waiting for the
+   * press (guide/confirm or a click) before the profile select. A press
+   * during the logo only hurries to the button screen; it never skips it.
+   */
+  async runDirect() {
+    this.el = h(
+      'div',
+      { class: 'cold-boot direct' },
+      h('div', { class: 'cb-gold', 'aria-hidden': 'true' }),
+      h(
+        'div',
+        { class: 'cb-float', 'aria-hidden': 'true' },
+        h('span', { text: '△' }),
+        h('span', { text: '○' }),
+        h('span', { text: '×' }),
+        h('span', { text: '□' })
+      ),
+      h('div', { class: 'cb-logo-screen', 'aria-hidden': 'true', html: psLogoSvg('cb-logo') }),
+      h(
+        'div',
+        { class: 'cb-press' },
+        h('div', { class: 'cb-press-disc', html: psLogoSvg('cb-press-logo') }),
+        (this.prompt = h('div', { class: 'cb-press-text' }))
+      )
+    );
+    this.stage.el.append(this.el);
+    this.text();
+    this.offDevice = on('device', () => this.text());
+    // The music comes in as the golden particles do, as on the PS5.
+    sleep(Math.max(0, this.chimeAt + 2400 - performance.now())).then(() => this.music());
+    requestAnimationFrame(() => this.el.classList.add('logo'));
+    // Logo (~2.4 s), then the teal/gold transition (~0.9 s), then the
+    // button screen, which waits as long as it takes.
+    const hurry = new Promise((resolve) => {
+      setTimeout(() => {
+        this.setHandler((action) => {
+          if (action === 'guide' || action === 'confirm' || action === 'back') resolve();
+        });
+        this.el.addEventListener('click', resolve, { once: true });
+      }, 700);
+    });
+    await Promise.race([sleep(2400), hurry]);
+    unlockAudio();
+    this.setHandler(() => {});
+    this.el.classList.remove('logo');
+    this.el.classList.add('gold');
+    await sleep(900);
+    this.el.classList.add('press');
+    const pressed = new Promise((resolve) => {
+      this.setHandler((action) => {
+        if (action === 'guide' || action === 'confirm') resolve();
+      });
+      this.el.addEventListener('click', resolve, { once: true });
+    });
+    await pressed;
+    unlockAudio();
+    sfx.select();
+    this.setHandler(() => {});
+    this.offDevice();
+    this.el.classList.add('out');
+    await sleep(500);
+    this.el.remove();
   }
 
   async run() {
+    if (this.direct) return this.runDirect();
     const cold = this.stage.cold;
     const t0 = performance.now();
     // Without the GPU light there is no timeline: the same moments by the clock.
@@ -208,9 +290,7 @@ class Welcome {
       this.el = h(
         'div',
         { class: 'welcome' },
-        h('div', { class: 'ws-clock', dataset: { clock: '' } }),
-        h('div', { class: 'ws-title', text: t('Welcome Back to PS5 Game Launcher') }),
-        h('div', { class: 'ws-sub', text: t("Who's using this controller?") }),
+        h('div', { class: 'ws-title', text: t('Welcome Back to PlayStation') }),
         (this.rowEl = h('div', { class: 'ws-row' })),
         (this.powerBtn = h('button', { class: 'ws-power fx', html: icon('power'), title: t('Power'), onclick: () => this.focusPower(true) && this.powerMenu() })),
         h('div', { class: 'ws-select', html: `<span data-glyph="confirm">${glyph('confirm')}</span><span>${t('Select')}</span>` })

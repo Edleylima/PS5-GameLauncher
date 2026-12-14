@@ -1311,6 +1311,7 @@ export function buildSchema(router) {
               desc: 'How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.',
             },
             onOff('themeIcons', 'Theme Icons', 'With a game theme on, the icons at the top (search, settings, profile) and in the quick menu take the theme’s colour and shape — a pixel gear on Minecraft, a neon cut on Cyberpunk. Turn it off to keep the original icons; the theme, art and effect stay.'),
+            onOff('startupScreen', 'Startup Screen', 'Start like a PS5 every time: the logo on black, golden particles, “Press the PS button on your controller.”, then the profile select. Pick your profile and Home builds in. Turn it off to open straight on Home. Reduce Motion skips the animation and goes straight to the profile.'),
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'
               ? []

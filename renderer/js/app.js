@@ -533,14 +533,17 @@ async function main() {
   // The first-time setup comes first (and again after its language step reloads the window).
   const resumeSetup = reopen && typeof reopen.setup === 'number' ? reopen.setup : null;
   const needSetup = resumeSetup !== null || !state.settings.setupDone;
-  const welcome = state.settings.welcomeScreen !== false && !reopen && !needSetup;
-  // The PS5's cold boot: when Windows started the launcher (the Run key's
-  // --autostart), not when it's opened by hand; and once when this intro is
-  // new to the install (INTRO): a new install's first start, where it leads
-  // into the setup's language step as a new PS5's first boot does, or the
-  // first start after updating from an older version. Once per window.
+  // The startup screen (Settings > System > Appearance): on by default, the
+  // launcher starts like a PS5 every time and lands straight on the profile
+  // select. Off opens straight on Home. The older Startup toggles still
+  // refine it (no cold-boot animation, or no profile select).
+  const startup = state.settings.startupScreen !== false && !reopen;
+  const welcome = startup && state.settings.welcomeScreen !== false && !needSetup;
+  // The PS5's cold boot on every start (direct to the profile, below), once
+  // per window. A new install's first start plays it in full, leading into
+  // the setup's language step as a new PS5's first boot does.
   const introDue = (Number(state.settings.introSeen) || 0) < INTRO;
-  const coldBoot = (!!state.info.autostart || introDue) && state.settings.coldBoot !== false && !reopen && !sessionStorage.getItem('coldBooted');
+  const coldBoot = startup && state.settings.coldBoot !== false && !state.settings.reduceMotion && !sessionStorage.getItem('coldBooted');
   if (coldBoot) {
     sessionStorage.setItem('coldBooted', '1');
     if (introDue) setSetting('introSeen', INTRO);
@@ -601,6 +604,9 @@ async function main() {
   await runBoot({
     welcome,
     coldBoot,
+    // Everyday start: no "press the PS button" wait, straight to the profile.
+    // A first-time setup keeps the PS5's full first boot before it.
+    direct: !needSetup,
     whatsNew,
     quiet: resumeSetup !== null,
     setup: needSetup ? (stage) => runSetup({ stage, start: resumeSetup || 0 }) : null,

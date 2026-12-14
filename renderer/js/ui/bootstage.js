@@ -20,7 +20,7 @@ export class BootStage {
    *   black, then the light comes up; the preset's particles start at 7.5 s.
    *   Needs the GPU light; `cold` is null without it.
    */
-  constructor({ rays = false, particles = 'bottom', coldBoot = false } = {}) {
+  constructor({ rays = false, particles = 'bottom', coldBoot = false, coldStart = undefined } = {}) {
     this.canvas = h('canvas', { class: 'bs-particles' });
     this.particles = new Ps5Particles(this.canvas, particles, { light: rays });
     // The light comes with the particles when WebGL2 can draw it.
@@ -28,7 +28,7 @@ export class BootStage {
     this.cold = null;
     if (coldBoot && this.gpuLight) {
       try {
-        this.cold = new ColdBootLayer(this.particles.gl);
+        this.cold = new ColdBootLayer(this.particles.gl, coldStart ? { start: coldStart } : {});
         this.particles.hold();
         this.particles.setLayer(this.cold);
         this.cold.at(7.5).then(() => this.particles.release());

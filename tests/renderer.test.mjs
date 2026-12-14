@@ -386,4 +386,5 @@ test('theme icons and background motion defaults', async () => {
   const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
   assert.equal(defaults.themeIcons, true);
   assert.equal(defaults.backgroundMotion, 'slow');
+  assert.equal(defaults.startupScreen, true);
 });
