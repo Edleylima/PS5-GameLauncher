@@ -37,6 +37,16 @@ export const APPEARANCES = [
   { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500), artHigh: steamHero(1091500, true), effect: 'neonrain', effectColors: ['255,35,180','0,240,255','165,55,255','255,230,35','255,80,220'] },
   { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620), artHigh: steamHero(1245620, true), effect: 'goldleaves', effectColors: ['255,190,35','255,135,15','255,232,140','255,210,75'] },
   { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773', artHigh: 'https://minecraft.wiki/images/MC_key_art_2024.jpg?d8807', effect: 'pixels', effectColors: ['85,220,65','75,235,230','255,210,55','255,55,55','60,120,255','255,255,255'] },
+  { value: 'game-tlou', label: 'The Last of Us Part I', light: 15, game: true, art: steamHero(1888930), artHigh: steamHero(1888930, true), effect: 'spores', effectColors: ['150,255,140','90,220,120','210,255,170','120,200,90'] },
+  { value: 'game-spiderman', label: "Marvel's Spider-Man Remastered", light: 16, game: true, art: steamHero(1817070), artHigh: steamHero(1817070, true), effect: 'fireflies', effectColors: ['255,60,70','70,140,255','255,255,255','200,30,50'] },
+  { value: 'game-ratchet', label: 'Ratchet & Clank: Rift Apart', light: 17, game: true, art: steamHero(1895880), artHigh: steamHero(1895880, true), effect: 'dust', effectColors: ['190,90,255','255,150,50','90,220,255','255,210,90'] },
+  { value: 'game-tsushima', label: 'Ghost of Tsushima', light: 18, game: true, art: steamHero(2215430), artHigh: steamHero(2215430, true), effect: 'leaves', effectColors: ['255,60,45','230,30,35','255,120,60','200,20,40'] },
+  { value: 'game-uncharted', label: 'Uncharted: Legacy of Thieves', light: 19, game: true, art: steamHero(1659420), artHigh: steamHero(1659420, true), effect: 'dust', effectColors: ['255,205,110','240,175,80','255,230,170','215,150,70'] },
+  { value: 'game-ac-shadows', label: "Assassin's Creed Shadows", light: 20, game: true, art: steamHero(3159330), artHigh: steamHero(3159330, true), effect: 'petals', effectColors: ['255,170,200','255,120,160','255,210,225','240,90,140'] },
+  { value: 'game-hogwarts', label: 'Hogwarts Legacy', light: 21, game: true, art: steamHero(990080), artHigh: steamHero(990080, true), effect: 'fireflies', effectColors: ['255,215,110','120,180,255','255,240,190','170,140,255'] },
+  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), effect: 'dust', effectColors: ['190,110,255','150,70,255','225,180,255','255,120,200'] },
+  { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), effect: 'rain', effectColors: ['150,180,200','110,150,180','190,215,230','130,165,190'] },
+  { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), effect: 'stars', effectColors: ['255,255,255','170,210,255','255,230,190','140,180,255'] },
 ];
 
 /** The chosen design's id (ps1-ps5, or a game theme). */
@@ -97,5 +107,9 @@ export function applyAppearance() {
   // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
+  // Game themes dress the tiles/buttons too (css/base.css), unless turned off.
+  const theme = APPEARANCES.find((a) => a.value === id);
+  if (theme && theme.game && (!state.settings || state.settings.themeButtons !== false)) root.dataset.themeButtons = '';
+  else delete root.dataset.themeButtons;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light);
 }

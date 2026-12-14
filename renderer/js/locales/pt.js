@@ -7,6 +7,8 @@ export default {
   "PS4 Particles": "Partículas do PS4",
   "PS5 Light": "Luz do PS5",
   "Background Quality": "Qualidade do fundo",
+  "Theme Buttons": "Botões do tema",
+  "Dress the game tiles, Play button and cards in the game theme’s own material, like the PS4’s themes did: wood for Red Dead, pixels for Minecraft, a web for Spider-Man. Only with a game theme picked.": "Veste os blocos dos jogos, o botão Jogar e os cartões com o material do tema do jogo, como os temas do PS4 faziam: madeira no Red Dead, pixels no Minecraft, teia no Spider-Man. Só com um tema de jogo escolhido.",
   "Original": "Original",
   "A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic gives each game its own: snow, rain, petals, fireflies, pixels and more. It pauses while a game is running.": "Um efeito em movimento sobre o tema do jogo, como os temas dinâmicos do PS3, PS4 e PS5. O automático dá um efeito próprio para cada jogo: neve, chuva, pétalas, vaga-lumes, pixels e mais. Ele pausa enquanto um jogo está rodando.",
   "How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.": "O quanto a arte do fundo fica nítida. Alta usa a arte oficial de 3840 pixels e é o melhor equilíbrio. Original mantém todos os pixels e usa mais memória. Baixa e Média pesam menos no processador.",

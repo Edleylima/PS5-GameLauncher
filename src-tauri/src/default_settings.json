@@ -58,6 +58,7 @@
   "designBanner": true,
   "themeEffect": "auto",
   "themeQuality": "high",
+  "themeButtons": true,
   "soundPack": null,
   "musicPack": null,
   "notifPopups": true,

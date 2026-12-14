@@ -99,13 +99,13 @@ function drawWaves(t) {
 function drawParticles(t, dt) {
   const w = canvas.width;
   const h = canvas.height;
-  const rising = ['ps4', 'ps5', 'fireflies', 'pixels', 'dust'].includes(kind);
+  const rising = ['ps4', 'ps5', 'fireflies', 'pixels', 'dust', 'spores'].includes(kind);
   const rain = kind === 'rain' || kind === 'neonrain';
-  ctx.globalCompositeOperation = ['ps5', 'ps4', 'fireflies', 'neonrain', 'rain', 'snow', 'dust'].includes(kind) ? 'lighter' : 'source-over';
+  ctx.globalCompositeOperation = ['ps5', 'ps4', 'fireflies', 'neonrain', 'rain', 'snow', 'dust', 'spores', 'stars'].includes(kind) ? 'lighter' : 'source-over';
   for (const p of particles) {
-    const sway = Math.sin(t * 1.4 + p.ph) * (rain ? 2 : 14);
+    const sway = Math.sin(t * 1.4 + p.ph) * (rain ? 2 : kind === 'stars' ? 1.5 : kind === 'spores' ? 9 : 14);
     p.x += (p.vx + sway) * dt;
-    p.y += (rising ? -p.vy : p.vy * (rain ? 5.2 : 1)) * dt;
+    p.y += (kind === 'stars' ? p.vy * 0.04 : rising ? -p.vy * (kind === 'spores' ? 0.32 : 1) : p.vy * (rain ? 5.2 : 1)) * dt;
     p.rot += p.vr * dt;
     if (p.y < -24 || p.y > h + 24 || p.x < -24 || p.x > w + 24) Object.assign(p, spawn(false), { y: rising ? h + 16 : -16 });
     const tw = rain ? 1 : 0.78 + Math.sin(t * 2 + p.ph) * 0.22;
@@ -203,6 +203,33 @@ function drawParticles(t, dt) {
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(p.x, p.y - p.r * 1.6, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === 'spores' || kind === 'stars') {
+      // Spores: soft green motes drifting up. Stars: a twinkling four-point
+      // sparkle with a solid core, hanging almost still.
+      const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * (kind === 'stars' ? 2.8 : 1.1) + p.ph));
+      ctx.globalAlpha = Math.min(1, p.a * pulse);
+      const glow = p.r * (kind === 'stars' ? 4.2 : 3.4) * (0.7 + 0.5 * pulse);
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
+      g.addColorStop(0, `rgba(${p.c},0.9)`);
+      g.addColorStop(1, `rgba(${p.c},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, glow, 0, Math.PI * 2);
+      ctx.fill();
+      if (kind === 'stars') {
+        const s2 = p.r * 3.2 * (0.6 + 0.6 * pulse);
+        ctx.strokeStyle = `rgba(${p.c},0.85)`;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(0.8, p.r * 0.34);
+        ctx.beginPath();
+        ctx.moveTo(p.x - s2, p.y); ctx.lineTo(p.x + s2, p.y);
+        ctx.moveTo(p.x, p.y - s2); ctx.lineTo(p.x, p.y + s2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = `rgb(${p.c})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2);
       ctx.fill();
     } else {
       // ps5/ps4 light particles and fireflies: glowing dot; fireflies pulse.
