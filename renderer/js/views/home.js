@@ -448,17 +448,20 @@ export class HomeView {
       heroBg.set(sys.art, { blur: true, dir });
       return;
     }
-    // A game theme's official key art stands still behind Home's non-game
-    // tiles, like a PS4 theme. A selected game's own hero still wins below.
+    // A game theme's official key art stands behind Home's non-game tiles,
+    // like a PS4 theme, with the same Background Motion drift a selected
+    // game's hero gets (Edley: the zoom worked on games, not Home).
+    // A selected game's own hero still wins below.
     const themeArt = gameThemeArt();
     if (themeArt && (!it || it.type !== 'game')) {
-      heroBg.set(themeArt, { still: true, dir });
+      heroBg.set(themeArt, { dir });
       return;
     }
     // Explore: the PS5's Welcome Hub background chosen in Settings (when this copy has them).
+    // A still picture drifts with Background Motion; a video already moves.
     const ex = it && it.type === 'explore' ? exploreBackground(state.settings.exploreBackground) : null;
     if (ex) {
-      heroBg.set(ex.url, { video: ex.video, poster: ex.poster, still: true, dir });
+      heroBg.set(ex.url, { video: ex.video, poster: ex.poster, still: !!ex.video, dir });
       return;
     }
     // Without one: the welcome screen's light and particles, not the theme's waves.
@@ -476,7 +479,7 @@ export class HomeView {
       return;
     }
     const hero = it && it.type === 'game' ? heroArt(it.game) : { url: null, fallback: null };
-    heroBg.set(hero.url || themeArt, { still: !hero.url && !!themeArt, dir, fallback: hero.url ? hero.fallback : null });
+    heroBg.set(hero.url || themeArt, { dir, fallback: hero.url ? hero.fallback : null });
   }
 
   /* ---------------------------------------------------------------- */

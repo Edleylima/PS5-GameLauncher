@@ -1073,6 +1073,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(Value::Null)
         }
         "storage:info" => Ok(storage::info(&app).await),
+        "pc:info" => Ok(crate::pcinfo::info()),
         "storage:delete" => {
             let ids = match arg(&args, 0) {
                 Value::Array(a) => a,

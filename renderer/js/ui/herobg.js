@@ -553,5 +553,9 @@ export const heroBg = {
     const m = mode === true ? 'slow' : mode === false ? 'off' : mode || 'slow';
     root.dataset.motion = m;
     root.classList.toggle('hero-motion', m !== 'off');
+    // Home's first screen can sit on the animated waves canvas instead of
+    // a hero picture (no theme art, no stage): it drifts too (base.css).
+    document.body.dataset.motion = m;
+    document.body.classList.toggle('hero-motion-bg', m !== 'off');
   },
 };

@@ -375,6 +375,8 @@ test('explore widgets scroll fully into view, last column included', async () =>
   assert.equal(col(1), 0);
   assert.equal(col(2), 0);
   assert.ok(Math.abs(col(3) - 43.8) < 1e-9, col(3));
+  // The added fifth column (This PC) ends at 279, so it scrolls 96.6.
+  assert.ok(Math.abs(col(4) - 96.6) < 1e-9, col(4));
   // Coming back left: columns already fully visible keep the scroll, the
   // first column returns to the start.
   assert.ok(Math.abs(col(2, 43.8) - 43.8) < 1e-9);

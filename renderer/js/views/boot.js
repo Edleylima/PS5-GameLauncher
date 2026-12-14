@@ -50,6 +50,11 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   // button on your controller." waiting for the press, then the profile
   // select. The stage's particles gather behind the logo meanwhile.
   const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot, coldStart: direct ? 4.6 : undefined }).mount();
+  // One continuous backdrop for the whole everyday sequence (logo -> press
+  // -> profile): the golden particles are born around the logo and never
+  // go out between screens, so the stages read as a single animation.
+  const backdrop = direct && coldBoot ? bootBackdrop() : null;
+  if (backdrop) stage.el.append(backdrop);
   // The PS5's start-up sounds: its cold boot's (the PS5's own, whatever the
   // sound theme), else its first boot's (with the setup) or the theme's. The
   // cold boot's comes 1.45 s in (the user, by ear against the PS5,
@@ -58,7 +63,7 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   const chimeAt = performance.now() + chimeDelay * 1000;
   if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
   setHandler(() => {});
-  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt, direct).run();
+  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt, direct, backdrop).run();
   if (setup) {
     await setup(stage);
     // (The intro's music, if it still plays, goes as Home comes in.)
@@ -83,7 +88,7 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
     return;
   }
   music();
-  await new Welcome(stage, setHandler, picked).run();
+  await new Welcome(stage, setHandler, picked, backdrop).run();
   await intro(stage);
 }
 
@@ -101,40 +106,56 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
  * the press (enter) into the user select.
  */
 /**
- * The classic mark redrawn from scratch as vector shapes (no Sony asset):
- * an upright P with a rounded bowl standing over an S lying flat in
- * perspective — its upper arc passing behind the P's stem, its lower arc
- * crossing in front of the stem's foot. Offset copies in a translucent
- * shade give the extruded volume; a hairline gap in the background colour
- * (--cb-logo-gap) keeps the white-on-black and black-on-disc versions
- * readable where the shapes cross.
+ * Our own mark for the start-up, drawn from scratch as vector shapes: the
+ * four Windows panes with console-logo volume — perspective (the right
+ * column taller, the top edge rising), an extruded shade behind, and a
+ * different tone per pane so it reads as a solid emblem, not a flat icon.
+ * Deliberately not the PlayStation logo: this fork is public, and the
+ * owner chose a Windows mark in the same spirit instead.
  */
-function psLogoSvg(cls) {
-  const sBack = 'M94 62 C80 53 54 54 47 62 C42 70 58 72 72 74';
-  const sFront = 'M72 74 C88 76 88 86 72 89 C52 92 34 90 22 83';
-  const p =
-    'M44 88 V14 C58 5 80 6 89 16 C97 26 92 42 79 49 C70 53 62 54 60 54 V88 Z' +
-    'M60 20 C70 17 79 21 79 30 C79 39 70 43 60 43 Z';
+function bootLogoSvg(cls) {
+  const panes = [
+    'M31 29 L56 25.5 L56 47 L31 47 Z',
+    'M60 25 L90 19 L90 47 L60 47 Z',
+    'M31 51 L56 51 L56 74.5 L31 71 Z',
+    'M60 51 L90 51 L90 81 L60 75.5 Z',
+  ];
+  const tones = [0.92, 1, 0.78, 0.86];
+  const layer = (dx, dy, extra) =>
+    panes.map((d, i) => `<path d="${d}" transform="translate(${dx} ${dy})" fill="currentColor" fill-opacity="${(tones[i] * extra).toFixed(2)}"/>`).join('');
   return (
     `<svg class="${cls}" viewBox="0 0 120 100" aria-hidden="true">` +
-    `<path d="${sBack}" transform="translate(3.5 2.5)" fill="none" stroke="currentColor" stroke-opacity="0.38" stroke-width="11"/>` +
-    `<path d="${sBack}" fill="none" stroke="currentColor" stroke-width="11"/>` +
-    `<path d="${p}" transform="translate(3.5 -2)" fill="currentColor" fill-opacity="0.38" fill-rule="evenodd"/>` +
-    `<path d="${p}" fill="currentColor" fill-rule="evenodd" stroke="var(--cb-logo-gap, #000)" stroke-width="1.4" paint-order="stroke"/>` +
-    `<path d="${sFront}" transform="translate(3.5 2.5)" fill="none" stroke="currentColor" stroke-opacity="0.38" stroke-width="11"/>` +
-    `<path d="${sFront}" fill="none" stroke="var(--cb-logo-gap, #000)" stroke-width="13.6"/>` +
-    `<path d="${sFront}" fill="none" stroke="currentColor" stroke-width="11"/>` +
+    layer(4, 3.5, 0.32) +
+    layer(0, 0, 1) +
     `</svg>`
   );
 }
 
+/** The shared golden-particle backdrop behind logo, press and profile. */
+function bootBackdrop() {
+  return h(
+    'div',
+    { class: 'cb-backdrop', 'aria-hidden': 'true' },
+    h('div', { class: 'cb-gold' }),
+    h(
+      'div',
+      { class: 'cb-float' },
+      h('span', { text: '△' }),
+      h('span', { text: '○' }),
+      h('span', { text: '×' }),
+      h('span', { text: '□' })
+    )
+  );
+}
+
 class ColdBoot {
-  constructor(stage, setHandler, music, chimeAt = performance.now(), direct = false) {
+  constructor(stage, setHandler, music, chimeAt = performance.now(), direct = false, backdrop = null) {
     this.stage = stage;
     this.setHandler = setHandler;
     this.music = music;
     this.chimeAt = chimeAt;
     this.direct = direct;
+    this.backdrop = backdrop;
   }
 
   /**
@@ -149,20 +170,11 @@ class ColdBoot {
     this.el = h(
       'div',
       { class: 'cold-boot direct' },
-      h('div', { class: 'cb-gold', 'aria-hidden': 'true' }),
-      h(
-        'div',
-        { class: 'cb-float', 'aria-hidden': 'true' },
-        h('span', { text: '△' }),
-        h('span', { text: '○' }),
-        h('span', { text: '×' }),
-        h('span', { text: '□' })
-      ),
-      h('div', { class: 'cb-logo-screen', 'aria-hidden': 'true', html: psLogoSvg('cb-logo') }),
+      h('div', { class: 'cb-logo-screen', 'aria-hidden': 'true', html: bootLogoSvg('cb-logo') }),
       h(
         'div',
         { class: 'cb-press' },
-        h('div', { class: 'cb-press-disc', html: psLogoSvg('cb-press-logo') }),
+        h('div', { class: 'cb-press-disc', html: bootLogoSvg('cb-press-logo') }),
         (this.prompt = h('div', { class: 'cb-press-text' }))
       )
     );
@@ -172,8 +184,10 @@ class ColdBoot {
     // The music comes in as the golden particles do, as on the PS5.
     sleep(Math.max(0, this.chimeAt + 2400 - performance.now())).then(() => this.music());
     requestAnimationFrame(() => this.el.classList.add('logo'));
-    // Logo (~2.4 s), then the teal/gold transition (~0.9 s), then the
-    // button screen, which waits as long as it takes.
+    // One connected movement: the mark glows on black, the golden
+    // particles are born around it while it is still there, the mark
+    // dissolves into them, and the disc rises out of the same particles.
+    // A press during the logo only hurries to the button screen.
     const hurry = new Promise((resolve) => {
       setTimeout(() => {
         this.setHandler((action) => {
@@ -182,12 +196,12 @@ class ColdBoot {
         this.el.addEventListener('click', resolve, { once: true });
       }, 700);
     });
-    await Promise.race([sleep(2400), hurry]);
+    await Promise.race([sleep(1500), hurry]);
+    if (this.backdrop) this.backdrop.classList.add('gold');
+    await Promise.race([sleep(1100), hurry]);
     unlockAudio();
     this.setHandler(() => {});
     this.el.classList.remove('logo');
-    this.el.classList.add('gold');
-    await sleep(900);
     this.el.classList.add('press');
     const pressed = new Promise((resolve) => {
       this.setHandler((action) => {
@@ -200,8 +214,9 @@ class ColdBoot {
     sfx.select();
     this.setHandler(() => {});
     this.offDevice();
+    // Only the disc and line leave; the backdrop stays lit for the profile.
     this.el.classList.add('out');
-    await sleep(500);
+    await sleep(450);
     this.el.remove();
   }
 
@@ -296,10 +311,11 @@ class ColdBoot {
 }
 
 class Welcome {
-  constructor(stage, setHandler, picked = () => {}) {
+  constructor(stage, setHandler, picked = () => {}, backdrop = null) {
     this.stage = stage;
     this.setHandler = setHandler;
     this.picked = picked;
+    this.backdrop = backdrop;
     this.zone = 'row'; // 'row' | 'power'
     this.busy = false;
   }
@@ -514,7 +530,9 @@ class Welcome {
     this.el.classList.add('out');
     await sleep(320);
     this.stage.dimParticles();
+    if (this.backdrop) this.backdrop.classList.add('out');
     await sleep(380);
     this.el.remove();
+    if (this.backdrop) this.backdrop.remove();
   }
 }

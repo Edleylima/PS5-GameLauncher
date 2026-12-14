@@ -550,44 +550,37 @@ body.booting.views-ready .boot-stage {
   85%, 100% { opacity: 0; scale: 2.2; }
 }
 
-/* The everyday start (views/boot.js ColdBoot.runDirect), in the reference
-   video's order: logo on black, dark teal with golden particles and soft
-   beams, then the white disc asking for the PS button. */
+/* The everyday start (views/boot.js ColdBoot.runDirect): one connected
+   sequence over a single backdrop — our Windows mark glowing on black,
+   golden particles born around it as it dissolves, the white disc rising
+   out of the same particles, then the profile over the same backdrop. */
 .cold-boot.direct {
-  background: #000;
-  transition: opacity 0.5s var(--ease);
+  background: transparent;
+  transition: opacity 0.45s var(--ease);
+  z-index: 3;
 }
 .cold-boot.direct.out { opacity: 0; }
 
-.cb-logo-screen {
+/* The shared backdrop: near-black teal, golden particles, soft beams and
+   the four shapes floating faintly. It starts dark, the gold fades in
+   around the logo, and it stays lit through press and profile, fading
+   only as Home builds in. */
+.cb-backdrop {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  overflow: hidden;
   background: #000;
-  opacity: 0;
+  z-index: 1;
   transition: opacity 0.7s var(--ease);
-  z-index: 3;
 }
-.cold-boot.direct.logo .cb-logo-screen { opacity: 1; }
-.cb-logo {
-  width: 42rem;
-  height: auto;
-  color: #fff;
-  --cb-logo-gap: #000;
-  filter: drop-shadow(0 0 3rem rgba(255, 255, 255, 0.22));
-}
-
-/* Near-black teal (as in the reference video, not washed-out blue) with
-   golden particles and soft light beams, drifting slowly. The particles
-   are already up when the press screen arrives. */
-.cb-gold {
+.cb-backdrop.out { opacity: 0; }
+.cb-backdrop .cb-gold {
   position: absolute;
   inset: -6%;
   opacity: 0;
-  transition: opacity 0.65s var(--ease);
+  transition: opacity 1.6s var(--ease);
   background:
-    radial-gradient(ellipse 55% 45% at 50% 42%, rgba(38, 92, 98, 0.2), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 50% 42%, rgba(38, 92, 98, 0.22), transparent 70%),
     radial-gradient(circle 0.35rem at 18% 30%, rgba(255, 214, 130, 0.95), transparent 70%),
     radial-gradient(circle 0.25rem at 78% 22%, rgba(255, 224, 160, 0.9), transparent 70%),
     radial-gradient(circle 0.45rem at 64% 68%, rgba(255, 205, 110, 0.85), transparent 70%),
@@ -602,30 +595,33 @@ body.booting.views-ready .boot-stage {
     radial-gradient(circle 0.2rem at 84% 80%, rgba(255, 220, 150, 0.8), transparent 70%),
     radial-gradient(circle 0.15rem at 12% 84%, rgba(255, 214, 130, 0.75), transparent 70%),
     radial-gradient(circle 0.18rem at 60% 10%, rgba(255, 224, 160, 0.8), transparent 70%),
+    radial-gradient(circle 0.9rem at 22% 58%, rgba(255, 214, 130, 0.16), transparent 70%),
+    radial-gradient(circle 1.1rem at 74% 44%, rgba(255, 224, 160, 0.14), transparent 70%),
+    radial-gradient(circle 0.7rem at 52% 24%, rgba(255, 205, 110, 0.15), transparent 70%),
+    radial-gradient(circle 0.26rem at 36% 62%, rgba(255, 230, 175, 0.9), transparent 70%),
+    radial-gradient(circle 0.3rem at 66% 30%, rgba(255, 214, 130, 0.9), transparent 70%),
+    radial-gradient(circle 0.22rem at 44% 82%, rgba(255, 220, 150, 0.85), transparent 70%),
+    radial-gradient(circle 0.24rem at 92% 36%, rgba(255, 230, 175, 0.85), transparent 70%),
     linear-gradient(115deg, transparent 30%, rgba(255, 220, 150, 0.05) 45%, transparent 60%),
     linear-gradient(65deg, transparent 55%, rgba(110, 180, 185, 0.04) 70%, transparent 85%),
     linear-gradient(180deg, #03161b 0%, #020d11 55%, #010507 100%);
   animation: cbGoldDrift 14s ease-in-out infinite alternate;
 }
-.cold-boot.direct.gold .cb-gold,
-.cold-boot.direct.press .cb-gold { opacity: 1; }
+.cb-backdrop.gold .cb-gold { opacity: 1; }
 @keyframes cbGoldDrift {
   from { transform: translate3d(-0.6%, 0.4%, 0) scale(1.02); }
   to { transform: translate3d(0.6%, -0.4%, 0) scale(1.05); }
 }
-
-/* The four shapes, faint, floating over the particles. */
-.cb-float {
+.cb-backdrop .cb-float {
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 0.65s var(--ease);
+  transition: opacity 1.6s var(--ease);
   color: rgba(255, 235, 200, 0.2);
   font-size: 6rem;
   font-weight: 300;
 }
-.cold-boot.direct.gold .cb-float,
-.cold-boot.direct.press .cb-float { opacity: 1; }
+.cb-backdrop.gold .cb-float { opacity: 1; }
 .cb-float span { position: absolute; animation: cbFloat 9s ease-in-out infinite alternate; }
 .cb-float span:nth-child(1) { left: 14%; top: 22%; }
 .cb-float span:nth-child(2) { right: 16%; top: 30%; animation-delay: -2s; }
@@ -636,7 +632,29 @@ body.booting.views-ready .boot-stage {
   to { transform: translateY(-0.8rem); }
 }
 
-/* White disc with the logo, glow around it, text below. */
+/* The mark alone on black, small and centred as in the reference video,
+   grey-white with a soft glow; it dissolves slowly into the particles
+   (the fade overlaps the gold coming up — no empty screen between). */
+.cb-logo-screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.97);
+  transition: opacity 1.1s var(--ease), transform 2.6s var(--ease);
+  z-index: 3;
+}
+.cold-boot.direct.logo .cb-logo-screen { opacity: 1; transform: scale(1); }
+.cb-logo {
+  width: 26rem;
+  height: auto;
+  color: #d7dae0;
+  filter: drop-shadow(0 0 2.4rem rgba(255, 255, 255, 0.28));
+}
+
+/* White disc with the mark, glow around it, text below; it rises and
+   settles out of the particles rather than cutting in. */
 .cb-press {
   position: absolute;
   inset: 0;
@@ -646,10 +664,11 @@ body.booting.views-ready .boot-stage {
   justify-content: center;
   gap: 4.6rem;
   opacity: 0;
-  transition: opacity 0.6s var(--ease);
+  transform: translateY(1.6rem) scale(0.985);
+  transition: opacity 0.8s var(--ease), transform 0.8s var(--ease-out);
   z-index: 2;
 }
-.cold-boot.direct.press .cb-press { opacity: 1; }
+.cold-boot.direct.press .cb-press { opacity: 1; transform: none; }
 .cb-press-disc {
   width: 21rem;
   height: 21rem;
@@ -661,10 +680,9 @@ body.booting.views-ready .boot-stage {
   animation: cbDiscPulse 3.2s ease-in-out infinite alternate;
 }
 .cb-press-logo {
-  width: 64%;
+  width: 62%;
   height: auto;
   color: #0a0a0c;
-  --cb-logo-gap: #f2f4f7;
 }
 @keyframes cbDiscPulse {
   from { box-shadow: 0 0 5rem rgba(255, 255, 255, 0.38), 0 0 11rem rgba(255, 214, 130, 0.22); }

@@ -1252,7 +1252,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   left: 17.4rem;
   top: 0;
   display: grid;
-  grid-template-columns: repeat(4, 50.4rem);
+  grid-template-columns: repeat(5, 50.4rem);
   grid-template-rows: repeat(3, 15.2rem);
   gap: 2.4rem;
   transition: transform calc(0.45s * var(--spd)) var(--ease-out);
@@ -1271,6 +1271,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .explore.enter .ex-w:nth-child(6) { animation-delay: 0.08s; }
 .explore.enter .ex-w:nth-child(7),
 .explore.enter .ex-w:nth-child(8) { animation-delay: 0.12s; }
+.explore.enter .ex-w:nth-child(9) { animation-delay: 0.16s; }
 
 /* The widgets as the PS5's Welcome Hub draws them (NPXS40063): 504 px wide,
    152 / 328 / 504 px tall, 24 px apart (the grid above), padding 16, corners
@@ -2322,3 +2323,60 @@ html[data-appearance^="game-"][data-theme-icons] .tb-icon.tb-profile.focused {
   box-shadow: 0 0 0 0.32rem rgb(var(--accent)), 0 0 2.4rem rgb(var(--accent) / 0.35);
 }
 html[data-appearance^="game-"][data-theme-icons] .tb-avatar { box-shadow: 0 0 0 0.12rem rgb(var(--accent) / 0.75); }
+
+/* This PC: CPU, GPU, RAM and Windows in the added fifth column */
+.ex-pc {
+  flex-direction: column;
+  align-items: stretch;
+}
+.ex-pc-load {
+  margin-top: 1.6rem;
+}
+.ex-pc-rows {
+  margin-top: 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+  min-height: 0;
+}
+.ex-pc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+.ex-pc-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 1.55rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.ex-pc-label b {
+  font-size: 1.8rem;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #fff;
+}
+.ex-pc-value {
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ex-pc-sub {
+  font-size: 1.72rem;
+  line-height: 1.22;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ex-pc-row .ex-bar {
+  margin-top: 0.35rem;
+}

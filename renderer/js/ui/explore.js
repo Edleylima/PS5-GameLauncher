@@ -33,6 +33,9 @@ export class ExploreHub {
     this.captures = null;
     this.capturesAt = 0;
     this.storageAt = 0;
+    this.pc = null;
+    this.pcAt = 0;
+    this.pcTimer = 0;
     this.wantRow = 0;
     this.index = 0;
     this.focusedEl = null;
@@ -48,6 +51,9 @@ export class ExploreHub {
       { id: 'recent', col: 2, row: 2, cs: 1, rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
       { id: 'news', col: 3, row: 0, cs: 1, rs: 2, build: () => this.buildNews(), run: () => host.openView('settings', { category: 'system', section: 'System Software' }) },
       { id: 'downloads', col: 3, row: 2, cs: 1, rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
+      // A fifth column, added beside the others (nothing shrinks or goes):
+      // this PC's CPU, GPU, RAM and Windows, tall like Captures.
+      { id: 'pc', col: 4, row: 0, cs: 1, rs: 3, build: () => this.buildPc(), run: () => host.openView('settings', { category: 'system' }) },
     ];
     this.widgets.forEach((w, i) => {
       w.el = h('button', {
@@ -109,7 +115,29 @@ export class ExploreHub {
         })
         .catch(() => {});
     }
+    this.loadPc();
     this.render();
+  }
+
+  /** This PC's specs and use: read now, then every few seconds only while
+   *  Explore is expanded on screen and awake (never while a game runs). */
+  loadPc() {
+    const now = Date.now();
+    if (now - this.pcAt < 2500) return;
+    this.pcAt = now;
+    if (api.pcInfo) {
+      api.pcInfo().then((info) => {
+        if (info) {
+          this.pc = info;
+          this.paint('pc');
+        }
+      }).catch(() => {});
+    }
+    clearTimeout(this.pcTimer);
+    this.pcTimer = setTimeout(() => {
+      const expanded = this.el.isConnected && !state.asleep && !!this.el.closest('.home-view.explore-deep');
+      if (expanded) this.loadPc();
+    }, 3000);
   }
 
   paintWelcome() {
@@ -321,6 +349,90 @@ export class ExploreHub {
     const p = d ? Math.floor(progressOf(d) * 100) : 0;
     return `<span class="ex-head">${icon('download')}<span>${escapeHtml(t('Downloads'))}</span></span>
       ${d ? `<span class="ex-dl-name">${escapeHtml(d.name || '')}</span><span class="ex-bar"><i style="width:${Math.max(1, p)}%"></i></span><span class="ex-dim">${escapeHtml(list.length > 1 ? t('{n} downloads · {p}%', { n: list.length, p }) : `${p}%`)}</span>` : `<span class="ex-dim">${escapeHtml(t('No downloads'))}</span>`}`;
+  }
+
+  buildPc() {
+    const pc = this.pc;
+    const head = `<span class="ex-head big">${icon('system')}<span>${escapeHtml(t('This PC'))}</span></span>`;
+    if (!pc) return `${head}<span class="ex-dim ex-pc-load">${escapeHtml(t('Calculating…'))}</span>`;
+    const gb = (n) => {
+      const v = (n || 0) / 1073741824;
+      return v >= 10 ? `${Math.round(v)} GB` : `${v.toFixed(1).replace('.', ',')} GB`;
+    };
+    const mb = (n) => `${Math.round((n || 0) / 1048576)} MB`;
+    const clean = (name) => String(name || '').replace(/\s+/g, ' ').trim();
+    // "Intel(R) Xeon(R) CPU E3-1220 v2 @ 3.10GHz" -> "Intel Xeon E3-1220 v2"
+    const cleanCpu = (name) => clean(name).replace(/\(R\)|\(TM\)/g, '').replace(/\bCPU\b/g, '').replace(/@.*$/, '').replace(/\s+/g, ' ').trim();
+    const join = (parts) => parts.filter(Boolean).join(' · ');
+    const rows = [];
+    if (pc.cpuName) {
+      const cores = pc.cpuCores && pc.cpuThreads
+        ? (pc.cpuCores === pc.cpuThreads ? t('{n} cores', { n: pc.cpuCores }) : t('{c} cores · {t} threads', { c: pc.cpuCores, t: pc.cpuThreads }))
+        : pc.cpuThreads ? t('{n} threads', { n: pc.cpuThreads }) : '';
+      const ghz = pc.cpuMhz ? `${(pc.cpuMhz / 1000).toFixed(2).replace(/0$/, '').replace('.', ',')} GHz` : '';
+      const cache = join([
+        pc.cpuCacheL2 ? `L2 ${mb(pc.cpuCacheL2)}` : '',
+        pc.cpuCacheL3 ? `L3 ${mb(pc.cpuCacheL3)}` : '',
+      ]);
+      rows.push({
+        label: t('Processor'), value: cleanCpu(pc.cpuName),
+        subs: [join([cores, ghz]), join([cache ? t('Cache {size}', { size: cache }) : '', clean(pc.cpuArch)])],
+        pct: typeof pc.cpuPercent === 'number' ? pc.cpuPercent : null,
+        pctLabel: typeof pc.cpuPercent === 'number' ? `${Math.round(pc.cpuPercent)}%` : '',
+      });
+    }
+    if (pc.gpuName) {
+      const used = pc.gpuVramUsed || 0;
+      rows.push({
+        label: t('Graphics card'), value: clean(pc.gpuName),
+        subs: [
+          pc.gpuVram ? (used ? t('{used} of {total} of video memory', { used: gb(used), total: gb(pc.gpuVram) }) : t('{size} of video memory', { size: gb(pc.gpuVram) })) : '',
+          join([pc.gpuDriver ? t('Driver {v}', { v: clean(pc.gpuDriver) }) : '', pc.gpuShared ? t('{size} shared', { size: gb(pc.gpuShared) }) : '']),
+        ],
+        pct: pc.gpuVram && used ? Math.min(100, (used / pc.gpuVram) * 100) : null,
+        pctLabel: pc.gpuVram && used ? `${Math.round((used / pc.gpuVram) * 100)}%` : '',
+      });
+    }
+    if (pc.ramTotal) {
+      const used = Math.max(0, pc.ramTotal - (pc.ramFree || 0));
+      const sticks = pc.ramSticks
+        ? (pc.ramSlots && pc.ramSlots > pc.ramSticks
+          ? t('{used} of {total} slots', { used: pc.ramSticks, total: pc.ramSlots })
+          : t('{n} sticks', { n: pc.ramSticks }))
+        : '';
+      rows.push({
+        label: t('Memory'),
+        value: t('{used} of {total}', { used: gb(used), total: gb(pc.ramTotal) }),
+        subs: [
+          join([clean(pc.ramType), pc.ramSpeed ? `${pc.ramSpeed} MHz` : '', sticks]),
+          t('{size} free', { size: gb(pc.ramFree || 0) }),
+        ],
+        pct: (used / pc.ramTotal) * 100,
+        pctLabel: `${Math.round((used / pc.ramTotal) * 100)}%`,
+      });
+    }
+    if (pc.osName) {
+      const up = pc.uptimeSecs || 0;
+      const uptime = up >= 86400
+        ? t('On for {d}d {h}h', { d: Math.floor(up / 86400), h: Math.floor((up % 86400) / 3600) })
+        : up >= 3600
+          ? t('On for {h}h {m}min', { h: Math.floor(up / 3600), m: Math.floor((up % 3600) / 60) })
+          : up >= 60 ? t('On for {m}min', { m: Math.floor(up / 60) }) : '';
+      const screen = pc.displayW && pc.displayH
+        ? `${pc.displayW}×${pc.displayH}${pc.displayHz ? ` · ${pc.displayHz} Hz` : ''}`
+        : '';
+      rows.push({
+        label: t('System'), value: clean(pc.osName),
+        subs: [join([clean(pc.osVersion), clean(pc.board)]), join([screen, uptime])],
+        pct: null, pctLabel: '',
+      });
+    }
+    return `${head}<span class="ex-pc-rows">${rows.map((r) => `<span class="ex-pc-row">
+        <span class="ex-pc-label">${escapeHtml(r.label)}${r.pctLabel ? `<b>${escapeHtml(r.pctLabel)}</b>` : ''}</span>
+        <span class="ex-pc-value">${escapeHtml(r.value)}</span>
+        ${r.subs.filter(Boolean).map((sub) => `<span class="ex-pc-sub">${escapeHtml(sub)}</span>`).join('')}
+        ${r.pct !== null ? `<span class="ex-bar"><i style="width:${Math.max(1, Math.min(100, r.pct))}%"></i></span>` : ''}
+      </span>`).join('')}</span>`;
   }
 
   openFriends() {

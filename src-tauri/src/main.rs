@@ -24,6 +24,7 @@ mod metadata;
 mod monitor;
 mod obs;
 mod overlay;
+mod pcinfo;
 mod protocol;
 mod scanner;
 mod secure;

@@ -125,6 +125,7 @@
     passthroughStatus: 'passthrough:status',
     dualsenseInfo: 'dualsense:info',
     storageInfo: 'storage:info',
+    pcInfo: 'pc:info',
     storageDelete: 'storage:delete',
     downloadsState: 'downloads:state',
     downloadsUpdate: 'downloads:update',

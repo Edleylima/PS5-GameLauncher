@@ -358,10 +358,11 @@ svg.ic.ps5 {
 
 #bg-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: -1%;
+  width: 102%;
+  height: 102%;
   display: block;
+  will-change: transform;
   background: radial-gradient(120% 90% at 70% 10%, #10204f 0%, #070b22 45%, #02030a 100%);
 }
 
@@ -514,9 +515,11 @@ html.windowed .boot {
 /* Background Motion (custom build): a Ken Burns drift over the art, pure
    GPU transform, alternating forever so it never snaps back. Slow is the
    PS5-like barely-there drift; Normal is a touch more present. */
-#hero-bg { --hero-drift: 40s; --hero-zoom: 1.045; }
-#hero-bg[data-motion="normal"] { --hero-drift: 20s; --hero-zoom: 1.09; }
-.hero-motion .hero-layer.drifting {
+#hero-bg, body { --hero-drift: 40s; --hero-zoom: 1.045; }
+#hero-bg[data-motion="normal"], body[data-motion="normal"] { --hero-drift: 20s; --hero-zoom: 1.09; }
+.hero-motion .hero-layer.drifting,
+.hero-motion .hero-stage.show,
+body.hero-motion-bg #bg-canvas {
   animation: heroDrift var(--hero-drift) ease-in-out infinite alternate;
 }
 
@@ -543,9 +546,10 @@ html.windowed .boot {
    particles (ui/herobg.js showStage), faded like a picture. */
 .hero-stage {
   position: absolute;
-  inset: 0;
+  inset: -1%;
   opacity: 0;
   transition: opacity calc(0.75s * var(--spd)) var(--ease);
+  will-change: opacity, transform;
 }
 
 .hero-stage.show {
