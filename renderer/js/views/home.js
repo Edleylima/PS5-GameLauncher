@@ -3,7 +3,7 @@
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '../state.js';
+import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
@@ -516,8 +516,8 @@ export class HomeView {
       });
       return;
     }
-    const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
-    heroBg.set(url || themeArt, { still: !url && !!themeArt, dir });
+    const hero = it && it.type === 'game' ? heroArt(it.game) : { url: null, fallback: null };
+    heroBg.set(hero.url || themeArt, { still: !hero.url && !!themeArt, dir, fallback: hero.url ? hero.fallback : null });
   }
 
   /* ---------------------------------------------------------------- */

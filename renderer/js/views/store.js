@@ -110,7 +110,8 @@ export function storeFeatured() {
 
 export function heroOf(item) {
   if (!item || !item.art) return null;
-  const big = window.innerWidth * (window.devicePixelRatio || 1) > 1920;
+  const q = state.settings && state.settings.themeQuality;
+  const big = q === 'high' || q === 'original' || window.innerWidth * (window.devicePixelRatio || 1) > 1920;
   if (item.art.hasHero) return (big && item.art.hero2x) || item.art.hero;
   return item.art.background || item.art.hero;
 }

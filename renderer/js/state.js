@@ -155,6 +155,25 @@ export function artUrl(game, key) {
   return window.appUrl(`app://art/${encodeURIComponent(game.id.replace(/[^a-z0-9_-]/gi, '_'))}/${encodeURIComponent(f)}?v=${game.artVersion || 0}`);
 }
 
+/**
+ * The selected game's full-screen art, honouring Background Quality.
+ * The copy saved in ps5assets is often Steam's 1920 × 620 library_hero,
+ * which object-fit: cover stretches ~1.7× to fill a 16:9 screen (soft and
+ * zoomed). On High/Original a game with a known Steam appid therefore
+ * streams library_hero_2x (3840 × 1240) from Steam's CDN instead, with the
+ * saved copy as fallback for games that have no 2x art. Custom artwork the
+ * user picked always wins, and Low/Medium keep the light local copy.
+ */
+export function heroArt(game, quality = state.settings && state.settings.themeQuality) {
+  const local = artUrl(game, 'hero');
+  const appid = String((game && game.steamAppId) ?? '');
+  const custom = !!(game && game.customArt && game.customArt.hero);
+  if ((quality === 'high' || quality === 'original') && !custom && /^\d+$/.test(appid)) {
+    return { url: `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_hero_2x.jpg`, fallback: local };
+  }
+  return { url: local, fallback: null };
+}
+
 export function lastActive(g) {
   return Math.max(g.lastPlayed || 0, g.steamLastPlayed || 0);
 }

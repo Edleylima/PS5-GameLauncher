@@ -1,7 +1,7 @@
 // Stand-alone game hub (opened from the library / search).
 
 import { h, escapeHtml } from '../util.js';
-import { state, on, findGame, artUrl, sourceLabel } from '../state.js';
+import { state, on, findGame, heroArt, sourceLabel } from '../state.js';
 import { sfx } from '../sound.js';
 import { heroBg } from '../ui/herobg.js';
 import { HubPanel } from '../ui/gamehub.js';
@@ -53,7 +53,8 @@ export class HubView {
     }
     this.titleEl.innerHTML = `<span class="badge">${escapeHtml(sourceLabel(g))}</span><span>${escapeHtml(g.name)}</span>`;
     this.hub.setItem({ type: 'game', game: g, key: `g:${g.id}` }, { animate });
-    heroBg.set(artUrl(g, 'hero'));
+    const hero = heroArt(g);
+    heroBg.set(hero.url, { fallback: hero.fallback });
     if (this.active) themeFocus(g);
     this.applyZone();
   }

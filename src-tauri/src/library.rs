@@ -883,7 +883,7 @@ async fn steam_local_assets(appid: &str) -> Vec<(&'static str, String)> {
         let subdirs: Vec<PathBuf> = std::fs::read_dir(&app_dir).map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect()).unwrap_or_default();
         let wanted: [(&str, &[&str]); 4] = [
             ("logo", &["logo.png"]),
-            ("hero", &["library_hero.jpg"]),
+            ("hero", &["library_hero_2x.jpg", "library_hero.jpg"]),
             ("capsule", &["library_600x900.jpg", "library_capsule.jpg"]),
             ("banner", &["header.jpg", "library_header.jpg"]),
         ];

@@ -82,13 +82,13 @@ function pump() {
  * `contain` ([w, h] device pixels); null when it can't be done here (the
  * caller falls back), 'skipped' when `wanted()` said no before it started.
  */
-export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, wanted = null } = {}) {
+export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, wanted = null, priority = false } = {}) {
   if (!ok || broken) return Promise.resolve(null);
   const resolved = window.appUrl ? window.appUrl(url) : url;
   return new Promise((resolve) => {
     const job = { msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint }, resolve, wanted };
     // A selected game's full-screen picture takes priority over queued tiles.
-    if (width) queue.unshift(job);
+    if (width || priority) queue.unshift(job);
     else queue.push(job);
     pump();
   });

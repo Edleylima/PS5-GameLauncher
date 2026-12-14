@@ -315,3 +315,27 @@ test('close-unused-stores keeps the game store, local shortcuts keep Steam and E
   ]).sort(), ['epic', 'steam']);
   assert.deepEqual(downloadProtectedStores([]), []);
 });
+
+test('hero art quality: High/Original stream Steam 2x with local fallback, Low/Medium stay local', async () => {
+  window.appUrl = (u) => u;
+  const { heroArt } = await import('../renderer/js/state.js');
+  const game = { id: 'steam-3405690', steamAppId: 3405690, art: { hero: 'hero.jpg' }, artVersion: 3 };
+  for (const q of ['high', 'original']) {
+    const a = heroArt(game, q);
+    assert.equal(a.url, 'https://cdn.cloudflare.steamstatic.com/steam/apps/3405690/library_hero_2x.jpg');
+    assert.match(a.fallback, /app:\/\/art\/steam-3405690\/hero\.jpg/);
+  }
+  for (const q of ['low', 'medium', undefined]) {
+    const a = heroArt(game, q);
+    assert.match(a.url, /app:\/\/art\/steam-3405690\/hero\.jpg/);
+    assert.equal(a.fallback, null);
+  }
+  // Custom artwork the user picked always wins, even on High.
+  const custom = { ...game, customArt: { hero: true } };
+  assert.match(heroArt(custom, 'high').url, /app:\/\/art\//);
+  // No Steam appid (Epic-only, folder shortcut): local copy, no fallback.
+  const epic = { id: 'epic-abc', source: 'epic', art: { hero: 'hero.png' } };
+  assert.match(heroArt(epic, 'original').url, /app:\/\/art\/epic-abc\/hero\.png/);
+  assert.equal(heroArt(epic, 'original').fallback, null);
+  assert.deepEqual(heroArt(null, 'high'), { url: null, fallback: null });
+});

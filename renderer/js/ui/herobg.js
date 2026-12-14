@@ -12,6 +12,7 @@ const layers = [...root.querySelectorAll('.hero-layer')];
 let active = 0;
 let current = null;
 let currentBlur = false;
+let currentQuality = null;
 let currentImage = null;
 let resizeTimer;
 window.addEventListener('resize', () => {
@@ -90,9 +91,16 @@ function load(url) {
   });
 }
 
-/** The picture as a canvas at about the screen's size (it drifts at up to 1.09×, so a little more). */
-async function heroCanvas(img) {
-  const want = Math.round(Math.min(img.naturalWidth, window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12));
+/**
+ * The picture as a canvas big enough to COVER the screen (it drifts at up
+ * to 1.09×, so a little more). Sizing by width alone starved wide banner
+ * art (Steam's 3840 × 1240 hero scaled to screen width is only ~700 px
+ * tall, then object-fit: cover stretched it back up, soft). `box` is the
+ * cover box in device pixels, already capped by Background Quality.
+ */
+async function heroCanvas(img, box) {
+  const scale = Math.min(1, Math.max(box[0] / img.naturalWidth, box[1] / img.naturalHeight));
+  const want = Math.max(1, Math.round(img.naturalWidth * scale));
   const h = Math.max(1, Math.round((img.naturalHeight * want) / img.naturalWidth));
   const c = document.createElement('canvas');
   c.className = 'hero-img';
@@ -383,13 +391,17 @@ export const heroBg = {
    * backgrounds stand still). dir: Home's sideways move, wiped in as the PS5
    * does (see startWipe).
    */
-  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, resize = false } = {}) {
+  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, resize = false, fallback = null } = {}) {
     blur = !!blur;
     if (!keepStage) showStage(false);
-    if (!resize && url === current && blur === currentBlur) return;
+    // A Background Quality change re-decodes the same picture at the new
+    // cap (and may swap the 2x stream for the local copy, or back).
+    const quality = state.settings?.themeQuality || 'high';
+    if (!resize && url === current && blur === currentBlur && quality === currentQuality) return;
     currentImage = url && !video ? { still, width: window.innerWidth * (window.devicePixelRatio || 1) } : null;
     current = url;
     currentBlur = blur;
+    currentQuality = quality;
     const my = ++token;
     if (!url) {
       cancelWipe();
@@ -425,8 +437,14 @@ export const heroBg = {
     // here, it was decoded twice and scaled on the main thread: a 40-55 ms
     // frame after every move on Home.) The way below is the fallback.
     let pic = null;
-    const qualityCap = { low: 1280, medium: 1920, high: 2560, original: 3840 }[state.settings?.themeQuality] || 2560;
-    const ready = await preparePicture(url, { width: Math.min(qualityCap, window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12), tint: !tintCache.has(url), wanted: () => my === token });
+    const qualityCap = { low: 1280, medium: 1920, high: 2560, original: 3840 }[quality] || 2560;
+    // Cover the screen at the quality cap: the cap limits the width, and
+    // the height follows it, so Low/Medium stay light while High/Original
+    // decode enough rows for banner-shaped art (see heroCanvas).
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const coverW = Math.min(qualityCap, window.innerWidth * dpr * 1.12);
+    const coverBox = [Math.round(coverW), Math.round(window.innerHeight * dpr * 1.12 * (coverW / (window.innerWidth * dpr * 1.12)))];
+    const ready = await preparePicture(url, { cover: coverBox, priority: true, tint: !tintCache.has(url), wanted: () => my === token });
     if (my !== token) {
       if (ready && ready !== 'skipped') ready.bmp.close();
       return;
@@ -441,6 +459,11 @@ export const heroBg = {
     } else {
       const img = await load(url);
       if (my !== token) return;
+      if (!img && fallback && fallback !== url) {
+        // No 2x art for this game (or no network): the saved copy, with
+        // the picture already on screen left up until it is ready.
+        return this.set(fallback, { blur, still, dir, keepStage });
+      }
       if (!img) {
         if (resize) return;
         // A missing file must neither pin the old bitmap nor prevent a retry.
@@ -456,7 +479,7 @@ export const heroBg = {
       }
       if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));
       if (my !== token) return;
-      pic = await heroCanvas(img);
+      pic = await heroCanvas(img, coverBox);
       if (my !== token) return releasePic(pic);
     }
     show(pic, url, my, { blur, still, dir });

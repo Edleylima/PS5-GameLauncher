@@ -241,7 +241,10 @@ pub fn steam_candidates(appid: &str, item: Option<&Value>) -> Candidates {
     let plain = |f: &str| format!("{STORE_ASSETS}steam/apps/{appid}/{f}");
     let list = |v: Vec<Option<String>>| v.into_iter().flatten().collect::<Vec<_>>();
     Candidates {
-        hero: list(vec![u("library_hero_2x"), u("library_hero"), Some(format!("{STEAM_CDN}{appid}/library_hero.jpg"))]),
+        // The 2x hero (3840 × 1240) first: the 1x banner (1920 × 620) is
+        // stretched soft when it covers a 16:9 screen. The plain CDN path
+        // covers games whose store assets carry no library_hero_2x entry.
+        hero: list(vec![u("library_hero_2x"), Some(plain("library_hero_2x.jpg")), u("library_hero"), Some(format!("{STEAM_CDN}{appid}/library_hero.jpg"))]),
         logo: vec![plain("logo_2x.png"), plain("logo.png"), format!("{STEAM_CDN}{appid}/logo.png")],
         capsule: list(vec![
             u("library_capsule_2x"),
