@@ -31,9 +31,9 @@ html[data-interface="ps4"] #app::after {
   inset: -6% -4%;
   z-index: 1;
   pointer-events: none;
-  opacity: 0.55;
+  opacity: 0.85;
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1920 1080' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23bfe2ff' stroke-linecap='round'%3E%3Cpath d='M-80 760 C 420 600, 760 880, 1240 700 S 1900 520, 2060 600' stroke-width='90' opacity='0.10'/%3E%3Cpath d='M-80 820 C 460 660, 820 930, 1300 760 S 1920 590, 2060 660' stroke-width='46' opacity='0.13'/%3E%3Cpath d='M-80 690 C 380 540, 700 800, 1180 640 S 1880 470, 2060 540' stroke-width='22' opacity='0.16'/%3E%3Cpath d='M-80 300 C 500 190, 900 380, 1400 250 S 1960 130, 2060 190' stroke-width='60' opacity='0.07'/%3E%3Cpath d='M-80 240 C 520 140, 940 320, 1440 200 S 1980 90, 2060 140' stroke-width='26' opacity='0.09'/%3E%3C/g%3E%3C/svg%3E")
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1920 1080' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23bfe2ff' stroke-linecap='round'%3E%3Cpath d='M-80 760 C 420 600, 760 880, 1240 700 S 1900 520, 2060 600' stroke-width='110' opacity='0.17'/%3E%3Cpath d='M-80 820 C 460 660, 820 930, 1300 760 S 1920 590, 2060 660' stroke-width='54' opacity='0.20'/%3E%3Cpath d='M-80 690 C 380 540, 700 800, 1180 640 S 1880 470, 2060 540' stroke-width='26' opacity='0.24'/%3E%3Cpath d='M-80 300 C 500 190, 900 380, 1400 250 S 1960 130, 2060 190' stroke-width='72' opacity='0.12'/%3E%3Cpath d='M-80 240 C 520 140, 940 320, 1440 200 S 1980 90, 2060 140' stroke-width='30' opacity='0.15'/%3E%3C/g%3E%3C/svg%3E")
     center / 100% 100% no-repeat;
   animation: ps4Waves 30s ease-in-out infinite alternate;
 }
@@ -839,4 +839,108 @@ html[data-interface="ps4"][data-ps4-theme="papel"] .qm-card.focused,
 html[data-interface="ps4"][data-ps4-theme="journey"] .qm-card.focused {
   background: #fff;
   box-shadow: 0 0 0 0.32rem rgb(var(--ps4-ink));
+}
+
+/* ------------------------------------------------------------------ */
+/* Fidelity pass after seeing it on a TV: no PS5 tabs, the PS4's big   */
+/* content blocks filling the width, and a discreet info area below   */
+/* so the theme shows through, as on the console.                     */
+/* ------------------------------------------------------------------ */
+
+/* No Games/Apps/Media tabs — the function row carries them as icons. */
+html[data-interface="ps4"] .tb-tabs {
+  display: none;
+}
+
+html[data-interface="ps4"] .topbar {
+  justify-content: flex-end;
+  padding: 2.2rem 6rem 0 6rem;
+  height: 8.6rem;
+}
+
+/* Content row in the upper third; blocks sized in home.js (PS4_GEOM:
+   chosen 25.2rem, neighbours 19.6rem). */
+html[data-interface="ps4"] .carousel {
+  top: 13.4rem;
+  height: 25.6rem;
+}
+
+html[data-interface="ps4"] .tile-explore .tile-art::after {
+  font-size: 6.4rem;
+}
+
+/* The chosen block's name right below it. */
+html[data-interface="ps4"] .tile-title {
+  left: 17.4rem;
+  top: 40.4rem;
+  font-size: 3.6rem;
+}
+
+/* Info area: logo/title, short description and the buttons, compact. */
+html[data-interface="ps4"] .hub-main {
+  top: 46.4rem;
+  height: 30rem;
+}
+
+html[data-interface="ps4"] .hub-logo-wrap {
+  height: 10.5rem;
+  width: 52rem;
+}
+
+html[data-interface="ps4"] .hub-desc {
+  margin-top: 1.4rem;
+  max-width: 72rem;
+  font-size: 2.3rem;
+  -webkit-line-clamp: 2;
+}
+
+html[data-interface="ps4"] .hub-actions {
+  top: 21.6rem;
+}
+
+html[data-interface="ps4"] .hub-stats {
+  top: 22.4rem;
+}
+
+/* Info cards: a low row under the buttons, not half the screen. The
+   page still scrolls them up when focused (.scrolled in home.css). */
+html[data-interface="ps4"] .hub-cards {
+  top: 78rem;
+  height: 23rem;
+}
+
+html[data-interface="ps4"] .hub-cards-track {
+  gap: 2rem;
+}
+
+html[data-interface="ps4"] .hub-card {
+  width: 44rem;
+  height: 19.5rem;
+  padding: 2rem 2.4rem;
+  gap: 1.2rem;
+}
+
+/* What's New widgets: low cards in a row, theme visible around them. */
+html[data-interface="ps4"] .explore {
+  top: 47.6rem;
+  height: 40rem;
+}
+
+html[data-interface="ps4"] .ex-welcome {
+  font-size: 2.9rem;
+}
+
+html[data-interface="ps4"] .ex-viewport {
+  top: 3.9rem;
+  height: 34.5rem;
+}
+
+html[data-interface="ps4"] .ex-grid {
+  grid-template-columns: repeat(4, 44rem);
+  grid-template-rows: repeat(3, 10.4rem);
+  gap: 1.6rem;
+}
+
+html[data-interface="ps4"] .ex-w {
+  padding: 1.3rem 1.6rem;
 }

@@ -32,6 +32,11 @@ const SMALL = 10.6;
 const GAP = 0.8;
 const SEL_GAP = 1.678;
 const ANCHOR = 17.4;
+// The PS4's content row: much bigger square blocks, the neighbours nearly
+// as big as the chosen one (about 78%), filling the width of the screen.
+const PS4_GEOM = { big: 25.2, small: 19.6, gap: 1.4, selGap: 1.4, anchor: 17.4 };
+const geom = () =>
+  interfaceMode() === 'ps4' ? PS4_GEOM : { big: BIG, small: SMALL, gap: GAP, selGap: SEL_GAP, anchor: ANCHOR };
 
 /**
  * A React Native Animated.spring from rest as a CSS easing: its step response
@@ -110,10 +115,17 @@ export class HomeView {
     const ps4 = interfaceMode() === 'ps4';
     this.topItems.forEach((el) => {
       if (el.classList.contains('tb-ps4only')) el.classList.toggle('disabled', !ps4);
+      // The PS4 has no Games/Apps/Media tabs; its function row carries
+      // those as icons instead (see build()).
+      if (el.classList.contains('tb-tab')) el.classList.toggle('disabled', ps4);
     });
-    if (!ps4 && this.zone === 'top' && this.topNav.current?.classList.contains('tb-ps4only')) {
-      this.topNav.set(this.topItems.indexOf(this.searchBtn), { silent: true });
+    if (this.zone === 'top') {
+      const cur = this.topNav.current;
+      if (cur?.classList.contains('disabled')) {
+        this.topNav.set(this.topItems.indexOf(ps4 ? this.storeBtn : this.searchBtn), { silent: true });
+      }
     }
+    this.layout(true);
     this.restoreFocusVisual();
   }
 
@@ -162,12 +174,20 @@ export class HomeView {
     this.notifBtn = fn('tb-ps4only', 'bell', 'Notifications');
     this.friendsBtn = fn('tb-ps4only', 'friends', 'Friends');
     this.libBtn = fn('tb-ps4only', 'psLibrary', 'Library');
+    // Games/Apps/Media as function icons, since the PS4 interface hides
+    // the PS5's tabs; dataset.tab routes them through switchTab.
+    this.gamesBtn = fn('tb-ps4only', 'gamepad', 'Games');
+    this.gamesBtn.dataset.tab = 'game';
+    this.appsBtn = fn('tb-ps4only', 'grid', 'Apps');
+    this.appsBtn.dataset.tab = 'apps';
+    this.mediaBtn = fn('tb-ps4only', 'display', 'Media');
+    this.mediaBtn.dataset.tab = 'media';
     this.searchBtn = fn('', 'tbSearch', 'Search');
     this.settingsBtn = fn('', 'tbSettings', 'Settings');
     this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: t('Profile') });
     this.powerBtn = fn('tb-ps4only', 'power', 'Power');
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
-    this.topItems = [...this.tabs, this.storeBtn, this.notifBtn, this.friendsBtn, this.libBtn, this.searchBtn, this.settingsBtn, this.profileBtn, this.powerBtn];
+    this.topItems = [...this.tabs, this.storeBtn, this.notifBtn, this.friendsBtn, this.gamesBtn, this.appsBtn, this.mediaBtn, this.libBtn, this.searchBtn, this.settingsBtn, this.profileBtn, this.powerBtn];
     this.topNav = new FocusList(this.topItems);
     this.topNav.blur();
     this.topItems.forEach((el, i) => {
@@ -182,7 +202,7 @@ export class HomeView {
       'header',
       { class: 'topbar' },
       h('nav', { class: 'tb-tabs' }, ...this.tabs),
-      h('div', { class: 'tb-right' }, this.storeBtn, this.notifBtn, this.friendsBtn, this.libBtn, this.searchBtn, this.settingsBtn, this.profileBtn, this.powerBtn, this.clockEl)
+      h('div', { class: 'tb-right' }, this.storeBtn, this.notifBtn, this.friendsBtn, this.gamesBtn, this.appsBtn, this.mediaBtn, this.libBtn, this.searchBtn, this.settingsBtn, this.profileBtn, this.powerBtn, this.clockEl)
     );
 
     this.carousel = h('div', { class: 'carousel' });
@@ -412,21 +432,21 @@ export class HomeView {
   }
 
   layout(instant = false) {
-    const k = SMALL / BIG;
+    const g = geom();
     this.items.forEach((it, i) => {
       const el = this.tileEls.get(it.key);
       if (!el) return;
       if (instant) el.style.transition = 'none';
       let x;
-      let s = k;
+      let s = g.small / BIG;
       if (i === this.sel) {
-        x = ANCHOR;
-        s = 1;
-      } else if (i > this.sel) x = ANCHOR + BIG + SEL_GAP + (i - this.sel - 1) * (SMALL + GAP);
-      else x = ANCHOR - SEL_GAP - SMALL - (this.sel - i - 1) * (SMALL + GAP);
+        x = g.anchor;
+        s = g.big / BIG;
+      } else if (i > this.sel) x = g.anchor + g.big + g.selGap + (i - this.sel - 1) * (g.small + g.gap);
+      else x = g.anchor - g.selGap - g.small - (this.sel - i - 1) * (g.small + g.gap);
       el.style.transform = `translate3d(${x}rem,0,0) scale(${s})`;
       el.classList.toggle('sel', i === this.sel);
-      el.classList.toggle('off', x < -SMALL || x > 260);
+      el.classList.toggle('off', x < -g.small || x > 260);
       el.classList.toggle('before', i < this.sel);
     });
     if (instant) {
@@ -869,9 +889,16 @@ export class HomeView {
       case 'right':
         this.moveSel(1);
         break;
-      case 'up':
-        this.topNav.set(Math.max(0, this.tabs.findIndex((tab) => tab.dataset.tab === this.tab)), { silent: true });
+      case 'up': {
+        // PS5: up lands on the current tab. PS4: on the function row,
+        // on the icon of the tab being shown.
+        const target =
+          interfaceMode() === 'ps4'
+            ? { game: this.gamesBtn, apps: this.appsBtn, media: this.mediaBtn }[this.tab] || this.storeBtn
+            : this.tabs.find((tab) => tab.dataset.tab === this.tab) || this.tabs[0];
+        this.topNav.set(Math.max(0, this.topItems.indexOf(target)), { silent: true });
         this.focusZone('top');
+      }
         break;
       case 'down':
         if (this.items[this.sel]?.type === 'explore') this.focusZone('widgets');
@@ -1039,8 +1066,9 @@ export class HomeView {
     emit('clock');
     const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     const wide = car.getBoundingClientRect().width || innerWidth;
-    const k = SMALL / BIG;
-    const rowX = (i) => ANCHOR + (i - this.sel) * (SMALL + GAP);
+    const g = geom();
+    const k = g.small / BIG;
+    const rowX = (i) => g.anchor + (i - this.sel) * (g.small + g.gap);
     const tiles = this.items.map((it, i) => [i, this.tileEls.get(it.key)]).filter(([, t]) => t);
     // open_home and Home's music together as the row shows (the user,
     // 2026-12-05; the PS5 plays open_home as the animation starts).
@@ -1057,14 +1085,14 @@ export class HomeView {
       // From: a screen width to the right, see-through, lower, each tile shrunk to nothing.
       car.style.transition = 'none';
       car.style.transform = `translateX(${wide}px)`;
-      car.style.translate = `0 ${(BIG - SMALL) / 2}rem`;
+      car.style.translate = `0 ${(g.big - g.small) / 2}rem`;
       car.style.opacity = '0';
       tiles.forEach(([i, t]) => {
         const x = rowX(i);
         t.style.transition = 'none';
-        t.style.transform = `translate3d(${x + SMALL / 2}rem, ${SMALL / 2}rem, 0) scale(0)`;
+        t.style.transform = `translate3d(${x + g.small / 2}rem, ${g.small / 2}rem, 0) scale(0)`;
         t.classList.remove('sel');
-        t.classList.toggle('off', x < -SMALL || x > 260);
+        t.classList.toggle('off', x < -g.small || x > 260);
       });
       void car.offsetWidth;
       // (The row's own fade: its tiles' transitions bubble up too.)
@@ -1077,7 +1105,7 @@ export class HomeView {
       let n = 0;
       tiles.forEach(([i, t]) => {
         const x = rowX(i);
-        const onScreen = x > -SMALL && x * remPx < wide;
+        const onScreen = x > -g.small && x * remPx < wide;
         t.style.transition = onScreen ? `transform ${slower.dur}s ${slower.ease} ${n++ * 30}ms` : 'none';
         t.style.transform = `translate3d(${x}rem,0,0) scale(${k})`;
       });
