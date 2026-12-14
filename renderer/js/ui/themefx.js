@@ -44,6 +44,29 @@ function effectTheme() {
   return t;
 }
 
+// Every effect can also be picked by hand in Settings. A manual pick keeps
+// its own natural colours (a leaf is green/autumn, snow is white) whatever
+// theme is on and does not follow the selected game; Effect Colour can
+// still tint over it. Maple/embers/sparks/golden dust are colour variants
+// of the leaf/ember shapes.
+const MANUAL = {
+  leaves: ['92,160,64', '140,184,72', '196,132,52', '216,164,64', '72,140,72'],
+  maple: ['204,72,56', '176,44,44', '220,116,72', '188,60,52'],
+  goldleaves: ['216,172,76', '196,140,52', '238,208,132', '224,188,96'],
+  snow: ['255,255,255', '238,246,252', '214,232,244', '246,250,253'],
+  rain: ['168,190,205', '138,164,184', '196,214,226', '154,176,194'],
+  neonrain: ['255,45,170', '0,225,255', '150,70,255', '255,225,45'],
+  confetti: ['72,184,104', '232,196,72', '216,92,132', '72,164,204', '232,138,72', '150,116,196'],
+  petals: ['244,164,188', '250,205,220', '232,132,164', '255,238,244'],
+  embers: ['232,124,52', '204,72,36', '244,176,84', '250,214,150'],
+  sparks: ['176,116,220', '232,156,84', '112,196,220', '238,204,128'],
+  golddust: ['232,196,132', '216,172,104', '244,224,180', '204,160,96'],
+  fireflies: ['196,220,112', '232,220,128', '164,204,116', '220,232,150'],
+  spores: ['154,196,132', '116,168,104', '196,220,164', '136,184,116'],
+  stars: ['255,255,255', '226,236,248', '244,238,224', '204,220,240'],
+  pixels: ['96,172,72', '88,196,190', '224,184,72', '196,72,64', '88,128,196', '238,238,232'],
+};
+
 // The classic PlayStation blues, for the manual effects with no game theme.
 const CLASSIC = {
   ps3: ['120,190,255', '70,140,240', '190,225,255', '90,165,250'],
@@ -51,12 +74,24 @@ const CLASSIC = {
   ps5: ['220,235,255', '160,200,250', '255,255,255', '190,220,255'],
 };
 
+// "Effect Colour" in Settings: shades of one chosen colour over any
+// effect (shape and motion unchanged); Automatic keeps each game's own.
+const EFFECT_COLORS = {
+  white: ['255,255,255', '238,242,248', '214,224,238', '246,248,252'],
+  gold: ['238,196,92', '216,164,56', '250,224,150', '226,182,76'],
+  blue: ['96,168,250', '56,128,238', '156,204,255', '76,148,244'],
+  red: ['244,92,84', '220,56,56', '252,150,132', '232,72,64'],
+  green: ['92,214,124', '52,184,92', '156,236,176', '72,200,108'],
+  pink: ['248,150,196', '238,104,168', '252,204,226', '244,128,184'],
+  purple: ['184,132,246', '150,92,232', '216,186,252', '166,112,240'],
+};
+
 function wanted() {
   if (state.asleep || document.hidden || state.settings?.reduceMotion) return 'off';
   const choice = state.settings?.themeEffect || 'auto';
   if (choice === 'off') return 'off';
-  // Manual PS3/PS4/PS5 effects run with or without a game theme (classic
-  // blue when there is none); Automatic needs a theme to follow.
+  // Manual effects run with or without a game theme and never follow the
+  // selected game; Automatic needs a theme to follow.
   if (choice !== 'auto') return choice;
   const t = effectTheme();
   return t ? t.effect || 'ps5' : 'off';
@@ -181,9 +216,9 @@ function drawWaves(t, dt, now) {
 function drawParticles(t, dt, now) {
   const w = canvas.width;
   const h = canvas.height;
-  const rising = ['ps4', 'ps5', 'fireflies', 'pixels', 'dust', 'spores'].includes(kind);
+  const rising = ['ps4', 'ps5', 'fireflies', 'pixels', 'dust', 'embers', 'sparks', 'golddust', 'spores'].includes(kind);
   const rain = kind === 'rain' || kind === 'neonrain';
-  ctx.globalCompositeOperation = ['ps5', 'ps4', 'fireflies', 'neonrain', 'dust', 'spores', 'stars'].includes(kind) ? 'lighter' : 'source-over';
+  ctx.globalCompositeOperation = ['ps5', 'ps4', 'fireflies', 'neonrain', 'dust', 'embers', 'sparks', 'golddust', 'spores', 'stars'].includes(kind) ? 'lighter' : 'source-over';
   for (const p of particles) {
     const sway = Math.sin(t * 1.4 + p.ph) * (rain ? 2 : kind === 'stars' ? 1.5 : kind === 'spores' ? 9 : 14);
     p.x += (p.vx + sway) * dt;
@@ -226,12 +261,13 @@ function drawParticles(t, dt, now) {
         ctx.fillRect(-s / 2, -s / 2, s, s * 0.28);
       }
       ctx.restore();
-    } else if (kind === 'petals' || kind === 'leaves' || kind === 'goldleaves') {
+    } else if (kind === 'petals' || kind === 'leaves' || kind === 'maple' || kind === 'goldleaves') {
       // Real leaf/petal silhouette: pointed oval from two quadratic curves,
       // fluttering as it falls, with a subtle darker central vein.
       const petal = kind === 'petals';
-      const len = p.r * (petal ? 5.2 : 5.9);
-      const wid = p.r * (petal ? 1.7 : 1.32);
+      const len = p.r * (petal ? 5.2 : 8.2);
+      const wid = p.r * (petal ? 1.7 : 1.9);
+      if (!petal) ctx.globalAlpha = Math.min(1, p.a * 1.5 * fadeScale(now));
       const bulge = petal ? len * 0.16 : 0; // petals rounder, leaves pointed
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -274,7 +310,7 @@ function drawParticles(t, dt, now) {
       ctx.arc(0, 0, Math.max(0.9, p.r * 0.45), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-    } else if (kind === 'dust') {
+    } else if (kind === 'dust' || kind === 'embers' || kind === 'sparks' || kind === 'golddust') {
       // Ember spark: short flickering streak rising, brighter at the head.
       const flick = 0.65 + 0.35 * Math.sin(t * 9 + p.ph * 3);
       ctx.globalAlpha = Math.min(1, p.a * flick * fadeScale(now));
@@ -391,7 +427,10 @@ let palette = '';
 export function syncThemeFx() {
   const t = effectTheme();
   const next = wanted();
-  colors = (t && t.effectColors) || CLASSIC[next] || ['255,255,255'];
+  const manual = (state.settings?.themeEffect || 'auto') !== 'auto';
+  colors = EFFECT_COLORS[state.settings?.themeEffectColor]
+    || (manual && (MANUAL[next] || CLASSIC[next]))
+    || (t && t.effectColors) || CLASSIC[next] || ['255,255,255'];
   if (next === 'off') {
     kind = 'off';
     stop();
@@ -427,5 +466,5 @@ window.addEventListener('resize', () => {
 document.addEventListener('visibilitychange', syncThemeFx);
 on('sleep', syncThemeFx);
 on('settings', (k) => {
-  if (k === null || ['appearance', 'themeEffect', 'themeQuality', 'reduceMotion'].includes(k)) syncThemeFx();
+  if (k === null || ['appearance', 'themeEffect', 'themeEffectColor', 'themeQuality', 'reduceMotion'].includes(k)) syncThemeFx();
 });

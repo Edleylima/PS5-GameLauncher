@@ -1,7 +1,10 @@
 // Explore, the first tile on Home (as on the PS5): "Welcome back" and a grid of
-// widgets under the tile row. Your activity, the DualSense's battery, the PC's
-// drives (L1 / R1 to go through them), game captures, Steam friends, the game
-// played last, what's new in the launcher, and downloads.
+// widgets under the tile row. What's new (a featured Steam game from the
+// launcher's own store) up front, then downloads, the big Most Played
+// carousel (L1 / R1 through the ranking) with the PC's drives under it
+// (L1 / R1 there too), this PC's specs, Steam friends, the controller,
+// the game played last, and game captures last (empty for many, so it no
+// longer takes a prime spot).
 //
 // The grid is laid out in columns and rows like the PS5's; moving between
 // widgets remembers the row it came from, so going right through a tall widget
@@ -9,7 +12,7 @@
 
 import { h, escapeHtml, fmtPlaytime, timeAgo, clamp, scrollXToReveal } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl } from '../state.js';
+import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl, gamesIn, sourceName } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { glyph } from './glyphs.js';
@@ -19,7 +22,7 @@ import { progressOf } from './downloads.js';
 import { loadStorage, fmtSize, driveName } from '../views/storage.js';
 import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { update } from '../updates.js';
-import { t } from '../i18n.js';
+import { t, language } from '../i18n.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
@@ -36,29 +39,41 @@ export class ExploreHub {
     this.pc = null;
     this.pcAt = 0;
     this.pcTimer = 0;
+    this.newsItem = null; // Steam's featured game for the What's New widget
+    this.newsAt = 0;
     this.wantRow = 0;
+    this.mostIndex = 0;
+    this.mostGame = null;
+    this.mostDir = 0;
     this.index = 0;
     this.focusedEl = null;
     this.welcome = h('div', { class: 'ex-welcome' });
     this.grid = h('div', { class: 'ex-grid' });
     this.el = h('div', { class: 'explore' }, this.welcome, h('div', { class: 'ex-viewport' }, this.grid));
+    // Front to back, packed into columns by layout(): What's New first
+    // (visible without scrolling, and the first widget Down lands on),
+    // then the big Most Played carousel, This PC, friends, recent and
+    // Captures last — it sits empty for anyone who never captures, so it
+    // gives up its prime spot but stays reachable. The small cards fill
+    // the gaps under the tall ones (downloads under What's New, storage
+    // under Most Played, the controller under friends). The three big
+    // new cards can be turned off in Settings > Appearance; layout()
+    // repacks the rest with no holes. Nothing else is removed or shrunk.
     this.widgets = [
-      { id: 'activity', col: 0, row: 0, cs: 1, rs: 1, build: () => this.buildActivity(), run: () => host.openView('library', { tab: 'game', sort: 'playtime' }) },
-      { id: 'pad', col: 0, row: 1, cs: 1, rs: 1, build: () => this.buildPad(), run: () => host.openView('settings', { category: 'accessories' }) },
-      { id: 'storage', col: 0, row: 2, cs: 1, rs: 1, build: () => this.buildStorage(), run: () => host.openView('settings', { category: 'storage' }) },
-      { id: 'captures', col: 1, row: 0, cs: 1, rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
-      { id: 'friends', col: 2, row: 0, cs: 1, rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
-      { id: 'recent', col: 2, row: 2, cs: 1, rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
-      { id: 'news', col: 3, row: 0, cs: 1, rs: 2, build: () => this.buildNews(), run: () => host.openView('settings', { category: 'system', section: 'System Software' }) },
-      { id: 'downloads', col: 3, row: 2, cs: 1, rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
-      // A fifth column, added beside the others (nothing shrinks or goes):
-      // this PC's CPU, GPU, RAM and Windows, tall like Captures.
-      { id: 'pc', col: 4, row: 0, cs: 1, rs: 3, build: () => this.buildPc(), run: () => host.openView('settings', { category: 'system' }) },
+      { id: 'news', rs: 2, setting: 'exploreNews', build: () => this.buildNews(), run: () => this.openNews() },
+      { id: 'activity', rs: 2, setting: 'exploreMostPlayed', build: () => this.buildActivity(), run: () => this.openMostPlayed() },
+      { id: 'pc', rs: 3, setting: 'explorePc', build: () => this.buildPc(), run: () => host.openView('settings', { category: 'system' }) },
+      { id: 'friends', rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
+      { id: 'downloads', rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
+      { id: 'storage', rs: 1, build: () => this.buildStorage(), run: () => host.openView('settings', { category: 'storage' }) },
+      { id: 'pad', rs: 1, build: () => this.buildPad(), run: () => host.openView('settings', { category: 'accessories' }) },
+      { id: 'recent', rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
+      { id: 'captures', rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
     ];
+    for (const w of this.widgets) { w.col = 0; w.row = 0; w.cs = 1; }
     this.widgets.forEach((w, i) => {
       w.el = h('button', {
         class: `ex-w ex-${w.id} fx`,
-        style: { gridColumn: `${w.col + 1} / span ${w.cs}`, gridRow: `${w.row + 1} / span ${w.rs}` },
         onmouseenter: () => mouseActive() && host.onFocusRequest(i, 'hover'),
         onclick: () => {
           // Collapsed (only the first row peeking at the bottom): the click
@@ -70,6 +85,7 @@ export class ExploreHub {
       });
       this.grid.append(w.el);
     });
+    this.layout();
     this.render();
 
     const visible = () => this.el.isConnected && !state.asleep && !!this.el.closest('.view.active');
@@ -86,8 +102,50 @@ export class ExploreHub {
     when('update', ['news']);
     on('settings', (k) => {
       if (k === null || k === 'profileName') this.paintWelcome();
+      if (k === null || ['exploreNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
+        this.layout();
+        this.render();
+        this.refocus();
+        this.scrollTo(this.current);
+      }
     });
     on('device', () => visible() && this.paint('storage'));
+  }
+
+  /** Pack the visible widgets into 3-row columns, first fit: tall cards
+   *  first in list order, small ones filling under them. Turning a card
+   *  off in Settings leaves no hole and navigation follows the new grid. */
+  layout() {
+    const cols = [];
+    for (const w of this.widgets) {
+      w.shown = !w.setting || state.settings[w.setting] !== false;
+      if (!w.shown) {
+        w.col = -1;
+        w.row = -1;
+        w.el.style.display = 'none';
+        continue;
+      }
+      let placed = false;
+      for (let c = 0; !placed; c++) {
+        cols[c] ||= [false, false, false];
+        for (let r = 0; r + w.rs <= 3; r++) {
+          if (cols[c].slice(r, r + w.rs).some(Boolean)) continue;
+          for (let k = r; k < r + w.rs; k++) cols[c][k] = true;
+          w.col = c;
+          w.row = r;
+          placed = true;
+          break;
+        }
+      }
+      w.el.style.display = '';
+      w.el.style.gridColumn = `${w.col + 1} / span ${w.cs}`;
+      w.el.style.gridRow = `${w.row + 1} / span ${w.rs}`;
+    }
+    if (!this.current || !this.current.shown) {
+      const first = this.widgets.findIndex((w) => w.shown);
+      this.index = first >= 0 ? first : 0;
+      this.wantRow = this.current ? this.current.row : 0;
+    }
   }
 
   /** Everything drawn again (and the data that is fetched, fetched again now and then). */
@@ -116,12 +174,46 @@ export class ExploreHub {
         .catch(() => {});
     }
     this.loadPc();
+    // What's New is the first card now, peeking even collapsed: fetch its
+    // featured game once (cached half an hour) so the cover shows there.
+    this.loadNews();
     this.render();
+  }
+
+  /** What's New shows a featured Steam game (steamstore.rs featured, adult
+   *  filter included): fetched once when Explore shows (its cover peeks in
+   *  the collapsed row), kept in memory for half an hour, never polled.
+   *  No answer keeps the launcher card. */
+  loadNews() {
+    const now = Date.now();
+    if (state.settings.exploreNews === false || now - this.newsAt < 30 * 60 * 1000 || !api.storeFeatured) return;
+    this.newsAt = now;
+    const lang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
+    api.storeFeatured(lang).then((r) => {
+      const items = ((r && r.items) || []).filter((it) => it && it.appid && it.name);
+      if (!items.length) return;
+      const owned = (it) => state.games.some((g) => g.source === 'steam' && String(g.steamAppId) === String(it.appid));
+      const deal = (it) => !!(it.price && it.price.discount);
+      this.newsItem =
+        items.find((it) => deal(it) && !owned(it)) ||
+        items.find((it) => deal(it)) ||
+        items.find((it) => !owned(it)) ||
+        items[0];
+      this.paint('news');
+    }).catch(() => {
+      this.newsAt = 0; // try again next time Explore expands
+    });
+  }
+
+  openNews() {
+    if (this.newsItem) this.host.openView('storeapp', { appid: String(this.newsItem.appid), item: this.newsItem });
+    else this.host.openView('settings', { category: 'system', section: 'System Software' });
   }
 
   /** This PC's specs and use: read now, then every few seconds only while
    *  Explore is expanded on screen and awake (never while a game runs). */
   loadPc() {
+    if (state.settings.explorePc === false) return;
     const now = Date.now();
     if (now - this.pcAt < 2500) return;
     this.pcAt = now;
@@ -147,7 +239,7 @@ export class ExploreHub {
 
   paint(id) {
     const w = this.widgets.find((x) => x.id === id);
-    if (!w) return;
+    if (!w || !w.shown) return;
     // The storage widget keeps its elements, so the ring and numbers can move.
     if (id === 'storage' && w.el.firstChild) return this.paintStorage(w.el);
     const html = w.build();
@@ -155,6 +247,7 @@ export class ExploreHub {
       w.el._html = html;
       w.el.innerHTML = html;
       if (id === 'recent' && this.recentGame) w.el.querySelector('.ex-recent-art')?.append(tileArt(this.recentGame));
+      if (id === 'activity' && this.mostGame) w.el.querySelector('.ex-most-art')?.append(tileArt(this.mostGame));
       w.el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic));
     }
     if (id === 'storage') this.paintStorage(w.el);
@@ -164,18 +257,78 @@ export class ExploreHub {
   /* Widgets                                                           */
   /* ---------------------------------------------------------------- */
 
+  /** Every game with play time, most played first. */
+  rankedMostPlayed() {
+    return gamesIn('game')
+      .filter((g) => !g.hidden && playtimeOf(g) > 0)
+      .sort((a, b) => playtimeOf(b) - playtimeOf(a) || lastActive(b) - lastActive(a) || a.name.localeCompare(b.name));
+  }
+
+  openMostPlayed() {
+    if (this.mostGame) this.host.focusGame(this.mostGame.id);
+    else this.host.openView('library', { tab: 'game', sort: 'playtime' });
+  }
+
+  /** L1 / R1 on Most Played: the game before / after in the ranking. */
+  switchMostPlayed(d) {
+    const ranked = this.rankedMostPlayed();
+    if (ranked.length < 2) {
+      sfx.bump();
+      return;
+    }
+    sfx.move();
+    this.mostDir = d;
+    this.mostIndex = (this.mostIndex + d + ranked.length) % ranked.length;
+    this.mostGame = ranked[this.mostIndex];
+    this.paint('activity');
+  }
+
   buildActivity() {
     const games = state.games.filter((g) => g.category !== 'media' && !g.hidden);
     const total = games.reduce((n, g) => n + playtimeOf(g), 0);
-    const top = games.reduce((best, g) => (playtimeOf(g) > (best ? playtimeOf(best) : 0) ? g : best), null);
-    const share = top && total ? Math.round((playtimeOf(top) / total) * 100) : 0;
+    const ranked = this.rankedMostPlayed();
+    // Keep showing the same game if the library changes under the carousel.
+    const kept = this.mostGame ? ranked.findIndex((g) => g.id === this.mostGame.id) : -1;
+    this.mostIndex = kept >= 0 ? kept : clamp(this.mostIndex, 0, Math.max(0, ranked.length - 1));
+    const game = ranked[this.mostIndex] || null;
+    this.mostGame = game;
+    const played = game ? playtimeOf(game) : 0;
+    const share = game && total ? (played / total) * 100 : 0;
+    const shareText = share >= 10 || share === 0 ? `${Math.round(share)}%` : `${share.toFixed(1).replace('.', ',')}%`;
     const shots = this.captures ? this.captures.length : null;
     const favs = games.filter((g) => g.favorite).length;
     const stat = (ic, value, label) => `<span class="ex-stat" title="${escapeHtml(t(label))}">${icon(ic)}<b>${escapeHtml(String(value))}</b></span>`;
-    return `<div class="ex-stats">${stat('gamepad', games.length, 'Games')}${stat('clock', total ? fmtPlaytime(total) : '0h', 'Play time')}${stat('camera', shots ?? '–', 'Captures')}${stat('star', favs, 'Favorites')}</div>
-      <div class="ex-most">${icon('trophy')}<span class="ex-most-name">${escapeHtml(top ? top.name : t('No play time yet'))}</span></div>
-      <div class="ex-most-line"><span>${escapeHtml(t('Most played'))}</span><span>${top ? `${share}%` : ''}</span></div>
-      <div class="ex-bar"><i style="width:${share}%"></i></div>`;
+    const stats = `<div class="ex-stats">${stat('gamepad', games.length, 'Games')}${stat('clock', total ? fmtPlaytime(total) : '0h', 'Play time')}${stat('camera', shots ?? '–', 'Captures')}${stat('star', favs, 'Favorites')}</div>`;
+    if (!game) {
+      return `${stats}<div class="ex-most-empty">${icon('trophy')}<span>${escapeHtml(t('No play time yet'))}</span></div>`;
+    }
+    const hero = artUrl(game, 'hero') || artUrl(game, 'banner') || artUrl(game, 'capsule') || artUrl(game, 'grid');
+    const last = lastActive(game);
+    // At most nine dots: with a long ranking they read as progress through
+    // it, and the counter beside them says exactly where you are.
+    const dotCount = Math.min(9, ranked.length);
+    const activeDot = ranked.length > 1 ? Math.round((this.mostIndex / (ranked.length - 1)) * (dotCount - 1)) : 0;
+    const dots = Array.from({ length: dotCount }, (_, i) => `<i class="${i === activeDot ? 'on' : ''}"></i>`).join('');
+    const dirClass = this.mostDir < 0 ? ' from-left' : this.mostDir > 0 ? ' from-right' : '';
+    return `${hero ? `<img class="ex-most-bg" src="${escapeHtml(hero)}" alt="" loading="lazy" decoding="async" draggable="false">` : ''}
+      <span class="ex-most-shade"></span>
+      ${stats}
+      <div class="ex-most-main${dirClass}" data-v="${escapeHtml(String(game.artVersion || ''))}|${escapeHtml(artUrl(game, 'grid') || '')}">
+        <span class="ex-most-art"></span>
+        <span class="ex-most-info">
+          <span class="ex-most-kicker">${icon('trophy')}<span>${escapeHtml(t('Most Played'))}</span><b>${escapeHtml(t('#{n}', { n: this.mostIndex + 1 }))}</b></span>
+          <span class="ex-most-name">${escapeHtml(game.name)}</span>
+          <span class="ex-most-meta">${escapeHtml(sourceName(game))}${last ? ` · ${escapeHtml(timeAgo(last))}` : ''}</span>
+          <span class="ex-most-line"><span><b>${escapeHtml(fmtPlaytime(played))}</b> ${escapeHtml(t('played'))}</span><span>${shareText}</span></span>
+          <span class="ex-bar"><i style="width:${Math.max(1, Math.min(100, share))}%"></i></span>
+        </span>
+      </div>
+      <div class="ex-most-pager">
+        ${glyph('l1')}<span class="ex-most-arrow">${icon('chevronLeft')}</span>
+        <span class="ex-dots">${dots}</span>
+        <span class="ex-most-count">${escapeHtml(t('{n} of {total}', { n: this.mostIndex + 1, total: ranked.length }))}</span>
+        <span class="ex-most-arrow">${icon('chevronRight')}</span>${glyph('r1')}
+      </div>`;
   }
 
   buildPad() {
@@ -337,6 +490,26 @@ export class ExploreHub {
     const v = (state.info && state.info.version) || '';
     const latest = s && s.latest && s.latest.version;
     const waiting = s && ['available', 'downloading', 'ready'].includes(s.status);
+    const it = this.newsItem;
+    if (it && !waiting) {
+      const a = it.art || {};
+      const art = a.main || a.hero || a.header || a.background || '';
+      const p = it.price || {};
+      const price = p.free
+        ? `<span class="ex-news-final">${escapeHtml(t('price|Free'))}</span>`
+        : p.final
+          ? `${p.discount ? `<span class="ex-news-disc">-${p.discount}%</span>` : ''}${p.original ? `<s class="ex-news-orig">${escapeHtml(p.original)}</s>` : ''}<span class="ex-news-final">${escapeHtml(p.final)}</span>`
+          : it.comingSoon
+            ? `<span class="ex-news-final">${escapeHtml(it.releaseText || t('Coming Soon'))}</span>`
+            : '';
+      return `${art ? `<img class="ex-news-art" src="${escapeHtml(art)}" alt="" loading="lazy" decoding="async" draggable="false">` : '<span class="ex-news-glow"></span>'}
+        <span class="ex-news-shade"></span>
+        <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
+        <span class="ex-news-tag">${escapeHtml(t(p.discount ? 'Steam Deal' : 'Featured on Steam'))}</span>
+        <span class="ex-news-game">${escapeHtml(it.name)}</span>
+        ${price ? `<span class="ex-news-price">${price}</span>` : ''}
+        <span class="ex-news-more">${escapeHtml(t('See in the Steam Store'))}${icon('chevronRight')}</span>`;
+    }
     return `<span class="ex-news-glow"></span>
       <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
       <span class="ex-news-sub">${escapeHtml(waiting ? t('Version {v} is available', { v: latest }) : t('PS5 Game Launcher {v}', { v }))}</span>
@@ -450,8 +623,10 @@ export class ExploreHub {
   }
 
   set(i, how = '') {
+    this.loadNews(); // focus in the widgets means Explore is expanded
     i = clamp(i, 0, this.widgets.length - 1);
-    this.index = i;
+    if (!this.widgets[i].shown) i = this.widgets.findIndex((w) => w.shown);
+    this.index = Math.max(0, i);
     const w = this.current;
     if (how !== 'keep-row') this.wantRow = w.row;
     this.refocus();
@@ -475,7 +650,7 @@ export class ExploreHub {
     const overlapCols = (a, b) => a.col < b.col + b.cs && b.col < a.col + a.cs;
     let best = null;
     if (dir === 'left' || dir === 'right') {
-      const cols = this.widgets.filter((w) => (dir === 'right' ? w.col >= cur.col + cur.cs : w.col + w.cs <= cur.col));
+      const cols = this.widgets.filter((w) => w.shown && (dir === 'right' ? w.col >= cur.col + cur.cs : w.col + w.cs <= cur.col));
       if (!cols.length) return false;
       const col = dir === 'right' ? Math.min(...cols.map((w) => w.col)) : Math.max(...cols.map((w) => w.col + w.cs - 1));
       const inCol = cols.filter((w) => (dir === 'right' ? w.col === col : w.col + w.cs - 1 === col));
@@ -485,7 +660,7 @@ export class ExploreHub {
       this.scrollTo(best);
       return true;
     }
-    const cands = this.widgets.filter((w) => overlapCols(w, cur) && (dir === 'down' ? w.row >= cur.row + cur.rs : w.row + w.rs <= cur.row));
+    const cands = this.widgets.filter((w) => w.shown && overlapCols(w, cur) && (dir === 'down' ? w.row >= cur.row + cur.rs : w.row + w.rs <= cur.row));
     if (!cands.length) return false;
     best = cands.sort((a, b) => (dir === 'down' ? a.row - b.row : b.row - a.row))[0];
     this.set(this.widgets.indexOf(best));
@@ -495,7 +670,7 @@ export class ExploreHub {
   /**
    * Columns off either edge slide fully into view. The widget's offsetLeft is
    * relative to the grid, so the grid's own left inset (17.4rem) counts too —
-   * leaving it out left the last column (What's New / Downloads) cut off by
+   * leaving it out left the last column (Captures) cut off by
    * that much. The right margin keeps it clear of TV overscan; the left one
    * is the grid's inset, so the first column lands back at the start.
    */
@@ -528,8 +703,12 @@ export class ExploreHub {
     w.run();
   }
 
-  /** L1 / R1: the storage widget changes drive; elsewhere they're not for us. */
+  /** L1 / R1: Most Played changes game, storage changes drive. */
   shoulder(d) {
+    if (this.current.id === 'activity') {
+      this.switchMostPlayed(d);
+      return true;
+    }
     if (this.current.id !== 'storage') return false;
     this.switchDrive(d);
     return true;

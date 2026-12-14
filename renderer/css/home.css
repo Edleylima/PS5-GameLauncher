@@ -136,12 +136,13 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   position: relative;
 }
 
-/* As wide as "8:06 PM" at least: SST's digits aren't all the same width, so
-   without it the icons would shift with the time. */
+/* Date beside the time ("seg, 14 de dez · 16:55"); wide enough that the
+   icons don't shift as the minutes change. */
 .tb-clock {
   font-size: 3.65rem;
   font-weight: 300;
-  min-width: 13.8rem;
+  min-width: 34rem;
+  white-space: nowrap;
   margin-left: 4.3rem;
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -1254,7 +1255,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   left: 17.4rem;
   top: 0;
   display: grid;
-  grid-template-columns: repeat(5, 50.4rem);
+  grid-template-columns: repeat(6, 50.4rem);
   grid-template-rows: repeat(3, 15.2rem);
   gap: 2.4rem;
   transition: transform calc(0.45s * var(--spd)) var(--ease-out);
@@ -1476,16 +1477,42 @@ html.font-sst .gh-name {
   transition: width 0.6s var(--ease-out);
 }
 
-/* Your activity (where the PS5 has trophies) */
+/* Your activity (where the PS5 has trophies): the big Most Played
+   carousel, two rows tall, storage right under it. L1 / R1 walk the
+   ranking; the arrows move between cards, so they never fight. */
 .ex-activity {
   flex-direction: column;
   justify-content: space-between;
+  overflow: hidden;
+}
+
+.ex-most-bg,
+.ex-most-shade {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.ex-most-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+}
+
+.ex-most-shade {
+  background: linear-gradient(180deg, rgba(5, 8, 18, 0.62) 0%, rgba(5, 8, 18, 0.42) 42%, rgba(5, 8, 18, 0.88) 100%);
+}
+
+.ex-activity > :not(.ex-most-bg):not(.ex-most-shade) {
+  position: relative;
 }
 
 .ex-stats {
   display: flex;
   gap: 3.2rem;
   font-size: 2.3rem;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.55);
 }
 
 .ex-stat {
@@ -1504,37 +1531,144 @@ html.font-sst .gh-name {
   white-space: nowrap;
 }
 
-.ex-most {
+.ex-most-main {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  font-size: 2.2rem;
-  font-weight: 600;
+  gap: 2.2rem;
   min-width: 0;
 }
 
-.ex-most svg.ic {
-  font-size: 2.5rem;
+.ex-most-main.from-left { animation: exSlideL 0.4s var(--ease-out); }
+.ex-most-main.from-right { animation: exSlideR 0.4s var(--ease-out); }
+
+.ex-most-art {
+  position: relative;
+  flex: none;
+  width: 15.2rem;
+  height: 15.2rem;
+  border-radius: 1.2rem;
+  overflow: hidden;
+  box-shadow: 0 1rem 2.6rem rgba(0, 0, 0, 0.5);
+}
+
+.ex-most-art .tile-art {
+  position: absolute;
+  inset: 0;
+}
+
+.ex-most-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.ex-most-kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
   color: #e9c46a;
 }
 
+.ex-most-kicker svg.ic {
+  font-size: 2.3rem;
+}
+
+.ex-most-kicker b {
+  margin-left: auto;
+  padding: 0.15rem 0.9rem;
+  border-radius: 0.7rem;
+  background: rgba(233, 196, 106, 0.22);
+  color: #ffe9ad;
+  font-size: 2rem;
+  letter-spacing: 0;
+}
+
 .ex-most-name {
+  font-size: 3.1rem;
+  font-weight: 700;
+  line-height: 1.12;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
+  text-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.6);
+}
+
+.ex-most-meta {
+  font-size: 2rem;
+  color: var(--text-2);
   white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .ex-most-line {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   font-size: 2.1rem;
   color: var(--text-2);
-  margin-bottom: -0.6rem;
+}
+
+.ex-most-line b {
+  font-size: 2.6rem;
+  color: #fff;
 }
 
 .ex-most-line span:last-child {
+  font-weight: 700;
+  color: #fff;
+}
+
+.ex-most-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  font-size: 1.7rem;
+  color: var(--text-2);
+  opacity: 0.72;
+  transition: opacity var(--fade-out);
+}
+
+.ex-activity.focused .ex-most-pager {
+  opacity: 1;
+  transition: opacity var(--fade-in);
+}
+
+.ex-most-arrow {
+  display: flex;
+  font-size: 2.2rem;
+  color: #fff;
+}
+
+.ex-most-count {
+  min-width: 7rem;
+  text-align: center;
   font-weight: 600;
   color: #fff;
+  white-space: nowrap;
+}
+
+.ex-most-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.2rem;
+  font-size: 2.4rem;
+  color: var(--text-2);
+}
+
+.ex-most-empty svg.ic {
+  font-size: 3rem;
+  color: #e9c46a;
 }
 
 /* DualSense */
@@ -2049,8 +2183,70 @@ html.font-sst .gh-name {
     radial-gradient(ellipse 50% 40% at 10% 100%, rgba(10, 20, 80, 0.5), transparent 70%);
 }
 
-.ex-news > :not(.ex-news-glow) {
+.ex-news {
+  overflow: hidden;
+}
+
+.ex-news-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ex-news-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(4, 18, 60, 0.25) 0%, rgba(4, 18, 60, 0.05) 38%, rgba(3, 12, 44, 0.88) 78%, rgba(3, 10, 38, 0.96) 100%);
+}
+
+.ex-news > :not(.ex-news-glow):not(.ex-news-art):not(.ex-news-shade) {
   position: relative;
+}
+
+.ex-news-tag {
+  margin-top: 0.6rem;
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9fd8ff;
+}
+
+.ex-news-game {
+  margin-top: 0.3rem;
+  font-size: 2.7rem;
+  font-weight: 700;
+  line-height: 1.15;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ex-news-price {
+  margin-top: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  font-size: 2.1rem;
+}
+
+.ex-news-disc {
+  padding: 0.15rem 0.7rem;
+  border-radius: 0.5rem;
+  background: #4c6b22;
+  color: #beee11;
+  font-weight: 700;
+}
+
+.ex-news-orig {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.ex-news-final {
+  font-weight: 700;
 }
 
 .ex-news-sub {

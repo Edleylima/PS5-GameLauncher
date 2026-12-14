@@ -100,5 +100,10 @@
   "profileId": null,
   "debugMode": false,
   "debugHud": false,
-  "debugTrace": false
+  "debugTrace": false,
+  "showDate": true,
+  "exploreNews": true,
+  "explorePc": true,
+  "exploreMostPlayed": true,
+  "themeEffectColor": "auto"
 }

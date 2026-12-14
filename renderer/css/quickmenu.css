@@ -73,6 +73,7 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
 .qm-clock {
   font-size: 3.4rem;
   font-weight: 300;
+  white-space: nowrap;
 }
 
 /* Cards ----------------------------------------------------------------- */

@@ -1,10 +1,11 @@
-import { $, h, sleep } from './util.js';
+import { $, h, sleep, fmtClock } from './util.js';
 import { state, on, emit, loadState, api, pushNotification, setSetting } from './state.js';
 import { setHandler, externalAction, externalStick, setGamepadPolling, setGamepadProbe, useGamepadApi } from './input.js';
 import { sfx, configureSound, setAmbient, setMusicScene, ps5BootMusic, ps5ChimeReady, fadeOutMusic, unlockAudio, resetAudio, setSoundPacks, withBuiltinPacks } from './sound.js';
 import { themeActive, setThemeConditions } from './thememusic.js';
 import { background } from './background.js';
 import { heroBg } from './ui/herobg.js';
+import { syncThemeFx } from './ui/themefx.js';
 import { prepareBackgroundLight } from './ui/ps5light.js';
 import { applyAppearance } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
@@ -258,6 +259,7 @@ function applySettings() {
   updateAmbient();
   background.setMode(s.reduceMotion && s.background === 'animated' ? 'static' : s.background);
   heroBg.setMotion(s.reduceMotion ? 'off' : s.backgroundMotion || (s.heroMotion === false ? 'off' : 'slow'));
+  syncThemeFx();
   updateClocks();
 }
 
@@ -265,7 +267,7 @@ function updateClocks() {
   if (state.asleep || document.hidden) return;
   const s = state.settings;
   const now = new Date();
-  const text = now.toLocaleTimeString(language(), { hour: 'numeric', minute: '2-digit', hour12: !s.clock24 });
+  const text = fmtClock(now, s.clock24, s.showDate !== false);
   const vis = s.showClock === false ? 'hidden' : '';
   document.querySelectorAll('[data-clock]').forEach((el) => {
     if (el.textContent !== text) el.textContent = text;

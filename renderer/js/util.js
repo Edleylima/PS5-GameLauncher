@@ -79,6 +79,15 @@ export function timeAgo(ts) {
   return fmtDate(ts);
 }
 
+/** Top-bar clock, with the date beside it when asked: "seg, 14 de dez ·
+ *  16:55" in Portuguese, each language's own short weekday/day/month. */
+export function fmtClock(now, hour24, showDate = true) {
+  const time = now.toLocaleTimeString(language(), { hour: 'numeric', minute: '2-digit', hour12: !hour24 });
+  if (!showDate) return time;
+  const date = now.toLocaleDateString(language(), { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+  return `${date} · ${time}`;
+}
+
 export function fmtDate(ts) {
   if (!ts) return '';
   return new Date(ts).toLocaleDateString(language(), { year: 'numeric', month: 'short', day: 'numeric' });

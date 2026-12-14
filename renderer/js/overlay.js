@@ -12,7 +12,8 @@ import { QuickMenu } from './views/quickmenu.js';
 import { loadDiscord } from './discord.js';
 import { startDebug } from './debug.js';
 import { loadFriends } from './steamfriends.js';
-import { setLanguage, language } from './i18n.js';
+import { setLanguage } from './i18n.js';
+import { fmtClock } from './util.js';
 import { toast } from './ui/toast.js';
 import { openCaptureBar } from './ui/capturebar.js';
 import { applyAppearance } from './appearance.js';
@@ -47,7 +48,7 @@ function applySettings() {
 
 function updateClock() {
   const s = state.settings;
-  const text = new Date().toLocaleTimeString(language(), { hour: 'numeric', minute: '2-digit', hour12: !s.clock24 });
+  const text = fmtClock(new Date(), s.clock24, s.showDate !== false);
   document.querySelectorAll('[data-clock]').forEach((el) => {
     el.textContent = text;
     el.style.visibility = s.showClock === false ? 'hidden' : '';
