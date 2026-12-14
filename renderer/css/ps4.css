@@ -482,3 +482,361 @@ html[data-interface="ps4"] .qm-panel {
   border-radius: 0.8rem;
   background: rgba(4, 42, 112, 0.97);
 }
+
+/* ------------------------------------------------------------------ */
+/* PS4 themes (System › Appearance › PS4 Theme): the console's own,   */
+/* recreated. Each theme only sets its palette (--ps4-* triplets) and, */
+/* for the scenic ones further down, its background art; the surfaces  */
+/* below read the palette, so Flow, the system colours and the rest   */
+/* all dress the same interface. A game theme's art still stands      */
+/* behind Home over this, as the PS4's themes sat behind its tiles.   */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] {
+  --ps4-deep: 3 24 72;
+  --ps4-mid: 8 58 158;
+  --ps4-bright: 46 127 224;
+  --ps4-accent: 0 160 230;
+  --ps4-panel: 4 40 110;
+  --ps4-glow: 140 200 255;
+}
+/* The system colours firmware 2.0 added (blue is Flow itself). */
+html[data-interface="ps4"][data-ps4-theme="rosa"] { --ps4-deep: 74 10 44; --ps4-mid: 168 32 96; --ps4-bright: 240 110 170; --ps4-accent: 245 110 175; --ps4-panel: 110 18 68; --ps4-glow: 255 170 210; }
+html[data-interface="ps4"][data-ps4-theme="vermelho"] { --ps4-deep: 72 8 8; --ps4-mid: 160 26 22; --ps4-bright: 232 84 60; --ps4-accent: 240 90 70; --ps4-panel: 104 16 14; --ps4-glow: 255 160 140; }
+html[data-interface="ps4"][data-ps4-theme="marinho"] { --ps4-deep: 4 12 48; --ps4-mid: 16 42 110; --ps4-bright: 52 96 190; --ps4-accent: 80 140 240; --ps4-panel: 10 28 80; --ps4-glow: 130 170 255; }
+html[data-interface="ps4"][data-ps4-theme="cinza"] { --ps4-deep: 22 24 28; --ps4-mid: 58 62 70; --ps4-bright: 120 128 140; --ps4-accent: 170 180 195; --ps4-panel: 38 42 48; --ps4-glow: 200 210 225; }
+html[data-interface="ps4"][data-ps4-theme="dourado"] { --ps4-deep: 66 44 4; --ps4-mid: 150 104 16; --ps4-bright: 222 170 60; --ps4-accent: 240 190 80; --ps4-panel: 96 66 10; --ps4-glow: 255 220 150; }
+html[data-interface="ps4"][data-ps4-theme="aco"] { --ps4-deep: 30 58 92; --ps4-mid: 84 132 178; --ps4-bright: 150 196 232; --ps4-accent: 140 200 245; --ps4-panel: 52 92 134; --ps4-glow: 190 225 255; }
+html[data-interface="ps4"][data-ps4-theme="roxo"] { --ps4-deep: 40 14 84; --ps4-mid: 96 44 168; --ps4-bright: 160 104 230; --ps4-accent: 175 125 250; --ps4-panel: 62 28 120; --ps4-glow: 210 180 255; }
+html[data-interface="ps4"][data-ps4-theme="espiral"] { --ps4-deep: 4 44 52; --ps4-mid: 10 96 110; --ps4-bright: 52 180 190; --ps4-accent: 80 220 215; --ps4-panel: 8 66 78; --ps4-glow: 160 240 235; }
+html[data-interface="ps4"][data-ps4-theme="retangulos"] { --ps4-deep: 16 22 38; --ps4-mid: 38 54 86; --ps4-bright: 86 130 190; --ps4-accent: 110 190 255; --ps4-panel: 26 38 64; --ps4-glow: 150 205 255; }
+html[data-interface="ps4"][data-ps4-theme="legacy"] { --ps4-deep: 5 8 20; --ps4-mid: 18 28 58; --ps4-bright: 52 84 150; --ps4-accent: 110 160 255; --ps4-panel: 12 20 44; --ps4-glow: 140 180 255; }
+/* Firewatch follows the local time (data-ps4-phase, set in appearance.js). */
+html[data-interface="ps4"][data-ps4-theme="firewatch"] { --ps4-deep: 58 26 54; --ps4-mid: 140 58 66; --ps4-bright: 240 140 80; --ps4-accent: 255 170 100; --ps4-panel: 84 36 58; --ps4-glow: 255 190 140; }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="dawn"] { --ps4-deep: 70 52 86; --ps4-mid: 168 104 110; --ps4-bright: 248 190 140; --ps4-accent: 255 200 150; --ps4-panel: 96 66 92; --ps4-glow: 255 215 175; }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="day"] { --ps4-deep: 44 84 110; --ps4-mid: 96 150 170; --ps4-bright: 190 220 215; --ps4-accent: 255 205 130; --ps4-panel: 62 112 132; --ps4-glow: 255 230 190; }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="night"] { --ps4-deep: 10 16 44; --ps4-mid: 34 44 86; --ps4-bright: 92 110 170; --ps4-accent: 255 180 120; --ps4-panel: 22 30 66; --ps4-glow: 190 205 255; }
+/* The light themes: 20th Anniversary grey, Paper Sculpture, Journey sand. */
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] { --ps4-deep: 120 124 130; --ps4-mid: 168 172 178; --ps4-bright: 214 217 222; --ps4-accent: 0 122 222; --ps4-panel: 236 238 241; --ps4-glow: 255 255 255; --ps4-ink: 38 40 46; }
+html[data-interface="ps4"][data-ps4-theme="papel"] { --ps4-deep: 140 165 158; --ps4-mid: 196 216 205; --ps4-bright: 244 238 220; --ps4-accent: 232 122 92; --ps4-panel: 250 246 236; --ps4-glow: 255 255 255; --ps4-ink: 62 66 60; }
+html[data-interface="ps4"][data-ps4-theme="journey"] { --ps4-deep: 146 92 40; --ps4-mid: 205 150 78; --ps4-bright: 248 214 150; --ps4-accent: 196 112 48; --ps4-panel: 252 240 214; --ps4-glow: 255 230 180; --ps4-ink: 74 44 16; }
+
+/* Surfaces in the theme's palette (Flow's values match the rules above). */
+html[data-interface="ps4"]:not([data-appearance^="game-"]) {
+  --accent: var(--ps4-accent);
+  --fill: var(--ps4-accent);
+  --mat: var(--ps4-deep);
+  --widget: rgb(var(--ps4-panel) / 0.72);
+}
+html[data-interface="ps4"] #bg-canvas {
+  background:
+    radial-gradient(110% 80% at 78% -10%, rgb(var(--ps4-bright)) 0%, rgb(var(--ps4-bright) / 0) 55%),
+    radial-gradient(90% 70% at 8% 108%, rgb(var(--ps4-mid)) 0%, rgb(var(--ps4-mid) / 0) 60%),
+    linear-gradient(180deg, rgb(var(--ps4-mid)) 0%, rgb(var(--ps4-deep)) 78%, rgb(var(--ps4-deep)) 100%);
+}
+html[data-interface="ps4"] .hero-scrim {
+  background:
+    linear-gradient(180deg, rgb(var(--ps4-deep) / 0.62) 0%, rgb(var(--ps4-mid) / 0.12) 30%, rgb(var(--ps4-mid) / 0.05) 48%, rgb(var(--ps4-deep) / 0.72) 82%, rgb(var(--ps4-deep) / 0.94) 100%),
+    linear-gradient(90deg, rgb(var(--ps4-deep) / 0.55) 0%, rgb(var(--ps4-deep) / 0.12) 46%, rgb(var(--ps4-deep) / 0) 72%);
+}
+html[data-interface="ps4"] .tile-inner { background: rgb(var(--ps4-panel) / 0.85); }
+html[data-interface="ps4"] .tile.sel .tile-inner { box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.95), 0 0 3rem rgb(var(--ps4-glow) / 0.5), 0 1.4rem 3.6rem rgba(0, 12, 44, 0.6); }
+html[data-interface="ps4"] .tile.focused .tile-inner { box-shadow: 0 0 0 0.38rem #fff, 0 0 4rem rgb(var(--ps4-glow) / 0.75), 0 1.6rem 4rem rgba(0, 12, 44, 0.65); }
+html[data-interface="ps4"] .explore-art { background: radial-gradient(90% 90% at 50% 32%, rgb(var(--ps4-bright)) 0%, rgb(var(--ps4-mid)) 58%, rgb(var(--ps4-deep)) 100%); }
+html[data-interface="ps4"] .library-art { background: linear-gradient(160deg, rgb(var(--ps4-bright)), rgb(var(--ps4-mid))); }
+html[data-interface="ps4"] .add-art { background: linear-gradient(160deg, rgb(var(--ps4-bright) / 0.5), rgb(var(--ps4-mid) / 0.55)); }
+html[data-interface="ps4"] .tile-title .badge { color: rgb(var(--ps4-deep)); }
+html[data-interface="ps4"] .hub-btn { background: rgb(var(--ps4-panel) / 0.66); }
+html[data-interface="ps4"] .hub-btn.primary { background: linear-gradient(180deg, rgb(var(--ps4-bright)), rgb(var(--ps4-mid))); }
+html[data-interface="ps4"] .hub-btn.focused { color: rgb(var(--ps4-deep)); box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.9), 0 0 2.6rem rgb(var(--ps4-glow) / 0.65); }
+html[data-interface="ps4"] .pill { background: rgb(var(--ps4-panel) / 0.66); }
+html[data-interface="ps4"] .hub-card,
+html[data-interface="ps4"] .ex-w { background: rgb(var(--ps4-panel) / 0.78); }
+html[data-interface="ps4"] .hub-card.focused,
+html[data-interface="ps4"] .ex-w.focused { background: rgb(var(--ps4-mid) / 0.88); box-shadow: 0 0 0 0.3rem #fff, 0 0 2.6rem rgb(var(--ps4-glow) / 0.6); }
+html[data-interface="ps4"] .lib-view {
+  background:
+    radial-gradient(80% 70% at 82% -6%, rgb(var(--ps4-bright) / 0.5), transparent 58%),
+    linear-gradient(180deg, rgb(var(--ps4-mid) / 0.94), rgb(var(--ps4-panel) / 0.97) 55%, rgb(var(--ps4-deep) / 0.98));
+}
+html[data-interface="ps4"] .lib-tile.focused .lt-art { box-shadow: 0 0 0 0.34rem #fff, 0 0 3.2rem rgb(var(--ps4-glow) / 0.65), 0 1.6rem 3.6rem rgba(0, 12, 44, 0.6); }
+html[data-interface="ps4"] .settings-view { background: linear-gradient(180deg, rgb(var(--ps4-mid)) 0%, rgb(var(--ps4-deep)) 100%); }
+html[data-interface="ps4"] .qm-shade { background: linear-gradient(90deg, rgb(var(--ps4-deep) / 0.88) 0%, rgb(var(--ps4-mid) / 0.55) 42%, rgb(var(--ps4-mid) / 0.25) 100%); }
+html[data-interface="ps4"] .qm:not(.customizing) .qm-bar { background: linear-gradient(90deg, rgb(var(--ps4-panel) / 0.96), rgb(var(--ps4-mid) / 0.9)); }
+html[data-interface="ps4"] .qm:not(.customizing) .qm-btn.focused { box-shadow: inset 0 0 0 0.26rem #fff, 0 0 2.4rem rgb(var(--ps4-glow) / 0.55); }
+html[data-interface="ps4"] .qm-card { background: rgb(var(--ps4-panel) / 0.92); }
+html[data-interface="ps4"] .qm-card.focused { background: rgb(var(--ps4-mid) / 0.95); box-shadow: 0 0 0 0.32rem #fff, 0 0 3rem rgb(var(--ps4-glow) / 0.6); }
+html[data-interface="ps4"] .qm-panel { background: rgb(var(--ps4-panel) / 0.97); }
+html[data-interface="ps4"] .tb-icon.focused,
+html[data-interface="ps4"] .tb-icon.tb-profile.focused { box-shadow: 0 0 0 0.28rem #fff, 0 0 2.2rem rgb(var(--ps4-glow) / 0.55); }
+
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] #bg-canvas {
+  background: radial-gradient(100% 90% at 50% 0%, #dfe2e6 0%, #c9ccd1 55%, #b4b8be 100%);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27260%27%20height%3D%27260%27%3E%3Ctext%20x%3D%2740%27%20y%3D%2770%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%28-12%2040%2070%29%27%3E%E2%96%A1%3C%2Ftext%3E%3Ctext%20x%3D%27150%27%20y%3D%2750%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%2810%20150%2050%29%27%3E%E2%96%B3%3C%2Ftext%3E%3Ctext%20x%3D%2790%27%20y%3D%27150%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%288%2090%20150%29%27%3E%C3%97%3C%2Ftext%3E%3Ctext%20x%3D%27200%27%20y%3D%27140%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%28-8%20200%20140%29%27%3E%E2%97%8B%3C%2Ftext%3E%3Ctext%20x%3D%2730%27%20y%3D%27215%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%2814%2030%20215%29%27%3E%E2%96%B3%3C%2Ftext%3E%3Ctext%20x%3D%27170%27%20y%3D%27225%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%28-10%20170%20225%29%27%3E%E2%96%A1%3C%2Ftext%3E%3Ctext%20x%3D%27110%27%20y%3D%2795%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%280%20110%2095%29%27%3E%E2%97%8B%3C%2Ftext%3E%3Ctext%20x%3D%27225%27%20y%3D%2760%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%233a3d44%27%20opacity%3D%270.16%27%20transform%3D%27rotate%2812%20225%2060%29%27%3E%C3%97%3C%2Ftext%3E%3C%2Fsvg%3E") 0 0 / 26rem 26rem repeat;
+  opacity: 0.5;
+  animation: none;
+}
+html[data-interface="ps4"][data-ps4-theme="papel"] #bg-canvas {
+  background: linear-gradient(180deg, #f6efdb 0%, #eef0dc 45%, #dfe8d2 100%);
+}
+html[data-interface="ps4"][data-ps4-theme="papel"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Ccircle%20cx%3D%271560%27%20cy%3D%27250%27%20r%3D%27120%27%20fill%3D%27%23f2c078%27%2F%3E%3Ccircle%20cx%3D%271560%27%20cy%3D%27250%27%20r%3D%27150%27%20fill%3D%27none%27%20stroke%3D%27%23f2c078%27%20stroke-width%3D%2710%27%20stroke-dasharray%3D%274%2026%27%20opacity%3D%270.7%27%2F%3E%3Cg%20fill%3D%27%23ffffff%27%20opacity%3D%270.9%27%3E%3Cellipse%20cx%3D%27420%27%20cy%3D%27240%27%20rx%3D%27170%27%20ry%3D%2752%27%2F%3E%3Cellipse%20cx%3D%27540%27%20cy%3D%27205%27%20rx%3D%27120%27%20ry%3D%2746%27%2F%3E%3Cellipse%20cx%3D%271180%27%20cy%3D%27170%27%20rx%3D%27140%27%20ry%3D%2742%27%2F%3E%3Cellipse%20cx%3D%271280%27%20cy%3D%27140%27%20rx%3D%2795%27%20ry%3D%2736%27%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%27M0%201080%20L0%20700%20C%20360%20600%2C%20700%20760%2C%201080%20680%20C%201420%20610%2C%201700%20680%2C%201920%20640%20L1920%201080%20Z%27%20fill%3D%27%239db8a0%27%20opacity%3D%270.55%27%20transform%3D%27translate%280%2016%29%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20700%20C%20360%20600%2C%20700%20760%2C%201080%20680%20C%201420%20610%2C%201700%20680%2C%201920%20640%20L1920%201080%20Z%27%20fill%3D%27%23b7d3c0%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20850%20C%20420%20760%2C%20820%20900%2C%201220%20830%20C%201520%20778%2C%201760%20830%2C%201920%20800%20L1920%201080%20Z%27%20fill%3D%27%237fae94%27%20opacity%3D%270.55%27%20transform%3D%27translate%280%2014%29%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20850%20C%20420%20760%2C%20820%20900%2C%201220%20830%20C%201520%20778%2C%201760%20830%2C%201920%20800%20L1920%201080%20Z%27%20fill%3D%27%238fb8a4%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20980%20C%20520%20905%2C%201150%201000%2C%201920%20945%20L1920%201080%20Z%27%20fill%3D%27%236f9c86%27%2F%3E%3Cg%20fill%3D%27%235d8a72%27%3E%3Cpath%20d%3D%27M300%20905%20l34%20-86%20l34%2086%20Z%27%2F%3E%3Cpath%20d%3D%27M380%20925%20l26%20-64%20l26%2064%20Z%27%2F%3E%3Cpath%20d%3D%27M1560%20880%20l30%20-76%20l30%2076%20Z%27%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 1;
+  animation: none;
+}
+html[data-interface="ps4"][data-ps4-theme="espiral"] #app::after { opacity: 0; }
+html[data-interface="ps4"][data-ps4-theme="retangulos"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Crect%20x%3D%27443%27%20y%3D%27591%27%20width%3D%2776%27%20height%3D%27120%27%20fill%3D%27%236fb7e8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27771%27%20y%3D%27950%27%20width%3D%2789%27%20height%3D%2739%27%20fill%3D%27none%27%20stroke%3D%27%23f2b879%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%2796%27%20y%3D%2710%27%20width%3D%27152%27%20height%3D%2798%27%20fill%3D%27none%27%20stroke%3D%27%238fd0a8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271839%27%20y%3D%27562%27%20width%3D%27254%27%20height%3D%27125%27%20fill%3D%27%23e39ac2%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%2780%27%20y%3D%27424%27%20width%3D%27183%27%20height%3D%2796%27%20fill%3D%27none%27%20stroke%3D%27%239aa8e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27697%27%20y%3D%27536%27%20width%3D%27249%27%20height%3D%2750%27%20fill%3D%27none%27%20stroke%3D%27%236fb7e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271653%27%20y%3D%27187%27%20width%3D%27117%27%20height%3D%2755%27%20fill%3D%27%23f2b879%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271859%27%20y%3D%2722%27%20width%3D%27262%27%20height%3D%27110%27%20fill%3D%27none%27%20stroke%3D%27%238fd0a8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271612%27%20y%3D%27503%27%20width%3D%27254%27%20height%3D%2762%27%20fill%3D%27none%27%20stroke%3D%27%23e39ac2%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27356%27%20y%3D%27307%27%20width%3D%27129%27%20height%3D%2765%27%20fill%3D%27%239aa8e8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271244%27%20y%3D%27732%27%20width%3D%2772%27%20height%3D%27136%27%20fill%3D%27none%27%20stroke%3D%27%236fb7e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271200%27%20y%3D%27661%27%20width%3D%27221%27%20height%3D%2777%27%20fill%3D%27none%27%20stroke%3D%27%23f2b879%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27996%27%20y%3D%27479%27%20width%3D%2795%27%20height%3D%2759%27%20fill%3D%27%238fd0a8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27929%27%20y%3D%27543%27%20width%3D%2772%27%20height%3D%27148%27%20fill%3D%27none%27%20stroke%3D%27%23e39ac2%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271635%27%20y%3D%27584%27%20width%3D%2751%27%20height%3D%27144%27%20fill%3D%27none%27%20stroke%3D%27%239aa8e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27557%27%20y%3D%27608%27%20width%3D%27267%27%20height%3D%27125%27%20fill%3D%27%236fb7e8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271001%27%20y%3D%27369%27%20width%3D%27155%27%20height%3D%2782%27%20fill%3D%27none%27%20stroke%3D%27%23f2b879%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271186%27%20y%3D%27560%27%20width%3D%27160%27%20height%3D%2785%27%20fill%3D%27none%27%20stroke%3D%27%238fd0a8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27290%27%20y%3D%27447%27%20width%3D%27128%27%20height%3D%2761%27%20fill%3D%27%23e39ac2%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271624%27%20y%3D%2758%27%20width%3D%2770%27%20height%3D%2733%27%20fill%3D%27none%27%20stroke%3D%27%239aa8e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27907%27%20y%3D%27544%27%20width%3D%27182%27%20height%3D%2796%27%20fill%3D%27none%27%20stroke%3D%27%236fb7e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271287%27%20y%3D%27935%27%20width%3D%27229%27%20height%3D%2771%27%20fill%3D%27%23f2b879%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27257%27%20y%3D%27370%27%20width%3D%2767%27%20height%3D%2780%27%20fill%3D%27none%27%20stroke%3D%27%238fd0a8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271830%27%20y%3D%27385%27%20width%3D%27212%27%20height%3D%27108%27%20fill%3D%27none%27%20stroke%3D%27%23e39ac2%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27863%27%20y%3D%27535%27%20width%3D%2797%27%20height%3D%2773%27%20fill%3D%27%239aa8e8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27852%27%20y%3D%27626%27%20width%3D%27212%27%20height%3D%2799%27%20fill%3D%27none%27%20stroke%3D%27%236fb7e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27366%27%20y%3D%27632%27%20width%3D%2775%27%20height%3D%27135%27%20fill%3D%27none%27%20stroke%3D%27%23f2b879%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%2786%27%20y%3D%27438%27%20width%3D%27121%27%20height%3D%27125%27%20fill%3D%27%238fd0a8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271152%27%20y%3D%27456%27%20width%3D%2781%27%20height%3D%2770%27%20fill%3D%27none%27%20stroke%3D%27%23e39ac2%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27323%27%20y%3D%27565%27%20width%3D%27167%27%20height%3D%2731%27%20fill%3D%27none%27%20stroke%3D%27%239aa8e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%2747%27%20y%3D%27701%27%20width%3D%27228%27%20height%3D%2738%27%20fill%3D%27%236fb7e8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271794%27%20y%3D%27555%27%20width%3D%27238%27%20height%3D%27114%27%20fill%3D%27none%27%20stroke%3D%27%23f2b879%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27629%27%20y%3D%277%27%20width%3D%27132%27%20height%3D%2764%27%20fill%3D%27none%27%20stroke%3D%27%238fd0a8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27618%27%20y%3D%27283%27%20width%3D%27248%27%20height%3D%27111%27%20fill%3D%27%23e39ac2%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27800%27%20y%3D%27129%27%20width%3D%27125%27%20height%3D%27107%27%20fill%3D%27none%27%20stroke%3D%27%239aa8e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27352%27%20y%3D%27879%27%20width%3D%27124%27%20height%3D%2745%27%20fill%3D%27none%27%20stroke%3D%27%236fb7e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27472%27%20y%3D%27751%27%20width%3D%27203%27%20height%3D%2748%27%20fill%3D%27%23f2b879%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27638%27%20y%3D%27-11%27%20width%3D%27143%27%20height%3D%2733%27%20fill%3D%27none%27%20stroke%3D%27%238fd0a8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27891%27%20y%3D%27317%27%20width%3D%27143%27%20height%3D%27128%27%20fill%3D%27none%27%20stroke%3D%27%23e39ac2%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271607%27%20y%3D%27712%27%20width%3D%27124%27%20height%3D%27101%27%20fill%3D%27%239aa8e8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%27158%27%20y%3D%27869%27%20width%3D%27103%27%20height%3D%2782%27%20fill%3D%27none%27%20stroke%3D%27%236fb7e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271837%27%20y%3D%27395%27%20width%3D%2779%27%20height%3D%2735%27%20fill%3D%27none%27%20stroke%3D%27%23f2b879%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%2787%27%20y%3D%2783%27%20width%3D%27238%27%20height%3D%2749%27%20fill%3D%27%238fd0a8%27%20opacity%3D%270.16%27%2F%3E%3Crect%20x%3D%271179%27%20y%3D%27276%27%20width%3D%27205%27%20height%3D%2733%27%20fill%3D%27none%27%20stroke%3D%27%23e39ac2%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%271078%27%20y%3D%27974%27%20width%3D%27199%27%20height%3D%2759%27%20fill%3D%27none%27%20stroke%3D%27%239aa8e8%27%20stroke-width%3D%273%27%20opacity%3D%270.4%27%2F%3E%3Crect%20x%3D%27618%27%20y%3D%2742%27%20width%3D%2781%27%20height%3D%27134%27%20fill%3D%27%236fb7e8%27%20opacity%3D%270.16%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 0.85;
+}
+html[data-interface="ps4"][data-ps4-theme="legacy"] #bg-canvas {
+  background: radial-gradient(90% 80% at 50% 110%, #1c2c54 0%, #0a1024 55%, #05081a 100%);
+}
+html[data-interface="ps4"][data-ps4-theme="legacy"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Crect%20x%3D%27120%27%20y%3D%27660%27%20width%3D%2790%27%20height%3D%27420%27%20fill%3D%27%2328406e%27%20opacity%3D%270.35%27%2F%3E%3Crect%20x%3D%27300%27%20y%3D%27520%27%20width%3D%2790%27%20height%3D%27560%27%20fill%3D%27%2328406e%27%20opacity%3D%270.35%27%2F%3E%3Crect%20x%3D%27480%27%20y%3D%27720%27%20width%3D%2790%27%20height%3D%27360%27%20fill%3D%27%2328406e%27%20opacity%3D%270.35%27%2F%3E%3Crect%20x%3D%271420%27%20y%3D%27580%27%20width%3D%2790%27%20height%3D%27500%27%20fill%3D%27%2328406e%27%20opacity%3D%270.35%27%2F%3E%3Crect%20x%3D%271600%27%20y%3D%27440%27%20width%3D%2790%27%20height%3D%27640%27%20fill%3D%27%2328406e%27%20opacity%3D%270.35%27%2F%3E%3Crect%20x%3D%271780%27%20y%3D%27650%27%20width%3D%2790%27%20height%3D%27430%27%20fill%3D%27%2328406e%27%20opacity%3D%270.35%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat, url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27260%27%20height%3D%27260%27%3E%3Ctext%20x%3D%2740%27%20y%3D%2770%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%28-12%2040%2070%29%27%3E%E2%96%A1%3C%2Ftext%3E%3Ctext%20x%3D%27150%27%20y%3D%2750%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%2810%20150%2050%29%27%3E%E2%96%B3%3C%2Ftext%3E%3Ctext%20x%3D%2790%27%20y%3D%27150%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%288%2090%20150%29%27%3E%C3%97%3C%2Ftext%3E%3Ctext%20x%3D%27200%27%20y%3D%27140%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%28-8%20200%20140%29%27%3E%E2%97%8B%3C%2Ftext%3E%3Ctext%20x%3D%2730%27%20y%3D%27215%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%2814%2030%20215%29%27%3E%E2%96%B3%3C%2Ftext%3E%3Ctext%20x%3D%27170%27%20y%3D%27225%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%28-10%20170%20225%29%27%3E%E2%96%A1%3C%2Ftext%3E%3Ctext%20x%3D%27110%27%20y%3D%2795%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%280%20110%2095%29%27%3E%E2%97%8B%3C%2Ftext%3E%3Ctext%20x%3D%27225%27%20y%3D%2760%27%20font-size%3D%2744%27%20font-family%3D%27sans-serif%27%20fill%3D%27%238fb4ff%27%20opacity%3D%270.14%27%20transform%3D%27rotate%2812%20225%2060%29%27%3E%C3%97%3C%2Ftext%3E%3C%2Fsvg%3E") 0 0 / 26rem 26rem repeat;
+  opacity: 0.65;
+  animation: none;
+}
+html[data-interface="ps4"][data-ps4-theme="journey"] #bg-canvas {
+  background:
+    radial-gradient(60% 55% at 54% 30%, #fff3cf 0%, rgba(255, 243, 207, 0) 60%),
+    linear-gradient(180deg, #f7dc9e 0%, #f0c476 42%, #e0a452 100%);
+}
+html[data-interface="ps4"][data-ps4-theme="journey"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Cpath%20d%3D%27M760%20640%20L1010%20300%20L1130%20470%20L1210%20360%20L1420%20640%20Z%27%20fill%3D%27%23a8743c%27%20opacity%3D%270.55%27%2F%3E%3Cpath%20d%3D%27M1010%20300%20L1046%20470%20L1022%20640%20L986%20470%20Z%27%20fill%3D%27%23fff6da%27%20opacity%3D%270.9%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20760%20C%20420%20660%2C%20780%20820%2C%201180%20740%20C%201500%20678%2C%201740%20720%2C%201920%20690%20L1920%201080%20Z%27%20fill%3D%27%23e8b96e%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20900%20C%20380%20800%2C%20760%20950%2C%201160%20880%20C%201480%20826%2C%201720%20870%2C%201920%20845%20L1920%201080%20Z%27%20fill%3D%27%23d99e4e%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%201010%20C%20520%20940%2C%201100%201030%2C%201920%20975%20L1920%201080%20Z%27%20fill%3D%27%23c07f33%27%2F%3E%3Cg%20fill%3D%27%235a3418%27%3E%3Cpath%20d%3D%27M612%20838%20q10%20-34%2020%200%20l4%2044%20l-28%200%20Z%27%2F%3E%3Ccircle%20cx%3D%27622%27%20cy%3D%27798%27%20r%3D%279%27%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%27M630%20812%20q44%206%2066%2026%20q-40%202%20-66%20-8%20Z%27%20fill%3D%27%23b03a2e%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 1;
+  animation: none;
+}
+
+
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="dusk"] #bg-canvas { background: linear-gradient(180deg, #4a2c5c 0%, #9c4a5e 42%, #e88a54 72%, #f7b26a 100%); }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="dusk"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Ccircle%20cx%3D%271330%27%20cy%3D%27600%27%20r%3D%27166.4%27%20fill%3D%27%23ffb36b%27%20opacity%3D%270.33249999999999996%27%2F%3E%3Ccircle%20cx%3D%271330%27%20cy%3D%27600%27%20r%3D%2764%27%20fill%3D%27%23ffb36b%27%20opacity%3D%270.95%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20640%20L0%20640%20L240%20520%20L430%20610%20L650%20470%20L880%20590%20L1120%20500%20L1360%20620%20L1580%20520%20L1780%20600%20L1920%20540%20L1920%201080%20Z%27%20fill%3D%27%237a4468%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20760%20L0%20760%20L300%20640%20L560%20740%20L820%20620%20L1080%20730%20L1340%20640%20L1600%20750%20L1920%20660%20L1920%201080%20Z%27%20fill%3D%27%235c3358%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20920%20L0%20920%20L360%20820%20L720%20900%20L1080%20800%20L1440%20890%20L1920%20820%20L1920%201080%20Z%27%20fill%3D%27%233e2347%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%201020%20L0%201020%20L480%20950%20L960%201010%20L1440%20945%20L1920%201000%20L1920%201080%20Z%27%20fill%3D%27%23261631%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 1;
+  animation: none;
+}
+
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="dawn"] #bg-canvas { background: linear-gradient(180deg, #5c4a78 0%, #b07a84 45%, #eda87e 78%, #f9cf9e 100%); }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="dawn"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Ccircle%20cx%3D%27520%27%20cy%3D%27640%27%20r%3D%27150.8%27%20fill%3D%27%23ffd9a8%27%20opacity%3D%270.33249999999999996%27%2F%3E%3Ccircle%20cx%3D%27520%27%20cy%3D%27640%27%20r%3D%2758%27%20fill%3D%27%23ffd9a8%27%20opacity%3D%270.95%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20640%20L0%20640%20L240%20520%20L430%20610%20L650%20470%20L880%20590%20L1120%20500%20L1360%20620%20L1580%20520%20L1780%20600%20L1920%20540%20L1920%201080%20Z%27%20fill%3D%27%23a87a8c%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20760%20L0%20760%20L300%20640%20L560%20740%20L820%20620%20L1080%20730%20L1340%20640%20L1600%20750%20L1920%20660%20L1920%201080%20Z%27%20fill%3D%27%2386607e%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20920%20L0%20920%20L360%20820%20L720%20900%20L1080%20800%20L1440%20890%20L1920%20820%20L1920%201080%20Z%27%20fill%3D%27%235f4468%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%201020%20L0%201020%20L480%20950%20L960%201010%20L1440%20945%20L1920%201000%20L1920%201080%20Z%27%20fill%3D%27%233c2c4c%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 1;
+  animation: none;
+}
+
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="day"] #bg-canvas { background: linear-gradient(180deg, #7fb6c4 0%, #b8d8d2 45%, #e8e4bc 100%); }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="day"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Ccircle%20cx%3D%271420%27%20cy%3D%27300%27%20r%3D%27140.4%27%20fill%3D%27%23fff3cf%27%20opacity%3D%270.33249999999999996%27%2F%3E%3Ccircle%20cx%3D%271420%27%20cy%3D%27300%27%20r%3D%2754%27%20fill%3D%27%23fff3cf%27%20opacity%3D%270.95%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20640%20L0%20640%20L240%20520%20L430%20610%20L650%20470%20L880%20590%20L1120%20500%20L1360%20620%20L1580%20520%20L1780%20600%20L1920%20540%20L1920%201080%20Z%27%20fill%3D%27%237fa8b4%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20760%20L0%20760%20L300%20640%20L560%20740%20L820%20620%20L1080%20730%20L1340%20640%20L1600%20750%20L1920%20660%20L1920%201080%20Z%27%20fill%3D%27%235d8a96%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20920%20L0%20920%20L360%20820%20L720%20900%20L1080%20800%20L1440%20890%20L1920%20820%20L1920%201080%20Z%27%20fill%3D%27%233f6878%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%201020%20L0%201020%20L480%20950%20L960%201010%20L1440%20945%20L1920%201000%20L1920%201080%20Z%27%20fill%3D%27%23294a5a%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 1;
+  animation: none;
+}
+
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="night"] #bg-canvas { background: linear-gradient(180deg, #0c1230 0%, #232c58 55%, #3c4478 100%); }
+html[data-interface="ps4"][data-ps4-theme="firewatch"][data-ps4-phase="night"] #app::after {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201920%201080%27%20preserveAspectRatio%3D%27none%27%3E%3Ccircle%20cx%3D%271500%27%20cy%3D%27260%27%20r%3D%27104.0%27%20fill%3D%27%23e8ecff%27%20opacity%3D%270.315%27%2F%3E%3Ccircle%20cx%3D%271500%27%20cy%3D%27260%27%20r%3D%2740%27%20fill%3D%27%23e8ecff%27%20opacity%3D%270.9%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20640%20L0%20640%20L240%20520%20L430%20610%20L650%20470%20L880%20590%20L1120%20500%20L1360%20620%20L1580%20520%20L1780%20600%20L1920%20540%20L1920%201080%20Z%27%20fill%3D%27%233a4470%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20760%20L0%20760%20L300%20640%20L560%20740%20L820%20620%20L1080%20730%20L1340%20640%20L1600%20750%20L1920%20660%20L1920%201080%20Z%27%20fill%3D%27%232c3460%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%20920%20L0%20920%20L360%20820%20L720%20900%20L1080%20800%20L1440%20890%20L1920%20820%20L1920%201080%20Z%27%20fill%3D%27%231e2549%27%2F%3E%3Cpath%20d%3D%27M0%201080%20L0%201020%20L0%201020%20L480%20950%20L960%201010%20L1440%20945%20L1920%201000%20L1920%201080%20Z%27%20fill%3D%27%23121733%27%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat;
+  opacity: 1;
+  animation: none;
+}
+/* Light themes (20th Anniversary, Paper Sculpture, Journey): dark ink
+   text and icons, pale panels, focus framed in ink so it stays readable
+   over the grey, the paper and the sand. */
+html[data-interface="ps4"][data-ps4-theme="aniversario20"],
+html[data-interface="ps4"][data-ps4-theme="papel"],
+html[data-interface="ps4"][data-ps4-theme="journey"] {
+  --text: rgb(var(--ps4-ink));
+  --text-2: rgb(var(--ps4-ink) / 0.78);
+  --text-3: rgb(var(--ps4-ink) / 0.6);
+  --text-4: rgb(var(--ps4-ink) / 0.42);
+  --panel: rgb(var(--ps4-panel) / 0.92);
+  --panel-solid: rgb(var(--ps4-panel));
+  --panel-2: rgb(var(--ps4-ink) / 0.07);
+  --panel-3: rgb(var(--ps4-ink) / 0.13);
+  --line: rgb(var(--ps4-ink) / 0.18);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-tab,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-tab,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-tab,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-icon,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-icon,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-icon,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-profile-name,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-profile-name,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-profile-name,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-clock,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-clock,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-clock {
+  color: rgb(var(--ps4-ink) / 0.82);
+  text-shadow: 0 0.1rem 0.5rem rgba(255, 255, 255, 0.55);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-tab.active,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-tab.active,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-tab.active { color: rgb(var(--ps4-ink)); }
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-icon.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-icon.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-icon.focused,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-icon.tb-profile.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-icon.tb-profile.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-icon.tb-profile.focused {
+  background: rgba(255, 255, 255, 0.55);
+  color: rgb(var(--ps4-ink));
+  box-shadow: 0 0 0 0.28rem rgb(var(--ps4-ink)), 0 0.6rem 1.8rem rgb(var(--ps4-ink) / 0.25);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-icon.focused::after,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-icon.focused::after,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-icon.focused::after {
+  color: rgb(var(--ps4-ink));
+  text-shadow: 0 0.1rem 0.5rem rgba(255, 255, 255, 0.6);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tb-avatar,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tb-avatar,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tb-avatar { box-shadow: 0 0 0 0.14rem rgb(var(--ps4-ink) / 0.6); }
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tile-inner,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tile-inner,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tile-inner {
+  background: rgb(var(--ps4-panel));
+  box-shadow: 0 0.6rem 1.8rem rgb(var(--ps4-ink) / 0.28);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tile.sel .tile-inner,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tile.sel .tile-inner,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tile.sel .tile-inner {
+  box-shadow: 0 0 0 0.3rem rgb(var(--ps4-ink)), 0 1.4rem 3.6rem rgb(var(--ps4-ink) / 0.35);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tile.focused .tile-inner,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tile.focused .tile-inner,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tile.focused .tile-inner {
+  box-shadow: 0 0 0 0.38rem rgb(var(--ps4-ink)), 0 0 3rem rgba(255, 255, 255, 0.7), 0 1.6rem 4rem rgb(var(--ps4-ink) / 0.4);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tile-explore .tile-art::after,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tile-explore .tile-art::after,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tile-explore .tile-art::after {
+  color: rgb(var(--ps4-ink) / 0.85);
+  text-shadow: none;
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tile-title .tt-name,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tile-title .tt-name,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tile-title .tt-name {
+  color: rgb(var(--ps4-ink));
+  text-shadow: 0 0.1rem 0.8rem rgba(255, 255, 255, 0.55);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .tile-title .badge,
+html[data-interface="ps4"][data-ps4-theme="papel"] .tile-title .badge,
+html[data-interface="ps4"][data-ps4-theme="journey"] .tile-title .badge {
+  background: rgb(var(--ps4-ink));
+  color: rgb(var(--ps4-panel));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .hub-desc,
+html[data-interface="ps4"][data-ps4-theme="papel"] .hub-desc,
+html[data-interface="ps4"][data-ps4-theme="journey"] .hub-desc { color: rgb(var(--ps4-ink) / 0.88); }
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .hub-btn,
+html[data-interface="ps4"][data-ps4-theme="papel"] .hub-btn,
+html[data-interface="ps4"][data-ps4-theme="journey"] .hub-btn {
+  background: rgb(var(--ps4-panel) / 0.9);
+  color: rgb(var(--ps4-ink));
+  box-shadow: inset 0 0 0 0.16rem rgb(var(--ps4-ink) / 0.35), 0 0.5rem 1.6rem rgb(var(--ps4-ink) / 0.18);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .hub-btn.primary,
+html[data-interface="ps4"][data-ps4-theme="papel"] .hub-btn.primary,
+html[data-interface="ps4"][data-ps4-theme="journey"] .hub-btn.primary {
+  background: linear-gradient(180deg, rgb(var(--ps4-accent)), rgb(var(--ps4-accent) / 0.82));
+  color: #fff;
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .hub-btn.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .hub-btn.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .hub-btn.focused {
+  background: #fff;
+  color: rgb(var(--ps4-ink));
+  box-shadow: 0 0 0 0.3rem rgb(var(--ps4-ink)), 0 0.8rem 2.2rem rgb(var(--ps4-ink) / 0.3);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .pill,
+html[data-interface="ps4"][data-ps4-theme="papel"] .pill,
+html[data-interface="ps4"][data-ps4-theme="journey"] .pill {
+  background: rgb(var(--ps4-panel) / 0.88);
+  color: rgb(var(--ps4-ink));
+  box-shadow: inset 0 0 0 0.14rem rgb(var(--ps4-ink) / 0.28);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .hub-card,
+html[data-interface="ps4"][data-ps4-theme="papel"] .hub-card,
+html[data-interface="ps4"][data-ps4-theme="journey"] .hub-card,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .ex-w,
+html[data-interface="ps4"][data-ps4-theme="papel"] .ex-w,
+html[data-interface="ps4"][data-ps4-theme="journey"] .ex-w {
+  background: rgb(var(--ps4-panel) / 0.9);
+  color: rgb(var(--ps4-ink));
+  box-shadow: inset 0 0 0 0.14rem rgb(var(--ps4-ink) / 0.2), 0 0.6rem 1.8rem rgb(var(--ps4-ink) / 0.16);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .hub-card.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .hub-card.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .hub-card.focused,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .ex-w.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .ex-w.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .ex-w.focused {
+  background: #fff;
+  box-shadow: 0 0 0 0.3rem rgb(var(--ps4-ink)), 0 0.8rem 2.4rem rgb(var(--ps4-ink) / 0.3);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .lib-view,
+html[data-interface="ps4"][data-ps4-theme="papel"] .lib-view,
+html[data-interface="ps4"][data-ps4-theme="journey"] .lib-view {
+  background: linear-gradient(180deg, rgb(var(--ps4-bright) / 0.96), rgb(var(--ps4-mid) / 0.97));
+  color: rgb(var(--ps4-ink));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .lib-badge,
+html[data-interface="ps4"][data-ps4-theme="papel"] .lib-badge,
+html[data-interface="ps4"][data-ps4-theme="journey"] .lib-badge {
+  background: rgb(var(--ps4-ink) / 0.12);
+  color: rgb(var(--ps4-ink));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .lib-tile.focused .lt-art,
+html[data-interface="ps4"][data-ps4-theme="papel"] .lib-tile.focused .lt-art,
+html[data-interface="ps4"][data-ps4-theme="journey"] .lib-tile.focused .lt-art {
+  box-shadow: 0 0 0 0.34rem rgb(var(--ps4-ink)), 0 1.6rem 3.6rem rgb(var(--ps4-ink) / 0.35);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .settings-view,
+html[data-interface="ps4"][data-ps4-theme="papel"] .settings-view,
+html[data-interface="ps4"][data-ps4-theme="journey"] .settings-view {
+  background: linear-gradient(180deg, rgb(var(--ps4-bright)) 0%, rgb(var(--ps4-mid)) 100%);
+  color: rgb(var(--ps4-ink));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .set-root-item.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .set-root-item.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .set-root-item.focused,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .set-item.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .set-item.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .set-item.focused,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .set-nav-item.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .set-nav-item.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .set-nav-item.focused {
+  background: rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 0 0 0.22rem rgb(var(--ps4-ink) / 0.75);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .qm-shade,
+html[data-interface="ps4"][data-ps4-theme="papel"] .qm-shade,
+html[data-interface="ps4"][data-ps4-theme="journey"] .qm-shade {
+  background: linear-gradient(90deg, rgb(var(--ps4-ink) / 0.32) 0%, rgb(var(--ps4-ink) / 0.14) 45%, rgb(var(--ps4-ink) / 0.05) 100%);
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .qm:not(.customizing) .qm-bar,
+html[data-interface="ps4"][data-ps4-theme="papel"] .qm:not(.customizing) .qm-bar,
+html[data-interface="ps4"][data-ps4-theme="journey"] .qm:not(.customizing) .qm-bar {
+  background: linear-gradient(90deg, rgb(var(--ps4-panel) / 0.98), rgb(var(--ps4-panel) / 0.92));
+  color: rgb(var(--ps4-ink));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .qm:not(.customizing) .qm-btn.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .qm:not(.customizing) .qm-btn.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .qm:not(.customizing) .qm-btn.focused {
+  background: #fff;
+  box-shadow: inset 0 0 0 0.26rem rgb(var(--ps4-ink));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .qm-card,
+html[data-interface="ps4"][data-ps4-theme="papel"] .qm-card,
+html[data-interface="ps4"][data-ps4-theme="journey"] .qm-card,
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .qm-panel,
+html[data-interface="ps4"][data-ps4-theme="papel"] .qm-panel,
+html[data-interface="ps4"][data-ps4-theme="journey"] .qm-panel {
+  background: rgb(var(--ps4-panel) / 0.97);
+  color: rgb(var(--ps4-ink));
+}
+html[data-interface="ps4"][data-ps4-theme="aniversario20"] .qm-card.focused,
+html[data-interface="ps4"][data-ps4-theme="papel"] .qm-card.focused,
+html[data-interface="ps4"][data-ps4-theme="journey"] .qm-card.focused {
+  background: #fff;
+  box-shadow: 0 0 0 0.32rem rgb(var(--ps4-ink));
+}

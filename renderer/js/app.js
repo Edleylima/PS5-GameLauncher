@@ -6,7 +6,7 @@ import { themeActive, setThemeConditions } from './thememusic.js';
 import { background } from './background.js';
 import { heroBg } from './ui/herobg.js';
 import { prepareBackgroundLight } from './ui/ps5light.js';
-import { applyAppearance } from './appearance.js';
+import { applyAppearance, refreshFirewatchPhase } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
 import { arriveFromGame } from './ui/gameactions.js';
 import { initToasts, padStatus, holdProgress, releaseProgress } from './ui/toast.js';
@@ -263,6 +263,7 @@ function applySettings() {
 
 function updateClocks() {
   if (state.asleep || document.hidden) return;
+  refreshFirewatchPhase();
   const s = state.settings;
   const now = new Date();
   const text = now.toLocaleTimeString(language(), { hour: 'numeric', minute: '2-digit', hour12: !s.clock24 });

@@ -276,6 +276,23 @@ test('interface setting: only ps4 turns the PS4 interface on', async () => {
   assert.equal(normalizeInterface('game-gta'), 'ps5');
 });
 
+test('ps4 theme setting: known themes pass, anything else is Flow; Firewatch follows the hour', async () => {
+  const { normalizePs4Theme, PS4_THEMES, firewatchPhase } = await import('../renderer/js/appearance.js');
+  assert.deepEqual(PS4_THEMES.map((t) => t.value), [
+    'flow', 'rosa', 'vermelho', 'marinho', 'cinza', 'dourado', 'aco', 'roxo',
+    'aniversario20', 'papel', 'espiral', 'retangulos', 'firewatch', 'journey', 'legacy',
+  ]);
+  for (const t of PS4_THEMES) assert.equal(normalizePs4Theme(t.value), t.value);
+  assert.equal(normalizePs4Theme(undefined), 'flow');
+  assert.equal(normalizePs4Theme('FLOW'), 'flow');
+  assert.equal(normalizePs4Theme('ps5'), 'flow');
+  assert.equal(firewatchPhase(6), 'dawn');
+  assert.equal(firewatchPhase(12), 'day');
+  assert.equal(firewatchPhase(18), 'dusk');
+  assert.equal(firewatchPhase(23), 'night');
+  assert.equal(firewatchPhase(3), 'night');
+});
+
 test('close-unused-stores keeps the game store, local shortcuts keep Steam and EA', async () => {
   const { storesToKeepForGame, downloadProtectedStores } = await import('../renderer/js/ui/gameactions.js');
   assert.deepEqual(storesToKeepForGame({ source: 'steam' }), ['steam']);

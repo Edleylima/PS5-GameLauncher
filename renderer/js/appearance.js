@@ -57,6 +57,64 @@ export function interfaceMode() {
   return normalizeInterface(state.settings && state.settings.interface);
 }
 
+// The PS4's own themes, recreated in css/ps4.css (keyed off
+// html[data-ps4-theme]) with their floating particles in ui/themefx.js.
+// Flow is the PS4's default; the seven colours after it are the system
+// colours firmware 2.0 added (blue is Flow); the rest are the classic
+// free/dynamic themes. No Sony art or music: CSS/SVG/canvas of our own.
+// `fx` is the themefx particle kind, `colors` its palette.
+export const PS4_THEMES = [
+  { value: 'flow', label: 'Flow (default)', fx: 'ps4', colors: ['190,225,255', '255,255,255', '120,190,255'] },
+  { value: 'rosa', label: 'Pink', fx: 'ps4', colors: ['255,190,220', '255,255,255', '255,130,190'] },
+  { value: 'vermelho', label: 'Red', fx: 'ps4', colors: ['255,180,160', '255,255,255', '255,110,90'] },
+  { value: 'marinho', label: 'Navy Blue', fx: 'ps4', colors: ['150,180,255', '255,255,255', '90,130,255'] },
+  { value: 'cinza', label: 'Dark Grey', fx: 'ps4', colors: ['210,215,225', '255,255,255', '150,160,180'] },
+  { value: 'dourado', label: 'Gold', fx: 'ps4', colors: ['255,225,160', '255,255,255', '255,195,90'] },
+  { value: 'aco', label: 'Light Steel Blue', fx: 'ps4', colors: ['200,230,255', '255,255,255', '150,200,240'] },
+  { value: 'roxo', label: 'Purple', fx: 'ps4', colors: ['215,190,255', '255,255,255', '175,130,255'] },
+  { value: 'aniversario20', label: 'PlayStation 20th Anniversary', fx: 'symbols', colors: ['0,160,220', '230,60,80', '0,170,110', '240,180,0'] },
+  { value: 'papel', label: 'Paper Sculpture', fx: 'paper', colors: ['255,170,140', '140,200,190', '250,215,150', '180,170,230'] },
+  { value: 'espiral', label: 'Spiral', fx: 'spiral', colors: ['170,240,235', '255,255,255', '110,210,220'] },
+  { value: 'retangulos', label: 'Rectangular', fx: 'rects', colors: ['120,200,255', '255,190,120', '160,230,190', '230,160,200'] },
+  { value: 'firewatch', label: 'Firewatch', fx: 'embers', colors: ['255,190,120', '255,150,90', '255,230,190'] },
+  { value: 'journey', label: 'Journey', fx: 'sand', colors: ['255,240,200', '255,255,255', '255,215,150'] },
+  { value: 'legacy', label: 'Legacy Dashboard', fx: 'symbols', colors: ['140,180,255', '200,215,255', '110,150,230'] },
+];
+
+/** A known PS4 theme id, or Flow for anything else. */
+export function normalizePs4Theme(v) {
+  return PS4_THEMES.some((t) => t.value === v) ? v : 'flow';
+}
+
+/** The chosen PS4 theme's id (only affects the PS4 interface). */
+export function ps4Theme() {
+  return normalizePs4Theme(state.settings && state.settings.ps4Theme);
+}
+
+/** The chosen PS4 theme's entry from PS4_THEMES. */
+export function ps4ThemeDef() {
+  return PS4_THEMES.find((t) => t.value === ps4Theme());
+}
+
+/**
+ * Firewatch's time of day, as its dynamic theme followed the clock:
+ * dawn, day, dusk or night, from a local hour (0-23).
+ */
+export function firewatchPhase(hour = new Date().getHours()) {
+  if (hour >= 5 && hour < 8) return 'dawn';
+  if (hour >= 8 && hour < 17) return 'day';
+  if (hour >= 17 && hour < 20) return 'dusk';
+  return 'night';
+}
+
+/** Keep Firewatch's palette on the local time (cheap; called by the clock). */
+export function refreshFirewatchPhase() {
+  const root = document.documentElement;
+  if (root.dataset.ps4Theme !== 'firewatch') return;
+  const phase = firewatchPhase();
+  if (root.dataset.ps4Phase !== phase) root.dataset.ps4Phase = phase;
+}
+
 /** The chosen design's id (ps1-ps5, or a game theme). */
 export function appearance() {
   const v = state.settings && state.settings.appearance;
@@ -112,8 +170,16 @@ export function applyAppearance() {
   const root = document.documentElement;
   if (id === 'ps5') delete root.dataset.appearance;
   else root.dataset.appearance = id;
-  if (interfaceMode() === 'ps4') root.dataset.interface = 'ps4';
-  else delete root.dataset.interface;
+  if (interfaceMode() === 'ps4') {
+    root.dataset.interface = 'ps4';
+    root.dataset.ps4Theme = ps4Theme();
+    if (root.dataset.ps4Theme === 'firewatch') root.dataset.ps4Phase = firewatchPhase();
+    else delete root.dataset.ps4Phase;
+  } else {
+    delete root.dataset.interface;
+    delete root.dataset.ps4Theme;
+    delete root.dataset.ps4Phase;
+  }
   // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;

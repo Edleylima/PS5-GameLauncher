@@ -55,6 +55,7 @@
   "font": "sst",
   "appearance": "ps5",
   "interface": "ps5",
+  "ps4Theme": "flow",
   "designFocus": false,
   "designBanner": true,
   "themeEffect": "auto",
