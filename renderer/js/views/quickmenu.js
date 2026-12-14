@@ -2,7 +2,7 @@
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled } from '../state.js';
+import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
@@ -291,6 +291,7 @@ export class QuickMenu {
       { id: 'accessories', icon: 'gamepad', label: 'Accessories', panel: () => this.accessoriesPanel() },
       { id: 'display', icon: 'display', label: 'Screen', panel: () => this.displayPanel() },
       { id: 'settings', icon: 'settings', label: 'Settings', run: () => (close(), this.router.open('settings')) },
+      { id: 'closestores', icon: 'bag', label: 'Close Stores', run: () => this.closeStores() },
       { id: 'power', icon: 'power', label: 'Power', panel: () => this.powerPanel() },
     ].filter(Boolean);
   }
@@ -2321,6 +2322,25 @@ export class QuickMenu {
 
   powerPanel() {
     return { title: 'Power', rows: powerOptions({ close: () => this.close() }) };
+  }
+
+  /** Close Steam, Epic, Ubisoft Connect and the EA App (stores.rs). */
+  async closeStores() {
+    const ok = await confirmDialog({
+      title: 'Close Stores?',
+      message: 'Steam, Epic Games, Ubisoft Connect and the EA App will close, freeing memory and processor for games. Downloads in them will stop, and a game that needs its store may close too.',
+      confirmLabel: 'Close Stores',
+    });
+    if (!ok) return;
+    this.close();
+    try {
+      const r = await api.closeStores();
+      if (!r || r.ok === false) throw new Error('close failed');
+      pushNotification({ title: 'Stores closed', body: 'Steam, Epic, Ubisoft and EA were asked to close.', icon: 'bag', kind: 'system' });
+    } catch {
+      sfx.error();
+      pushNotification({ error: true, title: 'Couldn’t close the stores', icon: 'info', kind: 'system', template: 'A' });
+    }
   }
 
   /* ---------------------------------------------------------------- */

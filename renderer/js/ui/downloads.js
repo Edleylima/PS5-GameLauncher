@@ -327,19 +327,20 @@ function installDialog(game, info) {
 /** A progress bar (download under way) or a badge (update available) on a game tile. */
 export function tileDownload(game) {
   const el = h('div', { class: 'tile-dl', dataset: { id: game.id } }, h('i'));
-  paintTile(el, downloadFor(game));
+  paintTile(el, downloadFor(game), game);
   return el;
 }
 
-function paintTile(el, d) {
+function paintTile(el, d, game = findGame(el.dataset.id)) {
   const active = !!d && ACTIVE.has(d.status);
+  const notInstalled = !!game && !isInstalled(game);
   el.classList.toggle('active', active);
-  el.classList.toggle('available', !!d && (d.status === 'available' || d.status === 'error'));
+  el.classList.toggle('available', (!!d && (d.status === 'available' || d.status === 'error')) || notInstalled);
   el.classList.toggle('paused', !!d && (d.status === 'paused' || d.status === 'queued'));
   el.classList.toggle('pulse', pulsing(d));
   el.firstChild.style.width = active ? `${Math.max(2, progressOf(d) * 100)}%` : '0';
-  if (!!d && !active && !el.querySelector('.tdl-ic')) el.append(h('span', { class: 'tdl-ic', html: icon('download') }));
-  else if ((!d || active) && el.querySelector('.tdl-ic')) el.querySelector('.tdl-ic').remove();
+  if (((!!d && !active) || notInstalled) && !el.querySelector('.tdl-ic')) el.append(h('span', { class: 'tdl-ic', html: icon('download') }));
+  else if (((!d && !notInstalled) || active) && el.querySelector('.tdl-ic')) el.querySelector('.tdl-ic').remove();
 }
 
 /** Bring every tile under root up to date. */

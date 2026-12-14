@@ -1,7 +1,7 @@
 // Launching games and the per-game options ("…") menu.
 
 import { h, sleep } from '../util.js';
-import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
+import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled, isAppEntry } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
@@ -719,11 +719,12 @@ async function manageGame(game, anchor) {
           if (name && name.trim()) await api.updateGame(id, { name: name.trim() });
         },
       },
-      {
-        label: game.category === 'media' ? 'Move to Games' : 'Move to Media',
-        icon: game.category === 'media' ? 'gamepad' : 'music',
-        run: () => api.updateGame(id, { category: game.category === 'media' ? 'game' : 'media' }),
-      },
+      isAppEntry(game)
+        ? { label: 'Move to Games', icon: 'gamepad', run: () => api.updateGame(id, { category: 'game', appTab: false }) }
+        : { label: 'Move to Apps', icon: 'bag', run: () => api.updateGame(id, { category: 'app', appTab: true }) },
+      game.category === 'media'
+        ? { label: 'Move to Games', icon: 'gamepad', run: () => api.updateGame(id, { category: 'game', appTab: false }) }
+        : { label: 'Move to Media', icon: 'music', run: () => api.updateGame(id, { category: 'media', appTab: false }) },
       {
         label: game.hidden ? 'Show on Home' : 'Hide from Home',
         icon: game.hidden ? 'eye' : 'eyeOff',

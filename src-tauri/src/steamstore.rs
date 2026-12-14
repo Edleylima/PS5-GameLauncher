@@ -101,7 +101,7 @@ fn data_request(full: bool) -> Value {
         "include_ratings": full,
         "include_screenshots": full,
         "include_trailers": full,
-        "include_tag_count": if full { 12 } else { 4 },
+        "include_tag_count": 20,
     })
 }
 
@@ -113,10 +113,38 @@ fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v[k].as_str().filter(|s| !s.is_empty())
 }
 
+// Adult/sexual store content is hidden in this custom build (the launcher is
+// used on a living-room TV). Steam's own content descriptors are the main
+// signal: 3 = adult-only sexual content, 4 = frequent nudity/sexual content.
+// The community tags are a backstop when descriptors are missing: Hentai,
+// Sexual Content and Nudity. A few unmistakable title words cover items whose
+// metadata Steam returns empty. This is best-effort, not a guarantee.
+const ADULT_DESCRIPTOR_IDS: [i64; 2] = [3, 4];
+const ADULT_TAG_IDS: [i64; 3] = [9130, 12095, 6650];
+
+fn ids_include(v: &Value, blocked: &[i64]) -> bool {
+    v.as_array().is_some_and(|a| a.iter().any(|x| x.as_i64().is_some_and(|id| blocked.contains(&id))))
+}
+
+fn adult_title(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    ["hentai", "porn", "nsfw", "xxx", "adult only"].iter().any(|term| lower.contains(term))
+}
+
+fn adult_item(item: &Value) -> bool {
+    ids_include(&item["content_descriptorids"], &ADULT_DESCRIPTOR_IDS)
+        || ids_include(&item["content_descriptors"]["ids"], &ADULT_DESCRIPTOR_IDS)
+        || ids_include(&item["tagids"], &ADULT_TAG_IDS)
+        || item["name"].as_str().is_some_and(adult_title)
+}
+
 /// An item as the page uses it: name, art (Steam CDN URLs), price, rating.
 fn slim(item: &Value) -> Option<Value> {
     let appid = item["appid"].as_i64()?;
     if item["success"].as_i64().unwrap_or(1) != 1 {
+        return None;
+    }
+    if adult_item(item) {
         return None;
     }
     let name = str_of(item, "name")?;
@@ -378,6 +406,9 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
     let (browse, details) = tokio::join!(get(&browse_url, TTL), get(&details_url, TTL));
     let item = browse.ok().and_then(|j| j["response"]["store_items"].as_array().and_then(|a| a.first()).and_then(slim));
     let d = details.ok().map(|j| j[appid]["data"].clone()).filter(|d| d.is_object()).unwrap_or(Value::Null);
+    if ids_include(&d["content_descriptors"]["ids"], &ADULT_DESCRIPTOR_IDS) || d["name"].as_str().is_some_and(adult_title) {
+        return Err("This game is hidden by the adult-content filter.".into());
+    }
     if item.is_none() && d.is_null() {
         return Err("This game isn't in the Steam Store.".into());
     }
@@ -427,4 +458,19 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
         "achievements": d["achievements"]["total"],
         "price": d["price_overview"].clone(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adult_store_items_are_filtered() {
+        assert!(adult_item(&json!({ "name": "Game", "content_descriptorids": [1, 3, 4, 5] })));
+        assert!(adult_item(&json!({ "name": "Game", "content_descriptorids": [4] })));
+        assert!(adult_item(&json!({ "name": "Game", "tagids": [492, 9130] })));
+        assert!(adult_item(&json!({ "name": "Hentai Puzzle" })));
+        assert!(!adult_item(&json!({ "name": "God of War", "content_descriptorids": [2, 5], "tagids": [19, 21] })));
+        assert!(slim(&json!({ "appid": 1, "success": 1, "name": "Game", "content_descriptorids": [3] })).is_none());
+    }
 }

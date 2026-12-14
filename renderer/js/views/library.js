@@ -43,6 +43,7 @@ const INSTALL_FILTERS = [
 const TABS = [
   { key: 'game', label: 'Your Collection' },
   { key: 'favorites', label: 'Favorites' },
+  { key: 'app', label: 'Apps' },
   { key: 'media', label: 'Media' },
   { key: 'hidden', label: 'Hidden' },
 ];
@@ -260,14 +261,16 @@ export class LibraryView {
     this.empty.style.display = n ? 'none' : '';
     this.empty.innerHTML = n
       ? ''
-      : `<div class="le-icon">${icon(this.tab === 'favorites' ? 'star' : this.tab === 'media' ? 'music' : 'library')}</div>
+      : `<div class="le-icon">${icon(this.tab === 'favorites' ? 'star' : this.tab === 'media' ? 'music' : this.tab === 'app' ? 'bag' : 'library')}</div>
          <div class="le-title">${escapeHtml(t(
-           this.tab === 'favorites' ? 'No favorites yet' : this.tab === 'media' ? 'No media apps' : this.tab === 'hidden' ? 'Nothing hidden' : this.source !== 'all' ? 'No games from this source' : 'Your library is empty'
+           this.tab === 'favorites' ? 'No favorites yet' : this.tab === 'app' ? 'No apps yet' : this.tab === 'media' ? 'No media apps' : this.tab === 'hidden' ? 'Nothing hidden' : this.source !== 'all' ? 'No games from this source' : 'Your library is empty'
          ))}</div>
          <div class="le-text">${escapeHtml(t(
            this.tab === 'favorites'
              ? 'Press Favorite on any game to pin it here.'
-             : this.tab === 'media'
+             : this.tab === 'app'
+               ? 'Batch and command shortcuts from your shortcut folders show here. Use Options › Move to Apps on any entry.'
+               : this.tab === 'media'
                ? 'Use Options › Move to Media on any entry.'
                : 'Add a folder of game shortcuts or scan Steam and Epic Games.'
          ))}</div>`;

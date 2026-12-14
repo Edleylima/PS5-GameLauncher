@@ -518,7 +518,7 @@ class Library {
   update(id, patch) {
     const g = this.find(id);
     if (!g) return null;
-    const allowed = ['name', 'favorite', 'hidden', 'category', 'lastPlayed', 'launchCount', 'playtime', 'pauseMode', 'launchMode', 'controllerMode', 'padEmulation'];
+    const allowed = ['name', 'favorite', 'hidden', 'category', 'appTab', 'lastPlayed', 'launchCount', 'playtime', 'pauseMode', 'launchMode', 'controllerMode', 'padEmulation'];
     for (const k of allowed) if (k in patch) g[k] = patch[k];
     if ('padEmulation' in patch && !['dualsense', 'dualshock4', 'xbox360'].includes(g.padEmulation)) delete g.padEmulation; // follows the setting
     if ('themeMusic' in patch) {

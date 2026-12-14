@@ -35,6 +35,7 @@ mod steamowned;
 mod steamstore;
 mod storage;
 mod store;
+mod stores;
 mod system;
 mod thememusic;
 mod updater;

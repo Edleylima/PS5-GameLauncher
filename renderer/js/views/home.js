@@ -75,7 +75,7 @@ export class HomeView {
     this.items = [];
     this.sel = 0;
     this.zone = 'carousel';
-    this.selByTab = { game: null, media: null };
+    this.selByTab = { game: null, apps: null, media: null };
     this.tileEls = new Map();
     this.build();
     this.updateHeroSoon = debounce(() => this.updateHero(), 110);
@@ -95,7 +95,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
+      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
@@ -138,7 +138,7 @@ export class HomeView {
     // the selection moves), and the two cross-fade (see home.css).
     const tab = (id, name) =>
       h('button', { class: 'tb-tab fx', dataset: { tab: id }, 'aria-label': name }, h('span', { class: 'tb-tab-name', text: name }), h('span', { class: 'tb-tab-name sel', text: name, 'aria-hidden': 'true' }));
-    this.tabs = [tab('game', t('Games')), tab('media', t('Media'))];
+    this.tabs = [tab('game', t('Games')), tab('apps', t('Apps')), tab('media', t('Media'))];
     this.searchBtn = h('button', { class: 'tb-icon fx', html: icon('tbSearch'), title: 'Search' });
     this.settingsBtn = h('button', { class: 'tb-icon fx', html: icon('tbSettings'), title: 'Settings' });
     this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: 'Profile' });
@@ -242,6 +242,10 @@ export class HomeView {
       if ((state.info.steam || state.games.some((g) => g.source === 'steam')) && s.homeStore !== false) items.push({ type: 'store', key: 'store' });
       if (!state.games.length) items.push({ type: 'add', key: 'add' });
       for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
+    } else if (this.tab === 'apps') {
+      const list = homeGames('app');
+      for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
+      if (!list.length) items.push({ type: 'apps-empty', key: 'apps-empty' });
     } else {
       const list = homeGames('media');
       if (sys.media && sys.media.active) items.push({ type: 'nowplaying', key: 'nowplaying' });
@@ -253,7 +257,7 @@ export class HomeView {
   }
 
   defaultIndex(items) {
-    const i = items.findIndex((it) => it.type === 'explore' || it.type === 'game' || it.type === 'add' || it.type === 'media-empty' || it.type === 'nowplaying');
+    const i = items.findIndex((it) => it.type === 'explore' || it.type === 'game' || it.type === 'add' || it.type === 'media-empty' || it.type === 'apps-empty' || it.type === 'nowplaying');
     return i >= 0 ? i : 0;
   }
 
@@ -322,7 +326,7 @@ export class HomeView {
               ? sys.art
                 ? h('div', { class: 'tile-art cover' }, h('img', { class: 'ta-img', src: sys.art, alt: '' }))
                 : specialArt('media')
-              : specialArt(it.type === 'media-empty' ? 'media' : it.type);
+              : specialArt(it.type === 'media-empty' ? 'media' : it.type === 'apps-empty' ? 'add' : it.type);
         const inner = h('div', { class: 'tile-inner' }, art);
         el = h('div', { class: `tile tile-${it.type} fx` }, inner);
         if (it.game && isRunning(it.game)) el.append(h('div', { class: 'tile-running' }));
@@ -356,7 +360,7 @@ export class HomeView {
     const imgs = [...this.carousel.querySelectorAll('.tile-art img')].filter((img) => !img._warm);
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 50));
     const next = () => {
-      if (state.asleep) return;
+      if (state.asleep || document.hidden) return;
       const img = imgs.shift();
       if (!img) return;
       img._warm = true;
@@ -422,7 +426,7 @@ export class HomeView {
           ? it.game.name
           : it.type === 'nowplaying'
             ? appName(sys.media && sys.media.app)
-            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media' }[it.type] || '');
+            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
     }
     if (animate) replayClass(this.titleEl, 'swap');
   }
@@ -721,6 +725,9 @@ export class HomeView {
     } else if (it.type === 'media-empty') {
       sfx.select();
       this.router.open('library', { tab: 'media' });
+    } else if (it.type === 'apps-empty') {
+      sfx.select();
+      this.router.open('library', { tab: 'app' });
     } else if (it.type === 'explore') {
       this.focusZone('widgets');
     } else if (it.type === 'add') {
@@ -820,7 +827,7 @@ export class HomeView {
         this.moveSel(1);
         break;
       case 'up':
-        this.topNav.set(this.tab === 'media' ? 1 : 0, { silent: true });
+        this.topNav.set(Math.max(0, this.tabs.findIndex((tab) => tab.dataset.tab === this.tab)), { silent: true });
         this.focusZone('top');
         break;
       case 'down':

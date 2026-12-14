@@ -185,8 +185,24 @@ export function sourceName(g) {
   return t({ steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', ubisoft: 'Ubisoft Connect', folder: 'Shortcut folder', manual: 'Added manually' }[g.source] || 'PC');
 }
 
+/**
+ * A non-game shortcut for the Apps tab. Batch/command shortcuts from a
+ * shortcut folder (or added manually) land there by themselves; Options can
+ * move any entry in or out (appTab wins over the file-name guess).
+ */
+export function isAppEntry(g) {
+  if (!g) return false;
+  if (g.appTab === true || g.category === 'app') return true;
+  if (g.appTab === false || g.category === 'media') return false;
+  if (g.source !== 'folder' && g.source !== 'manual') return false;
+  const target = String((g.launch && g.launch.target) || g.path || g.exe || '');
+  return /\.(bat|cmd)$/i.test(target.trim());
+}
+
 export function gamesIn(category) {
-  return state.games.filter((g) => (g.category || 'game') === category);
+  if (category === 'app') return state.games.filter(isAppEntry);
+  if (category === 'game') return state.games.filter((g) => (g.category || 'game') === 'game' && !isAppEntry(g));
+  return state.games.filter((g) => (g.category || 'game') === category && !isAppEntry(g));
 }
 
 export function sortGames(list, mode) {
@@ -205,7 +221,8 @@ export function isInstalled(g) {
 }
 
 export function homeGames(category) {
-  const list = gamesIn(category).filter((g) => !g.hidden && isInstalled(g));
+  const showUninstalled = category === 'game' && state.settings.homeUninstalled === true;
+  const list = gamesIn(category).filter((g) => !g.hidden && (showUninstalled || isInstalled(g)));
   return sortGames(list, state.settings.homeSort || 'recent').slice(0, state.settings.homeCount || 12);
 }
 

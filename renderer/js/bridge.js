@@ -233,6 +233,7 @@
     clipboardText: 'clipboard:text',
     perfHitch: 'perf:hitch',
     power: 'power:action',
+    closeStores: 'stores:close',
     debugRecord: 'debug:record',
     debugReport: 'debug:report',
     debugState: 'debug:state',

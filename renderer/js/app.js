@@ -202,7 +202,7 @@ function updateAmbient() {
 
 let mediaChecking = false;
 async function checkOtherMedia() {
-  if (mediaChecking || !mediaTimer || state.asleep) return;
+  if (mediaChecking || !mediaTimer || state.asleep || document.hidden) return;
   mediaChecking = true;
   let playing = false;
   try {

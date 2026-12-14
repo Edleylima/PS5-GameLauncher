@@ -1172,6 +1172,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
             Ok(json!({ "fullscreen": w.is_fullscreen().unwrap_or(false) }))
         }
+        "stores:close" => Ok(crate::stores::close_stores().await),
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {

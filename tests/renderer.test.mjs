@@ -233,3 +233,21 @@ test('an early exit dismisses Starting and allows a retry that resumes an existi
   assert.equal(overlayCount(), 0);
   assert.equal(watchers.size, 0);
 });
+
+test('home can show uninstalled games and batch shortcuts live in Apps', async () => {
+  const { state, homeGames, gamesIn, isAppEntry } = await import('../renderer/js/state.js');
+  const games = [
+    { id: 'installed', name: 'Installed', category: 'game', installed: true, lastPlayed: 10 },
+    { id: 'owned', name: 'Owned', category: 'game', installed: false, lastPlayed: 30 },
+    { id: 'close', name: 'Fechar Lojas', category: 'game', source: 'folder', launch: { type: 'shell', target: 'C:\\Atalhos\\Fechar Lojas.bat' }, lastPlayed: 40 },
+    { id: 'tool', name: 'Tool', category: 'game', source: 'folder', launch: { type: 'exe', target: 'C:\\Tools\\tool.exe' }, appTab: true, lastPlayed: 20 },
+    { id: 'movie', name: 'Movie', category: 'media', installed: true, lastPlayed: 50 },
+  ];
+  state.games = games;
+  state.settings = { homeSort: 'recent', homeCount: 2, homeUninstalled: true };
+  assert.deepEqual(homeGames('game').map((g) => g.id), ['owned', 'installed']);
+  assert.deepEqual(gamesIn('app').map((g) => g.id), ['close', 'tool']);
+  assert.equal(isAppEntry({ ...games[2], appTab: false }), false);
+  state.settings.homeUninstalled = false;
+  assert.deepEqual(homeGames('game').map((g) => g.id), ['installed']);
+});

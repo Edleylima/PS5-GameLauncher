@@ -106,7 +106,7 @@ export function warmLogos(urls) {
   const generation = ++warmGeneration;
   const todo = urls.filter(Boolean).slice(0, 12).filter((u) => !decodedLogos.has(u));
   const next = () => {
-    if (state.asleep || generation !== warmGeneration) return;
+    if (state.asleep || document.hidden || generation !== warmGeneration) return;
     const u = todo.shift();
     if (!u) return;
     decodeLogo(u).finally(() => (window.requestIdleCallback || setTimeout)(next));

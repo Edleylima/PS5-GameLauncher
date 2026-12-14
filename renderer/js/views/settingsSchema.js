@@ -1073,6 +1073,7 @@ export function buildSchema(router) {
                 { value: 'playtime', label: 'Most Played' },
               ],
             },
+            onOff('homeUninstalled', 'Show Games That Aren’t Installed on Home', 'Games you own but haven’t installed can appear in the Home carousel, with a download badge. The order and number of games above still apply.'),
             onOff('homeStore', 'Show Steam Store', 'A Steam Store tile next to Explore, as the PS5 has PlayStation Store. Pictures in the store are streamed from Steam, not saved.'),
           ],
         },
