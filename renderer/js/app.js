@@ -244,7 +244,7 @@ function applySettings() {
     // (In the first-time setup: on with its next step.)
     const step = setupResume();
     try {
-      sessionStorage.setItem('reopen', JSON.stringify(step >= 0 ? { setup: step } : { category: 'system', section: 'Language and Font' }));
+      sessionStorage.setItem('reopen', JSON.stringify(step >= 0 ? { setup: step } : { category: 'system', section: 'Language' }));
     } catch {}
     location.reload();
     return;

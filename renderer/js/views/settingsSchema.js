@@ -1001,27 +1001,6 @@ export function buildSchema(router) {
         {
           label: 'Artwork',
           items: () => [
-            {
-              type: 'choice',
-              key: 'tileStyle',
-              label: 'Tile Artwork',
-              options: [
-                { value: 'auto', label: 'Automatic' },
-                { value: 'hero', label: 'Hero + Logo' },
-                { value: 'capsule', label: 'Box Art' },
-                { value: 'banner', label: 'Banner' },
-                { value: 'grid', label: 'SteamGridDB Square' },
-              ],
-            },
-            {
-              type: 'choice',
-              key: 'artSource',
-              label: 'Preferred Source',
-              options: [
-                { value: 'steam', label: 'Steam' },
-                { value: 'sgdb', label: 'SteamGridDB' },
-              ],
-            },
             // This build reaches SteamGridDB by itself; a key of the user's own is optional.
             ...(state.info?.sgdbBuiltin && !state.settings.sgdbKey?.trim()
               ? [{ type: 'note', label: 'SteamGridDB artwork works without a key. Add your own key only if you’d rather use your own SteamGridDB account.' }]
@@ -1051,7 +1030,7 @@ export function buildSchema(router) {
       id: 'home',
       label: 'Home Screen',
       icon: 'fHome',
-      desc: 'Carousel, background and clock',
+      desc: 'Carousel, order and store tiles',
       sections: [
         {
           label: 'Layout',
@@ -1078,37 +1057,6 @@ export function buildSchema(router) {
             onOff('homeStore', 'Show Steam Store', 'A Steam Store tile next to Explore, as the PS5 has PlayStation Store. Pictures in the store are streamed from Steam, not saved.'),
             onOff('homeEpicStore', 'Show Epic Games Store', 'An Epic Games Store tile next to the Steam Store. It loads only when opened; nothing runs in the background.'),
           ],
-        },
-        {
-          label: 'Background',
-          items: () => [
-            {
-              type: 'choice',
-              key: 'background',
-              label: 'Theme Background',
-              options: [
-                { value: 'animated', label: 'Animated' },
-                { value: 'static', label: 'Static' },
-                { value: 'off', label: 'Black' },
-              ],
-            },
-            // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
-            ...(exploreBackgroundList().length
-              ? [
-                  {
-                    type: 'choice',
-                    key: 'exploreBackground',
-                    label: 'Explore Background',
-                    options: [{ value: '', label: 'Theme Background' }, ...exploreBackgroundList().map((b) => ({ value: b.id, label: b.label }))],
-                    desc: 'Shown behind Explore on Home, as on the PS5.',
-                  },
-                ]
-              : []),
-          ],
-        },
-        {
-          label: 'Clock',
-          items: () => [onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.')],
         },
       ],
     },
@@ -1142,7 +1090,7 @@ export function buildSchema(router) {
       id: 'screen',
       label: 'Screen and Video',
       icon: 'fScreen',
-      desc: 'Full screen, interface size and motion',
+      desc: 'Brightness, HDR and full screen',
       sections: [
         {
           label: 'Brightness',
@@ -1212,17 +1160,7 @@ export function buildSchema(router) {
               run: chooseLauncherGpu,
               desc: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.',
             },
-            {
-              type: 'choice',
-              key: 'uiScale',
-              label: 'Interface Size',
-              options: [80, 90, 100, 110, 125].map((n) => ({ value: n, label: `${n}%` })),
-            },
           ],
-        },
-        {
-          label: 'Motion',
-          items: () => [onOff('reduceMotion', 'Reduce Motion')],
         },
       ],
     },
@@ -1305,11 +1243,11 @@ export function buildSchema(router) {
       id: 'system',
       label: 'System',
       icon: 'fSystem',
-      desc: 'Startup and game launch behaviour',
+      desc: 'Appearance, startup and game launch behaviour',
       sections: [
         { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
         {
-          label: 'Language and Font',
+          label: 'Language',
           items: () => [
             {
               type: 'choice',
@@ -1318,16 +1256,6 @@ export function buildSchema(router) {
               icon: 'globe',
               options: LANGUAGES,
               desc: 'The interface reloads in the new language. Game names and descriptions stay as they come from the store.',
-            },
-            {
-              type: 'choice',
-              key: 'font',
-              label: 'Font',
-              icon: 'palette',
-              options: [
-                { value: 'system', label: 'Segoe UI (Windows)' },
-                { value: 'sst', label: 'SST (PlayStation)' },
-              ],
             },
           ],
         },
@@ -1359,6 +1287,18 @@ export function buildSchema(router) {
             },
             {
               type: 'choice',
+              key: 'backgroundMotion',
+              label: 'Background Motion',
+              icon: 'image',
+              options: [
+                { value: 'off', label: 'Off' },
+                { value: 'slow', label: 'Slow' },
+                { value: 'normal', label: 'Normal' },
+              ],
+              desc: 'A gentle zoom and drift over the theme or selected game art, like a living wallpaper. Slow barely moves; Normal is a little more noticeable. Off keeps the picture perfectly still. Reduce Motion always wins.',
+            },
+            {
+              type: 'choice',
               key: 'themeQuality',
               label: 'Background Quality',
               icon: 'image',
@@ -1370,18 +1310,6 @@ export function buildSchema(router) {
               ],
               desc: 'How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.',
             },
-            {
-              type: 'choice',
-              key: 'backgroundMotion',
-              label: 'Background Motion',
-              icon: 'image',
-              options: [
-                { value: 'off', label: 'Off' },
-                { value: 'slow', label: 'Slow' },
-                { value: 'normal', label: 'Normal' },
-              ],
-              desc: 'A gentle zoom and drift over the theme or selected game art, like a living wallpaper. Slow barely moves; Normal is a little more noticeable. Off keeps the picture perfectly still. Reduce Motion always wins.',
-            },
             onOff('themeIcons', 'Theme Icons', 'With a game theme on, the icons at the top (search, settings, profile) and in the quick menu take the theme’s colour and shape — a pixel gear on Minecraft, a neon cut on Cyberpunk. Turn it off to keep the original icons; the theme, art and effect stay.'),
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'
@@ -1390,6 +1318,67 @@ export function buildSchema(router) {
                   onOff('designFocus', 'Design Colours on Focus and Menus', 'Also colour the focus, its glint, and menus such as a game’s Options in the design’s colours. The PS5 keeps these as in its own design.'),
                   { ...onOff('designBanner', 'Design Art on Home', 'Show the design’s band across the top of Home, behind the tiles and the game’s art.'), get: designBannerOn, set: (v) => setSetting('designBanner', v) },
                 ]),
+            {
+              type: 'choice',
+              key: 'background',
+              label: 'Theme Background',
+              options: [
+                { value: 'animated', label: 'Animated' },
+                { value: 'static', label: 'Static' },
+                { value: 'off', label: 'Black' },
+              ],
+            },
+            // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
+            ...(exploreBackgroundList().length
+              ? [
+                  {
+                    type: 'choice',
+                    key: 'exploreBackground',
+                    label: 'Explore Background',
+                    options: [{ value: '', label: 'Theme Background' }, ...exploreBackgroundList().map((b) => ({ value: b.id, label: b.label }))],
+                    desc: 'Shown behind Explore on Home, as on the PS5.',
+                  },
+                ]
+              : []),
+            {
+              type: 'choice',
+              key: 'tileStyle',
+              label: 'Tile Artwork',
+              options: [
+                { value: 'auto', label: 'Automatic' },
+                { value: 'hero', label: 'Hero + Logo' },
+                { value: 'capsule', label: 'Box Art' },
+                { value: 'banner', label: 'Banner' },
+                { value: 'grid', label: 'SteamGridDB Square' },
+              ],
+            },
+            {
+              type: 'choice',
+              key: 'artSource',
+              label: 'Preferred Source',
+              options: [
+                { value: 'steam', label: 'Steam' },
+                { value: 'sgdb', label: 'SteamGridDB' },
+              ],
+            },
+            {
+              type: 'choice',
+              key: 'font',
+              label: 'Font',
+              icon: 'palette',
+              options: [
+                { value: 'system', label: 'Segoe UI (Windows)' },
+                { value: 'sst', label: 'SST (PlayStation)' },
+              ],
+            },
+            {
+              type: 'choice',
+              key: 'uiScale',
+              label: 'Interface Size',
+              options: [80, 90, 100, 110, 125].map((n) => ({ value: n, label: `${n}%` })),
+            },
+            onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.'),
+            onOff('reduceMotion', 'Reduce Motion'),
           ],
         },
         {

@@ -1767,4 +1767,9 @@ export default {
   "PlayStation (Emulated)": "PlayStation (emulado)",
   // Emulators: Kyty
   "A PS4 game that shadPS4 has too is in the library once, and starts with shadPS4.": "Um jogo de PS4 que o shadPS4 também tem aparece uma vez só na biblioteca e inicia com o shadPS4.",
+  "Carousel, order and store tiles": "Carrossel, ordem e blocos das lojas",
+  "Brightness, HDR and full screen": "Brilho, HDR e tela cheia",
+  "Appearance, startup and game launch behaviour": "Aparência, inicialização e comportamento ao jogar",
+  "Explore Background": "Fundo do Explorar",
+  "Shown behind Explore on Home, as on the PS5.": "Mostrado atrás do Explorar na tela inicial, como no PS5.",
 };
