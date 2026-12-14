@@ -1188,8 +1188,8 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 /* Explore (ui/explore.js): the first tile, and its widgets under the   */
 /* tile row, laid out as on the PS5 (measured from a 2560 × 1440 shot:  */
 /* widgets 50.4 × 15.2rem, 2.4rem apart). Collapsed (focus on the tile  */
-/* row) the whole block is pushed 34rem down: "Welcome back" sits at    */
-/* 85.2rem of the 108rem stage, right in the bottom band, with just     */
+/* row) the whole block is pushed 32.8rem down: "Welcome back" sits at  */
+/* 84rem of the 108rem stage, right in the bottom band, with just       */
 /* the first widget row showing under it and the middle of the screen   */
 /* left to the art/effect. Pressing down (.explore-deep, below) slides  */
 /* it up and the full grid expands into view; going back up to the      */
@@ -1223,10 +1223,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   right: 0;
   top: 51.2rem;
   height: 54.3rem;
-  /* Collapsed: welcome at 85.2rem, first widget row 88.8–104rem (a safe
-     margin from the bottom edge for TV overscan), the rest below the
-     stage until Down expands it (.explore-deep). */
-  transform: translateY(34rem);
+  /* Collapsed: welcome at 84rem with a 1.6rem breath above the cards,
+     first widget row 89–104.2rem (a safe margin from the bottom edge
+     for TV overscan), the rest below the stage until Down expands it
+     (.explore-deep). */
+  transform: translateY(32.8rem);
   transition: transform calc(0.55s * var(--spd)) var(--ease-out);
 }
 
@@ -1243,7 +1244,8 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 3.6rem;
+  /* 1.6rem of air between the welcome line and the first card row. */
+  top: 5rem;
   height: 50.4rem;
 }
 
@@ -1418,8 +1420,8 @@ html.font-sst .gh-name {
 }
 
 /* Expanded (focus in the widgets): the block rises from its collapsed
-   34rem push to 7rem above its measured place — welcome at 44.2rem and
-   the whole grid (47.8–98.2rem) in view with room to spare at the
+   32.8rem push to 7rem above its measured place — welcome at 44.2rem
+   and the whole grid (49.2–99.6rem) in view with room to spare at the
    bottom, the tile row and top bar gone (above). Back up to the tiles
    and it sinks to collapsed again, same transition. */
 .home-view.explore-deep .explore {
