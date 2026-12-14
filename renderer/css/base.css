@@ -249,6 +249,8 @@ html[data-appearance="game-re4"] { --accent: 150 180 200; --fill: 150 180 200; -
 html[data-appearance="game-re4"][data-design-ui] { --focus-theme: 150, 180, 200; --menu: #0a1216; --menu-a: #1e3038; --menu-b: #0a1216; --menu-c: #0a1216; }
 html[data-appearance="game-starfield"] { --accent: 160 200 255; --fill: 160 200 255; --mat: 8 14 26; --widget: #0e1622; }
 html[data-appearance="game-starfield"][data-design-ui] { --focus-theme: 160, 200, 255; --menu: #070d18; --menu-a: #16283d; --menu-b: #070d18; --menu-c: #070d18; }
+html[data-appearance="game-horizon"] { --accent: 45 220 205; --fill: 45 220 205; --mat: 10 26 28; --widget: #122222; }
+html[data-appearance="game-horizon"][data-design-ui] { --focus-theme: 45, 220, 205; --menu: #08181a; --menu-a: #3a2a18; --menu-b: #08181a; --menu-c: #08181a; }
 
 /* Themed tiles/buttons (custom build): each game theme dresses the blocks
    and buttons in its own material, like the PS4's themes did, drawn with
@@ -296,6 +298,8 @@ html[data-appearance="game-re4"] { --btn-edge: 175 205 225; --btn-glow: 150 180 
   --btn-tex: repeating-linear-gradient(102deg, rgba(200,228,245,0.20) 0 0.14rem, transparent 0.14rem 1.05rem), radial-gradient(85% 46% at 50% 108%, rgba(190,215,230,0.34), transparent 70%), linear-gradient(172deg, rgba(70,95,115,0.36), rgba(8,14,18,0.54)); }
 html[data-appearance="game-starfield"] { --btn-edge: 175 215 255; --btn-glow: 160 200 255; --btn-edge2: 255 240 210; --btn-radius: 1.4rem; --btn-size: 2.3rem 2.3rem, 3.7rem 3.7rem, auto, auto;
   --btn-tex: radial-gradient(circle, rgba(255,255,255,0.55) 0.11rem, transparent 0.19rem), radial-gradient(circle, rgba(180,220,255,0.40) 0.09rem, transparent 0.16rem), radial-gradient(60% 50% at 82% 12%, rgba(120,90,255,0.30), transparent 65%), linear-gradient(168deg, rgba(30,60,120,0.38), rgba(4,8,20,0.56)); }
+html[data-appearance="game-horizon"] { --btn-edge: 70 240 225; --btn-glow: 45 220 205; --btn-edge2: 255 165 80; --btn-radius: 1.2rem; --btn-size: 2rem 2rem, auto, auto, 1.6rem 0.8rem, auto;
+  --btn-tex: radial-gradient(circle, rgba(120,255,240,0.50) 0.12rem, transparent 0.2rem), repeating-linear-gradient(45deg, rgba(45,220,205,0.20) 0 0.13rem, transparent 0.13rem 1.35rem), repeating-linear-gradient(-45deg, rgba(45,220,205,0.13) 0 0.13rem, transparent 0.13rem 2.1rem), linear-gradient(45deg, rgba(255,150,70,0.42) 25%, transparent 25.6%), linear-gradient(165deg, rgba(20,120,125,0.36), rgba(255,130,55,0.22) 62%, rgba(24,14,10,0.52)); }
 
 /* The texture sits over the tile art as a tinted material skin: the cover
    stays readable, the rim and inner light carry the theme. */

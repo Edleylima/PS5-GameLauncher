@@ -313,17 +313,20 @@ test('hero art quality: High/Original stream Steam 2x with local fallback, Low/M
   assert.deepEqual(heroArt(null, 'high'), { url: null, fallback: null });
 });
 
-test('twenty game themes, each with art, light and effect', async () => {
+test('twenty-one game themes, each with art, light and effect', async () => {
   const { APPEARANCES } = await import('../renderer/js/appearance.js');
   const games = APPEARANCES.filter((a) => a.game);
-  assert.equal(games.length, 20);
-  assert.equal(new Set(games.map((a) => a.value)).size, 20);
+  assert.equal(games.length, 21);
+  assert.equal(new Set(games.map((a) => a.value)).size, 21);
   assert.deepEqual(games.map((a) => a.light).sort((x, y) => x - y),
-    Array.from({ length: 20 }, (_, i) => i + 5));
+    Array.from({ length: 21 }, (_, i) => i + 5));
   for (const g of games) {
     assert.ok(g.art && g.artHigh && g.effect, g.value);
     assert.ok(Array.isArray(g.effectColors) && g.effectColors.length >= 4, g.value);
   }
   assert.ok(games.some((a) => a.value === 'game-tlou' && a.effect === 'spores'));
   assert.ok(games.some((a) => a.value === 'game-starfield' && a.effect === 'stars'));
+  const horizon = games.find((a) => a.value === 'game-horizon');
+  assert.ok(horizon && horizon.effect === 'petals');
+  assert.match(horizon.artHigh, /gmedia\.playstation\.com.*wid=3840/);
 });

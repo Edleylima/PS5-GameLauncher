@@ -47,6 +47,7 @@ export const APPEARANCES = [
   { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), effect: 'dust', effectColors: ['190,110,255','150,70,255','225,180,255','255,120,200'] },
   { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), effect: 'rain', effectColors: ['150,180,200','110,150,180','190,215,230','130,165,190'] },
   { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), effect: 'stars', effectColors: ['255,255,255','170,210,255','255,230,190','140,180,255'] },
+  { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', effect: 'petals', effectColors: ['255,140,60','40,225,210','255,200,120','255,110,140','120,240,225'] },
 ];
 
 /** The chosen design's id (ps1-ps5, or a game theme). */
