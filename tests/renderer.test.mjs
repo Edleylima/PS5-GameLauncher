@@ -390,3 +390,20 @@ test('theme icons and background motion defaults', async () => {
   assert.equal(defaults.backgroundMotion, 'slow');
   assert.equal(defaults.startupScreen, true);
 });
+
+test('What\'s New keeps 30 big non-indie deals in Steam order', async () => {
+  const { orderNewsItems, NEWS_LIMIT } = await import('../renderer/js/ui/explore.js');
+  const deal = (appid, extra = {}) => ({ appid, name: 'Game ' + appid, tags: [19], review: { count: 50000, percent: 85 }, ...extra });
+  const items = [
+    deal(1),
+    deal(2, { tags: [492, 19] }), // indie: out
+    deal(3, { review: { count: 120, percent: 90 } }), // obscure: out
+    deal(4, { review: { count: 90000, percent: 55 } }), // poorly reviewed: out
+    deal(1), // duplicate: out
+    ...Array.from({ length: 40 }, (_, i) => deal(100 + i)),
+  ];
+  const kept = orderNewsItems(items);
+  assert.equal(NEWS_LIMIT, 30);
+  assert.equal(kept.length, 30);
+  assert.deepEqual(kept.slice(0, 3).map((it) => it.appid), [1, 100, 101]);
+});

@@ -113,7 +113,7 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
  * Deliberately not the PlayStation logo: this fork is public, and the
  * owner chose a Windows mark in the same spirit instead.
  */
-function bootLogoSvg(cls) {
+function bootLogoSvg(cls, id) {
   const panes = [
     'M31 29 L56 25.5 L56 47 L31 47 Z',
     'M60 25 L90 19 L90 47 L60 47 Z',
@@ -121,29 +121,69 @@ function bootLogoSvg(cls) {
     'M60 51 L90 51 L90 81 L60 75.5 Z',
   ];
   const tones = [0.92, 1, 0.78, 0.86];
-  const layer = (dx, dy, extra) =>
-    panes.map((d, i) => `<path d="${d}" transform="translate(${dx} ${dy})" fill="currentColor" fill-opacity="${(tones[i] * extra).toFixed(2)}"/>`).join('');
+  // The extruded shade behind, then the panes themselves, each with its own
+  // class so the stylesheet can light them one by one (boot.css). A band of
+  // light sweeps across the panes, clipped to their shape: the mark's own
+  // shine, on the logo screen and again on the press disc.
+  const shade = panes
+    .map((d, i) => `<path class="cb-pane-shade" d="${d}" transform="translate(4 3.5)" fill="currentColor" fill-opacity="${(tones[i] * 0.32).toFixed(2)}"/>`)
+    .join('');
+  const lit = panes.map((d, i) => `<path class="cb-pane p${i}" d="${d}" fill="currentColor" fill-opacity="${tones[i]}"/>`).join('');
+  const clip = panes.map((d) => `<path d="${d}"/>`).join('');
   return (
     `<svg class="${cls}" viewBox="0 0 120 100" aria-hidden="true">` +
-    layer(4, 3.5, 0.32) +
-    layer(0, 0, 1) +
+    `<defs><linearGradient id="cbsheen-${id}" x1="0" y1="0" x2="1" y2="0">` +
+    `<stop offset="0" stop-color="#fff" stop-opacity="0"/>` +
+    `<stop offset="0.5" stop-color="#fff" stop-opacity="0.9"/>` +
+    `<stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>` +
+    `<clipPath id="cbclip-${id}">${clip}</clipPath></defs>` +
+    shade +
+    lit +
+    `<g clip-path="url(#cbclip-${id})"><g transform="rotate(18 60 50)">` +
+    `<rect class="cb-sheen" x="-85" y="-25" width="60" height="150" fill="url(#cbsheen-${id})"/></g></g>` +
     `</svg>`
   );
 }
 
-/** The shared golden-particle backdrop behind logo, press and profile. */
+/**
+ * The shared backdrop behind logo, press and profile, so the whole start
+ * reads as one animation: the golden field, slow light beams turning
+ * behind the centre, sparks born around the mark and drifting out and up
+ * (each with its own path, set here), and the four shapes floating.
+ * Everything is transform/opacity in boot.css; nothing here moves layout.
+ */
 function bootBackdrop() {
+  const sparks = h('div', { class: 'cb-sparks' });
+  for (let i = 0; i < 34; i++) {
+    // A fixed spread (golden angle) so every start looks the same and the
+    // sparks ring the mark instead of clustering: born near the centre,
+    // travelling out along their angle and rising as they fade.
+    const a = (i * 137.5 * Math.PI) / 180;
+    const dist = 16 + ((i * 29) % 34); // rem out from the centre
+    const s = h('span');
+    s.style.setProperty('--dx', `${(Math.cos(a) * dist).toFixed(1)}rem`);
+    s.style.setProperty('--dy', `${(Math.sin(a) * dist * 0.62 - 7).toFixed(1)}rem`);
+    s.style.setProperty('--s', `${(0.34 + ((i * 13) % 5) * 0.16).toFixed(2)}rem`);
+    s.style.setProperty('--t', `${(3.4 + ((i * 7) % 6) * 0.55).toFixed(2)}s`);
+    s.style.animationDelay = `${(-((i * 11) % 40) / 10).toFixed(1)}s`;
+    sparks.append(s);
+  }
+  const shapes = ['△', '○', '×', '□', '○', '△', '□', '×'];
   return h(
     'div',
     { class: 'cb-backdrop', 'aria-hidden': 'true' },
     h('div', { class: 'cb-gold' }),
+    h('div', { class: 'cb-beams' }),
+    h('div', { class: 'cb-flare' }),
+    sparks,
     h(
       'div',
       { class: 'cb-float' },
-      h('span', { text: '△' }),
-      h('span', { text: '○' }),
-      h('span', { text: '×' }),
-      h('span', { text: '□' })
+      shapes.map((glyphText, i) => {
+        const s = h('span', { class: `f${i}`, text: glyphText });
+        s.style.animationDelay = `${(-i * 1.7).toFixed(1)}s`;
+        return s;
+      })
     )
   );
 }
@@ -170,11 +210,24 @@ class ColdBoot {
     this.el = h(
       'div',
       { class: 'cold-boot direct' },
-      h('div', { class: 'cb-logo-screen', 'aria-hidden': 'true', html: bootLogoSvg('cb-logo') }),
+      h(
+        'div',
+        { class: 'cb-logo-screen', 'aria-hidden': 'true' },
+        h('div', { class: 'cb-halo' }),
+        h('div', { class: 'cb-ringwave' }),
+        h('div', { class: 'cb-logo-wrap', html: bootLogoSvg('cb-logo', 'main') })
+      ),
       h(
         'div',
         { class: 'cb-press' },
-        h('div', { class: 'cb-press-disc', html: bootLogoSvg('cb-press-logo') }),
+        h(
+          'div',
+          { class: 'cb-press-disc' },
+          h('div', { class: 'cb-disc-glow' }),
+          h('div', { class: 'cb-disc-ring' }),
+          h('div', { class: 'cb-disc-ring r2' }),
+          h('div', { class: 'cb-press-logo-wrap', html: bootLogoSvg('cb-press-logo', 'disc') })
+        ),
         (this.prompt = h('div', { class: 'cb-press-text' }))
       )
     );
@@ -183,11 +236,18 @@ class ColdBoot {
     this.offDevice = on('device', () => this.text());
     // The music comes in as the golden particles do, as on the PS5.
     sleep(Math.max(0, this.chimeAt + 2400 - performance.now())).then(() => this.music());
-    requestAnimationFrame(() => this.el.classList.add('logo'));
-    // One connected movement: the mark glows on black, the golden
-    // particles are born around it while it is still there, the mark
-    // dissolves into them, and the disc rises out of the same particles.
-    // A press during the logo only hurries to the button screen.
+    requestAnimationFrame(() => {
+      this.el.classList.add('logo');
+      // The first sparks are born around the mark while it is still alone
+      // on black; the full golden field blooms a moment later.
+      if (this.backdrop) this.backdrop.classList.add('seed');
+    });
+    // One connected movement: the panes light one by one and a shine
+    // sweeps them, sparks are born around the mark, the golden field and
+    // its beams bloom behind it while it swells and brightens, then the
+    // mark dissolves up into the particles as the disc rises out of the
+    // same place. A press during the logo only hurries to the button
+    // screen; the phases and their lengths are otherwise untouched.
     const hurry = new Promise((resolve) => {
       setTimeout(() => {
         this.setHandler((action) => {
@@ -198,10 +258,11 @@ class ColdBoot {
     });
     await Promise.race([sleep(1500), hurry]);
     if (this.backdrop) this.backdrop.classList.add('gold');
+    this.el.classList.add('bloom');
     await Promise.race([sleep(1100), hurry]);
     unlockAudio();
     this.setHandler(() => {});
-    this.el.classList.remove('logo');
+    this.el.classList.remove('logo', 'bloom');
     this.el.classList.add('press');
     const pressed = new Promise((resolve) => {
       this.setHandler((action) => {
@@ -214,10 +275,14 @@ class ColdBoot {
     sfx.select();
     this.setHandler(() => {});
     this.offDevice();
-    // Only the disc and line leave; the backdrop stays lit for the profile.
-    this.el.classList.add('out');
+    // The press answers with a burst: the disc flashes and swells, its
+    // rings run out, and the backdrop surges before settling for the
+    // profile. Only the disc and line leave; the backdrop stays lit.
+    this.el.classList.add('accepted');
+    if (this.backdrop) this.backdrop.classList.add('surge');
     await sleep(450);
     this.el.remove();
+    if (this.backdrop) this.backdrop.classList.remove('surge');
   }
 
   async run() {
@@ -332,6 +397,9 @@ class Welcome {
         h('div', { class: 'ws-select', html: `<span data-glyph="confirm">${glyph('confirm')}</span><span>${t('Select')}</span>` })
       );
       this.powerBtn.addEventListener('mouseenter', () => mouseActive() && this.focusPower());
+      // The same golden backdrop, calmer: beams and shapes keep drifting
+      // behind the profile instead of the scene changing under it.
+      if (this.backdrop) this.backdrop.classList.add('profile');
       this.stage.el.append(this.el);
       emit('clock');
       this.items = this.buildItems();
@@ -530,7 +598,9 @@ class Welcome {
     this.el.classList.add('out');
     await sleep(320);
     this.stage.dimParticles();
-    if (this.backdrop) this.backdrop.classList.add('out');
+    // The backdrop flares once as it goes, so Home builds in out of the
+    // same light rather than over a scene that simply switched off.
+    if (this.backdrop) this.backdrop.classList.add('surge', 'out');
     await sleep(380);
     this.el.remove();
     if (this.backdrop) this.backdrop.remove();

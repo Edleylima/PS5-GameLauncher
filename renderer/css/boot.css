@@ -167,6 +167,8 @@ body.booting.views-ready .boot-stage {
   top: 14.4rem;
   font-size: 5.6rem;
   letter-spacing: 0.005em;
+  /* Lit by the same golden backdrop the logo and disc handed over. */
+  text-shadow: 0 0 3rem rgba(255, 226, 170, 0.3);
 }
 
 .ws-sub {
@@ -351,7 +353,12 @@ body.booting.views-ready .boot-stage {
 }
 
 .welcome.in .ws-title {
-  animation: wsFade 0.7s var(--ease) 0.35s backwards;
+  animation: wsTitleIn 0.85s var(--ease-out) 0.3s backwards;
+}
+
+@keyframes wsTitleIn {
+  from { opacity: 0; transform: translateY(1.6rem); letter-spacing: 0.05em; }
+  to { opacity: 1; transform: none; letter-spacing: 0.005em; }
 }
 
 .welcome.in .ws-av {
@@ -401,8 +408,10 @@ body.booting.views-ready .boot-stage {
   transition: opacity 0.3s var(--ease);
 }
 
+/* The chosen avatar swells toward Home as the backdrop flares behind it,
+   rather than shrinking away. */
 .welcome.out .ws-item.sel .ws-av {
-  scale: 0.9;
+  scale: 1.05;
 }
 
 /* Drag & drop */
@@ -561,10 +570,13 @@ body.booting.views-ready .boot-stage {
 }
 .cold-boot.direct.out { opacity: 0; }
 
-/* The shared backdrop: near-black teal, golden particles, soft beams and
-   the four shapes floating faintly. It starts dark, the gold fades in
-   around the logo, and it stays lit through press and profile, fading
-   only as Home builds in. */
+/* The shared backdrop: near-black teal, the golden field, slow beams
+   turning behind the centre, a flare at the mark, sparks born around it
+   and the four shapes floating. It starts dark; the sparks seed around
+   the logo, the gold blooms, and it stays lit through press and profile,
+   surging once as each stage hands over to the next and fading only as
+   Home builds in. Transform/opacity throughout (the one filter is the
+   mark's own glow), so the RX 580 draws it without breaking a sweat. */
 .cb-backdrop {
   position: absolute;
   inset: 0;
@@ -612,49 +624,240 @@ body.booting.views-ready .boot-stage {
   from { transform: translate3d(-0.6%, 0.4%, 0) scale(1.02); }
   to { transform: translate3d(0.6%, -0.4%, 0) scale(1.05); }
 }
+
+/* Light beams turning slowly behind the centre, masked to a soft disc so
+   they read as rays in haze, not a pinwheel. They come up with the gold,
+   keep turning (calmer) behind the profile, and flare on a surge. */
+.cb-beams {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 190rem;
+  height: 190rem;
+  margin: -95rem 0 0 -95rem;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 220, 150, 0) 0deg 7deg,
+    rgba(255, 220, 150, 0.042) 10deg,
+    rgba(255, 220, 150, 0) 14deg 24deg,
+    rgba(140, 210, 215, 0.03) 27deg,
+    rgba(255, 220, 150, 0) 31deg 42deg
+  );
+  -webkit-mask: radial-gradient(closest-side, transparent 4%, #000 26%, rgba(0, 0, 0, 0.55) 55%, transparent 78%);
+  mask: radial-gradient(closest-side, transparent 4%, #000 26%, rgba(0, 0, 0, 0.55) 55%, transparent 78%);
+  opacity: 0;
+  transition: opacity 1.8s var(--ease);
+  animation: cbBeamsTurn 90s linear infinite;
+}
+.cb-backdrop.gold .cb-beams { opacity: 1; }
+.cb-backdrop.profile .cb-beams { opacity: 0.55; }
+.cb-backdrop.surge .cb-beams { opacity: 1; transition-duration: 0.35s; }
+@keyframes cbBeamsTurn {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* The flare at the mark's heart: a warm core that breathes while the
+   gold is up and bursts on each hand-over. */
+.cb-flare {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 72rem;
+  height: 72rem;
+  margin: -36rem 0 0 -36rem;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 236, 200, 0.34), rgba(255, 214, 130, 0.16) 42%, rgba(255, 205, 110, 0.05) 66%, transparent 78%);
+  opacity: 0;
+  transform: scale(0.72);
+  transition: opacity 1.4s var(--ease), transform 1.4s var(--ease-out);
+}
+.cb-backdrop.seed .cb-flare { opacity: 0.45; transform: scale(0.88); }
+.cb-backdrop.gold .cb-flare { opacity: 1; transform: scale(1); animation: cbFlareBreath 3.6s ease-in-out 1.4s infinite alternate; }
+.cb-backdrop.profile .cb-flare { opacity: 0.5; }
+.cb-backdrop.surge .cb-flare { opacity: 1; transform: scale(1.35); transition-duration: 0.4s; }
+@keyframes cbFlareBreath {
+  from { transform: scale(0.97); opacity: 0.82; }
+  to { transform: scale(1.05); opacity: 1; }
+}
+
+/* Sparks born around the mark: each span starts at the centre (its path
+   is set in boot.js) and travels out and up, shrinking as it fades, then
+   is born again. Seeded faintly around the logo, full with the gold,
+   calmer behind the profile. Base opacity 0, so Reduce Motion (which
+   collapses animations) leaves no frozen cluster behind. */
+.cb-sparks {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.2s var(--ease);
+}
+.cb-backdrop.seed .cb-sparks { opacity: 0.75; }
+.cb-backdrop.gold .cb-sparks { opacity: 1; }
+.cb-backdrop.profile .cb-sparks { opacity: 0.6; }
+.cb-backdrop.surge .cb-sparks { opacity: 1; transition-duration: 0.3s; }
+.cb-sparks span {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: var(--s, 0.4rem);
+  height: var(--s, 0.4rem);
+  margin: calc(var(--s, 0.4rem) / -2);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #fff6e0, rgba(255, 214, 130, 0.9) 55%, transparent);
+  opacity: 0;
+  animation: cbSpark var(--t, 4s) ease-out infinite;
+}
+@keyframes cbSpark {
+  0% { transform: translate3d(0, 0, 0) scale(0.4); opacity: 0; }
+  12% { opacity: 1; }
+  55% { opacity: 0.85; }
+  100% { transform: translate3d(var(--dx, 0), var(--dy, -10rem), 0) scale(0.15); opacity: 0; }
+}
+
+/* The four shapes, floating and slowly turning at two depths. */
 .cb-backdrop .cb-float {
   position: absolute;
   inset: 0;
   opacity: 0;
   transition: opacity 1.6s var(--ease);
   color: rgba(255, 235, 200, 0.2);
-  font-size: 6rem;
   font-weight: 300;
+  line-height: 1;
 }
 .cb-backdrop.gold .cb-float { opacity: 1; }
+.cb-backdrop.profile .cb-float { opacity: 0.7; }
 .cb-float span { position: absolute; animation: cbFloat 9s ease-in-out infinite alternate; }
-.cb-float span:nth-child(1) { left: 14%; top: 22%; }
-.cb-float span:nth-child(2) { right: 16%; top: 30%; animation-delay: -2s; }
-.cb-float span:nth-child(3) { left: 22%; bottom: 20%; animation-delay: -4s; }
-.cb-float span:nth-child(4) { right: 24%; bottom: 26%; animation-delay: -6s; }
+.cb-float .f0 { left: 13%; top: 20%; font-size: 6.4rem; }
+.cb-float .f1 { right: 15%; top: 28%; font-size: 5.6rem; }
+.cb-float .f2 { left: 21%; bottom: 18%; font-size: 5.2rem; }
+.cb-float .f3 { right: 23%; bottom: 24%; font-size: 6rem; }
+.cb-float .f4 { left: 34%; top: 12%; font-size: 3.2rem; color: rgba(255, 235, 200, 0.13); }
+.cb-float .f5 { right: 33%; bottom: 12%; font-size: 3.6rem; color: rgba(255, 235, 200, 0.13); }
+.cb-float .f6 { left: 7%; bottom: 38%; font-size: 3rem; color: rgba(255, 235, 200, 0.11); }
+.cb-float .f7 { right: 8%; top: 52%; font-size: 3.4rem; color: rgba(255, 235, 200, 0.11); }
 @keyframes cbFloat {
-  from { transform: translateY(0.8rem); }
-  to { transform: translateY(-0.8rem); }
+  from { transform: translateY(0.9rem) rotate(-4deg); }
+  to { transform: translateY(-0.9rem) rotate(4deg); }
 }
 
-/* The mark alone on black, small and centred as in the reference video,
-   grey-white with a soft glow; it dissolves slowly into the particles
-   (the fade overlaps the gold coming up — no empty screen between). */
+/* The mark itself, alive: the panes light one by one with a small
+   overshoot, a band of shine sweeps across them (clipped to their shape
+   in the SVG) and keeps sweeping, and the whole mark slowly approaches.
+   The same rules serve the press disc's mark, where the entrance has
+   already played by the time the disc rises and only the shine remains. */
+.cb-pane {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cbPaneIn 1.15s var(--ease-out) backwards;
+}
+.cb-pane.p0 { animation-delay: 0.12s; }
+.cb-pane.p1 { animation-delay: 0.32s; }
+.cb-pane.p2 { animation-delay: 0.52s; }
+.cb-pane.p3 { animation-delay: 0.72s; }
+.cb-pane-shade { animation: cbShadeIn 1.4s var(--ease) 0.3s backwards; }
+@keyframes cbPaneIn {
+  0% { opacity: 0; transform: translateY(7px) scale(0.9); filter: brightness(2.4); }
+  45% { opacity: 1; filter: brightness(1.9); }
+  100% { opacity: 1; transform: none; filter: brightness(1); }
+}
+@keyframes cbShadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.cb-sheen {
+  animation: cbSheen 3.8s var(--ease) 0.95s infinite;
+}
+@keyframes cbSheen {
+  0% { transform: translateX(0); }
+  38%, 100% { transform: translateX(215px); }
+}
+
+/* The mark alone on black, centred as in the reference video, with a
+   halo breathing behind it and a ring of light running out of it. It
+   approaches slowly, swells and brightens as the gold blooms, then
+   dissolves up into the particles while the disc rises — the two moves
+   overlap, so there is never an empty or cut frame between stages. */
 .cb-logo-screen {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
   opacity: 0;
-  transform: scale(0.97);
-  transition: opacity 1.1s var(--ease), transform 2.6s var(--ease);
+  transform: scale(0.94);
+  transition: opacity 1.1s var(--ease), transform 2.6s var(--ease), filter 0.6s var(--ease);
   z-index: 3;
 }
 .cold-boot.direct.logo .cb-logo-screen { opacity: 1; transform: scale(1); }
+.cold-boot.direct.logo.bloom .cb-logo-screen { transform: scale(1.055); transition-duration: 1.1s, 1.1s; }
+.cold-boot.direct.press .cb-logo-screen,
+.cold-boot.direct.accepted .cb-logo-screen {
+  opacity: 0;
+  transform: translateY(-4.2rem) scale(1.1);
+  /* Dissolving into light as it goes, and gone before the disc is solid:
+     the two marks never sit on top of each other. */
+  filter: blur(0.55rem) brightness(1.7);
+  transition-duration: 0.6s, 0.6s, 0.6s;
+}
+.cb-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56rem;
+  height: 56rem;
+  margin: -28rem 0 0 -28rem;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 244, 220, 0.3), rgba(255, 220, 160, 0.13) 48%, transparent 72%);
+  opacity: 0.75;
+  animation: cbHaloPulse 3.2s ease-in-out infinite alternate;
+}
+@keyframes cbHaloPulse {
+  from { transform: scale(0.94); opacity: 0.55; }
+  to { transform: scale(1.06); opacity: 0.9; }
+}
+.cb-ringwave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30rem;
+  height: 30rem;
+  margin: -15rem 0 0 -15rem;
+  border-radius: 50%;
+  border: 0.22rem solid rgba(255, 232, 190, 0.55);
+  opacity: 0;
+  animation: cbRingWave 3.4s var(--ease-out) 1s infinite;
+}
+@keyframes cbRingWave {
+  0% { transform: scale(0.55); opacity: 0; }
+  18% { opacity: 0.65; }
+  70%, 100% { transform: scale(1.9); opacity: 0; }
+}
+.cb-logo-wrap {
+  position: relative;
+  animation: cbLogoApproach 2.6s var(--ease) backwards;
+}
+@keyframes cbLogoApproach {
+  from { transform: scale(0.9) translateY(0.8rem); }
+  to { transform: scale(1) translateY(0); }
+}
 .cb-logo {
-  width: 26rem;
+  display: block;
+  width: 27rem;
   height: auto;
-  color: #d7dae0;
-  filter: drop-shadow(0 0 2.4rem rgba(255, 255, 255, 0.28));
+  color: #e3e6ec;
+  filter: drop-shadow(0 0 2.6rem rgba(255, 240, 214, 0.4));
+  transition: filter 1.1s var(--ease);
+}
+.cold-boot.direct.bloom .cb-logo {
+  filter: drop-shadow(0 0 4.2rem rgba(255, 226, 170, 0.65));
 }
 
-/* White disc with the mark, glow around it, text below; it rises and
-   settles out of the particles rather than cutting in. */
+/* White disc with the mark, rising out of the particles where the logo
+   dissolved: it settles with a slight overshoot, breathes, its glow
+   pulses (transform/opacity, not box-shadow), rings run out of it like
+   the button's own pulse, and the shine keeps sweeping its panes. The
+   line below rises and its tracking settles as it fades in. */
 .cb-press {
   position: absolute;
   inset: 0;
@@ -664,12 +867,19 @@ body.booting.views-ready .boot-stage {
   justify-content: center;
   gap: 4.6rem;
   opacity: 0;
-  transform: translateY(1.6rem) scale(0.985);
-  transition: opacity 0.8s var(--ease), transform 0.8s var(--ease-out);
+  transform: translateY(2.2rem) scale(0.96);
+  transition: opacity 0.8s var(--ease), transform 0.9s var(--ease-out);
   z-index: 2;
 }
-.cold-boot.direct.press .cb-press { opacity: 1; transform: none; }
+.cold-boot.direct.press .cb-press { opacity: 1; transform: none; transition-delay: 0.18s; }
+.cold-boot.direct.accepted .cb-press {
+  opacity: 0;
+  transform: translateY(-1.4rem) scale(1.05);
+  transition-duration: 0.45s, 0.45s;
+  transition-delay: 0s;
+}
 .cb-press-disc {
+  position: relative;
   width: 21rem;
   height: 21rem;
   border-radius: 50%;
@@ -677,21 +887,81 @@ body.booting.views-ready .boot-stage {
   display: grid;
   place-items: center;
   box-shadow: 0 0 6rem rgba(255, 255, 255, 0.45), 0 0 14rem rgba(255, 214, 130, 0.28);
-  animation: cbDiscPulse 3.2s ease-in-out infinite alternate;
+  animation: cbDiscBreathe 3.2s ease-in-out infinite alternate;
 }
+@keyframes cbDiscBreathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.022); }
+}
+.cold-boot.direct.accepted .cb-press-disc { animation: cbDiscAccept 0.45s var(--ease-out) forwards; }
+@keyframes cbDiscAccept {
+  from { transform: scale(1.02); }
+  to { transform: scale(1.22); }
+}
+.cb-disc-glow {
+  position: absolute;
+  inset: -42%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 246, 226, 0.5), rgba(255, 220, 160, 0.22) 52%, transparent 74%);
+  opacity: 0.7;
+  pointer-events: none;
+  animation: cbDiscGlow 3.2s ease-in-out infinite alternate;
+}
+@keyframes cbDiscGlow {
+  from { transform: scale(0.94); opacity: 0.55; }
+  to { transform: scale(1.07); opacity: 0.95; }
+}
+.cb-disc-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 0.3rem solid rgba(255, 244, 220, 0.8);
+  opacity: 0;
+  pointer-events: none;
+  animation: cbDiscRing 3.37s linear infinite;
+}
+.cb-disc-ring.r2 { animation-delay: 1.68s; }
+@keyframes cbDiscRing {
+  0%, 10% { transform: scale(1); opacity: 0; }
+  16% { opacity: 0.75; }
+  62% { opacity: 0.3; }
+  88%, 100% { transform: scale(1.85); opacity: 0; }
+}
+.cb-press-logo-wrap { position: relative; width: 62%; }
 .cb-press-logo {
-  width: 62%;
+  display: block;
+  width: 100%;
   height: auto;
   color: #0a0a0c;
 }
-@keyframes cbDiscPulse {
-  from { box-shadow: 0 0 5rem rgba(255, 255, 255, 0.38), 0 0 11rem rgba(255, 214, 130, 0.22); }
-  to { box-shadow: 0 0 7.5rem rgba(255, 255, 255, 0.55), 0 0 16rem rgba(255, 214, 130, 0.34); }
-}
+.cb-press-logo .cb-sheen { opacity: 0.55; }
 .cb-press-text {
   font-size: 3rem;
   font-weight: 300;
   letter-spacing: 0.01em;
   color: #f2f4f7;
   text-align: center;
+  text-shadow: 0 0 2.2rem rgba(255, 226, 170, 0.35);
+}
+.cold-boot.direct.press .cb-press-text {
+  animation: cbPressText 0.9s var(--ease-out) 0.35s backwards;
+}
+@keyframes cbPressText {
+  from { opacity: 0; transform: translateY(1.2rem); letter-spacing: 0.09em; }
+  to { opacity: 1; transform: none; letter-spacing: 0.01em; }
+}
+
+/* Reduce Motion: base.css already collapses every animation/transition;
+   these keep the resting states right once they have — the mark and disc
+   simply present, no frozen sparks, rings or halo mid-pulse. (The
+   startup option itself already skips to the profile under Reduce
+   Motion; this covers the screens when they are shown.) */
+.reduce-motion .cb-sparks,
+.reduce-motion .cb-ringwave,
+.reduce-motion .cb-disc-ring {
+  display: none;
+}
+.reduce-motion .cb-halo,
+.reduce-motion .cb-disc-glow {
+  opacity: 0.6;
 }

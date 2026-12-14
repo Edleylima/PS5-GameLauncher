@@ -1,6 +1,7 @@
 // Explore, the first tile on Home (as on the PS5): "Welcome back" and a grid of
-// widgets under the tile row. What's new (a featured Steam game from the
-// launcher's own store) up front, then downloads, the big Most Played
+// widgets under the tile row. What's new (a carousel of 30 big Steam deals
+// from the launcher's own store, L1 / R1 through them) up front, then
+// downloads, the big Most Played
 // carousel (L1 / R1 through the ranking) with the PC's drives under it
 // (L1 / R1 there too), this PC's specs, Steam friends, the controller,
 // the game played last, and game captures last (empty for many, so it no
@@ -12,7 +13,7 @@
 
 import { h, escapeHtml, fmtPlaytime, timeAgo, clamp, scrollXToReveal } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl, gamesIn, sourceName } from '../state.js';
+import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl, gamesIn, sourceName, isAppEntry } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { glyph } from './glyphs.js';
@@ -25,6 +26,75 @@ import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
+
+export const NEWS_LIMIT = 30;
+const INDIE_TAG = 492; // Steam's community "Indie" tag
+const NEWS_MIN_REVIEWS = 5000; // a known game, not an obscure one
+
+/** What's New: the first 30 big games on sale, in Steam's own deal order
+ *  (top sellers among the deals first, so the big promotions lead and
+ *  owned games stay in place). Indie-tagged games are out, and so are
+ *  obscure ones (few reviews, or poorly reviewed when Steam says so);
+ *  any discount counts. Duplicates dropped as pages arrive. */
+export function orderNewsItems(items) {
+  const seen = new Set();
+  return (items || []).filter((it) => {
+    if (!it || !it.appid) return false;
+    const k = String(it.appid);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    const tags = Array.isArray(it.tags) ? it.tags.map(Number) : [];
+    if (tags.includes(INDIE_TAG)) return false;
+    const review = it.review || {};
+    if (Number(review.count || 0) < NEWS_MIN_REVIEWS) return false;
+    if (review.percent != null && Number(review.percent) < 70) return false;
+    return true;
+  }).slice(0, NEWS_LIMIT);
+}
+
+const NEWS_PAGE = 100; // one IStoreQueryService page (the backend's cap)
+const NEWS_MAX_PAGES = 10; // plenty to find 30 big deals, never a crawl
+
+// Words that say nothing about which game a shortcut opens ("Abrir FC 26 com
+// Mod" is FC 26; "EA SPORTS FC 26" is too).
+const NAME_STOP = new Set(['ea', 'sports', 'the', 'of', 'abrir', 'jogar', 'play', 'launch', 'com', 'mod', 'edition', 'deluxe', 'standard', 'game', 'jogo', 'para', 'pc']);
+
+function coreTokens(name) {
+  return new Set(
+    String(name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .split(' ')
+      .filter((w) => w && !NAME_STOP.has(w))
+  );
+}
+
+/** The visible shortcut that opens a hidden game, matched by name: the same
+ *  core words ("EA SPORTS FC 26" ~ "Abrir FC 26 com Mod"), or one name's core
+ *  inside the other's with the same numbers (FC 25 never matches FC 26).
+ *  App shortcuts (.bat) win over plain entries. Null when nothing matches. */
+export function matchingShortcut(game, games) {
+  if (!game || !game.hidden) return null;
+  const core = coreTokens(game.name);
+  if (!core.size) return null;
+  const nums = (s) => [...s].filter((w) => /^\d+$/.test(w)).sort().join(',');
+  const score = (g) => {
+    const c = coreTokens(g.name);
+    if (!c.size || nums(c) !== nums(core)) return -1;
+    const inter = [...core].filter((w) => c.has(w)).length;
+    if (inter === core.size && inter === c.size) return 3;
+    if (inter === Math.min(core.size, c.size) && inter >= 2) return 2;
+    return -1;
+  };
+  const cands = (games || [])
+    .filter((g) => g && g.id !== game.id && !g.hidden && g.category !== 'media')
+    .map((g) => ({ g, s: score(g) }))
+    .filter((x) => x.s >= 0)
+    .sort((a, b) => b.s - a.s || Number(isAppEntry(b.g)) - Number(isAppEntry(a.g)));
+  return cands.length ? cands[0].g : null;
+}
 
 export class ExploreHub {
   /**
@@ -39,8 +109,16 @@ export class ExploreHub {
     this.pc = null;
     this.pcAt = 0;
     this.pcTimer = 0;
-    this.newsItem = null; // Steam's featured game for the What's New widget
+    this.newsItems = []; // Steam deals loaded so far for the What's New carousel
+    this.newsItem = null; // the one showing now
+    this.newsIndex = 0;
+    this.newsDir = 0;
     this.newsAt = 0;
+    this.newsTotal = 0; // every deal Steam reports (the carousel caps at 30)
+    this.newsNext = 0; // start of the next page to fetch
+    this.newsDone = false;
+    this.newsLoading = false;
+    this.newsLang = 'english';
     this.wantRow = 0;
     this.mostIndex = 0;
     this.mostGame = null;
@@ -174,39 +252,102 @@ export class ExploreHub {
         .catch(() => {});
     }
     this.loadPc();
-    // What's New is the first card now, peeking even collapsed: fetch its
-    // featured game once (cached half an hour) so the cover shows there.
+    // What's New is the first card now, peeking even collapsed: fetch the
+    // first page of deals once (cached half an hour) so the cover shows.
     this.loadNews();
     this.render();
   }
 
-  /** What's New shows a featured Steam game (steamstore.rs featured, adult
-   *  filter included): fetched once when Explore shows (its cover peeks in
-   *  the collapsed row), kept in memory for half an hour, never polled.
-   *  No answer keeps the launcher card. */
+  /** A launcher update waiting takes the What's New card over, carousel
+   *  included: it shows instead of the games and Confirm goes to it. */
+  updateWaiting() {
+    const s = update.state;
+    return !!(s && ['available', 'downloading', 'ready'].includes(s.status));
+  }
+
+  /** What's New is a carousel of 30 big Steam deals (the store's Special
+   *  Offers query, top sellers first, adult filter included in the
+   *  backend; indie and obscure games filtered out in orderNewsItems),
+   *  L1 / R1 through them like Most Played. Pages load only until the 30
+   *  are found, starting when Explore shows (its cover peeks in the
+   *  collapsed row). Kept in memory for half an hour, never polled; the
+   *  counter reads "1 of 30". No answer keeps the launcher card. */
   loadNews() {
     const now = Date.now();
-    if (state.settings.exploreNews === false || now - this.newsAt < 30 * 60 * 1000 || !api.storeFeatured) return;
+    if (state.settings.exploreNews === false || now - this.newsAt < 30 * 60 * 1000 || !api.storeQuery) return;
     this.newsAt = now;
-    const lang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
-    api.storeFeatured(lang).then((r) => {
-      const items = ((r && r.items) || []).filter((it) => it && it.appid && it.name);
-      if (!items.length) return;
-      const owned = (it) => state.games.some((g) => g.source === 'steam' && String(g.steamAppId) === String(it.appid));
-      const deal = (it) => !!(it.price && it.price.discount);
-      this.newsItem =
-        items.find((it) => deal(it) && !owned(it)) ||
-        items.find((it) => deal(it)) ||
-        items.find((it) => !owned(it)) ||
-        items[0];
+    this.newsLang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
+    this.newsItems = [];
+    this.newsItem = null;
+    this.newsIndex = 0;
+    this.newsTotal = 0;
+    this.newsNext = 0;
+    this.newsDone = false;
+    this.fetchNews();
+  }
+
+  async fetchNews() {
+    if (this.newsLoading || this.newsDone || !api.storeQuery) return;
+    this.newsLoading = true;
+    try {
+      // Page through the top-selling deals only until 30 big, non-indie
+      // ones are in (a page the filters emptied just moves to the next).
+      for (let page = 0; page < NEWS_MAX_PAGES && this.newsItems.length < NEWS_LIMIT; page++) {
+        const start = this.newsNext;
+        const r = await api.storeQuery(
+          { start, count: NEWS_PAGE, sort: 10, filters: { released_only: true, type_filters: { include_games: true }, price_filters: { min_discount_percent: 1 } } },
+          this.newsLang
+        );
+        const items = ((r && r.items) || []).filter((it) => it && it.appid && it.name && it.price && it.price.discount > 0);
+        this.newsTotal = Math.max(this.newsTotal, (r && r.total) || 0);
+        this.newsItems = orderNewsItems([...this.newsItems, ...items]);
+        this.newsNext = start + NEWS_PAGE;
+        if (!this.newsItem) this.newsItem = this.newsItems[this.newsIndex] || null;
+        this.paint('news');
+        if (this.newsNext >= this.newsTotal) break;
+      }
+      this.newsDone = true;
       this.paint('news');
-    }).catch(() => {
-      this.newsAt = 0; // try again next time Explore expands
-    });
+    } catch {
+      if (!this.newsItems.length) this.newsAt = 0; // try again next time Explore expands
+      else this.newsDone = true;
+    } finally {
+      this.newsLoading = false;
+    }
+  }
+
+  /** L1 / R1 on What's New: the deal before / after, wrapping at the ends
+   *  once the 30 are in. */
+  switchNews(d) {
+    if (this.updateWaiting() || (this.newsItems.length < 2 && this.newsDone)) {
+      sfx.bump();
+      return;
+    }
+    let next = this.newsIndex + d;
+    if (next >= this.newsItems.length) {
+      if (!this.newsDone) {
+        this.fetchNews();
+        sfx.bump();
+        return;
+      }
+      next = 0;
+    }
+    if (next < 0) {
+      if (!this.newsDone) {
+        sfx.bump();
+        return;
+      }
+      next = this.newsItems.length - 1;
+    }
+    sfx.move();
+    this.newsDir = d;
+    this.newsIndex = next;
+    this.newsItem = this.newsItems[this.newsIndex];
+    this.paint('news');
   }
 
   openNews() {
-    if (this.newsItem) this.host.openView('storeapp', { appid: String(this.newsItem.appid), item: this.newsItem });
+    if (this.newsItem && !this.updateWaiting()) this.host.openView('storeapp', { appid: String(this.newsItem.appid), item: this.newsItem });
     else this.host.openView('settings', { category: 'system', section: 'System Software' });
   }
 
@@ -257,16 +398,25 @@ export class ExploreHub {
   /* Widgets                                                           */
   /* ---------------------------------------------------------------- */
 
-  /** Every game with play time, most played first. */
+  /** Every game with play time, most played first. Hidden games count here
+   *  too (hiding only takes them off Home and the Library): a game opened
+   *  through a mod shortcut still earns its place in the ranking. */
   rankedMostPlayed() {
     return gamesIn('game')
-      .filter((g) => !g.hidden && playtimeOf(g) > 0)
+      .filter((g) => playtimeOf(g) > 0)
       .sort((a, b) => playtimeOf(b) - playtimeOf(a) || lastActive(b) - lastActive(a) || a.name.localeCompare(b.name));
   }
 
   openMostPlayed() {
-    if (this.mostGame) this.host.focusGame(this.mostGame.id);
-    else this.host.openView('library', { tab: 'game', sort: 'playtime' });
+    if (!this.mostGame) {
+      this.host.openView('library', { tab: 'game', sort: 'playtime' });
+      return;
+    }
+    // A hidden game opens through its visible shortcut when one matches by
+    // name (the FC Mania .bat for the hidden FC 26); with none, its own hub
+    // opens instead (focusGame falls back to it), so Play still launches it.
+    const target = matchingShortcut(this.mostGame, state.games) || this.mostGame;
+    this.host.focusGame(target.id);
   }
 
   /** L1 / R1 on Most Played: the game before / after in the ranking. */
@@ -285,7 +435,9 @@ export class ExploreHub {
 
   buildActivity() {
     const games = state.games.filter((g) => g.category !== 'media' && !g.hidden);
-    const total = games.reduce((n, g) => n + playtimeOf(g), 0);
+    // Play time counts hidden games as well, like the ranking below, so a
+    // hidden game's share of the total stays honest.
+    const total = state.games.filter((g) => g.category !== 'media').reduce((n, g) => n + playtimeOf(g), 0);
     const ranked = this.rankedMostPlayed();
     // Keep showing the same game if the library changes under the carousel.
     const kept = this.mostGame ? ranked.findIndex((g) => g.id === this.mostGame.id) : -1;
@@ -489,8 +641,11 @@ export class ExploreHub {
     const s = update.state;
     const v = (state.info && state.info.version) || '';
     const latest = s && s.latest && s.latest.version;
-    const waiting = s && ['available', 'downloading', 'ready'].includes(s.status);
-    const it = this.newsItem;
+    const waiting = this.updateWaiting();
+    // The carousel's current game, kept in step with the list.
+    this.newsIndex = clamp(this.newsIndex, 0, Math.max(0, this.newsItems.length - 1));
+    const it = this.newsItems[this.newsIndex] || null;
+    this.newsItem = it;
     if (it && !waiting) {
       const a = it.art || {};
       const art = a.main || a.hero || a.header || a.background || '';
@@ -502,13 +657,31 @@ export class ExploreHub {
           : it.comingSoon
             ? `<span class="ex-news-final">${escapeHtml(it.releaseText || t('Coming Soon'))}</span>`
             : '';
+      // Same pager as Most Played: L1 / R1, arrows, dots, "1 of 30"
+      // (fewer only if Steam ran out of big deals before 30).
+      const total = this.newsDone ? this.newsItems.length : NEWS_LIMIT;
+      const dotCount = Math.min(9, total);
+      const activeDot = total > 1 ? Math.round((this.newsIndex / (total - 1)) * (dotCount - 1)) : 0;
+      const dots = Array.from({ length: dotCount }, (_, i) => `<i class="${i === activeDot ? 'on' : ''}"></i>`).join('');
+      const dirClass = this.newsDir < 0 ? ' from-left' : this.newsDir > 0 ? ' from-right' : '';
+      const pager = total > 1
+        ? `<span class="ex-news-pager">
+            ${glyph('l1')}<span class="ex-news-arrow">${icon('chevronLeft')}</span>
+            <span class="ex-dots">${dots}</span>
+            <span class="ex-news-count">${escapeHtml(t('{n} of {total}', { n: (this.newsIndex + 1).toLocaleString(language() === 'pt' ? 'pt-BR' : undefined), total: total.toLocaleString(language() === 'pt' ? 'pt-BR' : undefined) }))}</span>
+            <span class="ex-news-arrow">${icon('chevronRight')}</span>${glyph('r1')}
+          </span>`
+        : '';
       return `${art ? `<img class="ex-news-art" src="${escapeHtml(art)}" alt="" loading="lazy" decoding="async" draggable="false">` : '<span class="ex-news-glow"></span>'}
         <span class="ex-news-shade"></span>
-        <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
-        <span class="ex-news-tag">${escapeHtml(t(p.discount ? 'Steam Deal' : 'Featured on Steam'))}</span>
-        <span class="ex-news-game">${escapeHtml(it.name)}</span>
-        ${price ? `<span class="ex-news-price">${price}</span>` : ''}
-        <span class="ex-news-more">${escapeHtml(t('See in the Steam Store'))}${icon('chevronRight')}</span>`;
+        <span class="ex-news-main${dirClass}">
+          <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
+          <span class="ex-news-tag">${escapeHtml(t(p.discount ? 'Steam Deal' : 'Featured on Steam'))}</span>
+          <span class="ex-news-game">${escapeHtml(it.name)}</span>
+          ${price ? `<span class="ex-news-price">${price}</span>` : ''}
+          <span class="ex-news-more">${escapeHtml(t('See in the Steam Store'))}${icon('chevronRight')}</span>
+        </span>
+        ${pager}`;
     }
     return `<span class="ex-news-glow"></span>
       <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
@@ -703,8 +876,15 @@ export class ExploreHub {
     w.run();
   }
 
-  /** L1 / R1: Most Played changes game, storage changes drive. */
+  /** L1 / R1 belong to the focused card's carousel (What's New, Most
+   *  Played, storage drives); the arrows move between cards, so they never
+   *  fight. On any other card they just bump (Home keeps them in the
+   *  widgets zone, they don't switch tabs from here). */
   shoulder(d) {
+    if (this.current.id === 'news') {
+      this.switchNews(d);
+      return true;
+    }
     if (this.current.id === 'activity') {
       this.switchMostPlayed(d);
       return true;

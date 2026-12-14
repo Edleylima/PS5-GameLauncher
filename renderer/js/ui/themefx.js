@@ -40,7 +40,10 @@ function effectTheme() {
   if (!t || !t.game) return null;
   // Automatic follows the selected library game when it has a theme of its
   // own; Explore/stores/Library/unknown games keep the active theme's effect.
-  if ((state.settings?.themeEffect || 'auto') === 'auto') return gameThemeForGame(selectedGame) || t;
+  const choice = state.settings?.themeEffect || 'auto';
+  // Automatic, and the classic PS3/PS4/PS5 effects picked by hand, follow
+  // the selected game's palette; other manual effects keep natural colours.
+  if (choice === 'auto' || choice === 'ps3' || choice === 'ps4' || choice === 'ps5') return gameThemeForGame(selectedGame) || t;
   return t;
 }
 
@@ -261,7 +264,21 @@ function drawParticles(t, dt, now) {
         ctx.fillRect(-s / 2, -s / 2, s, s * 0.28);
       }
       ctx.restore();
-    } else if (kind === 'petals' || kind === 'leaves' || kind === 'maple' || kind === 'goldleaves') {
+    } else if (kind === 'maple') {
+      // Lobed maple leaf: five pointed lobes fanning from a stem.
+      const s = p.r * 4.6;
+      ctx.globalAlpha = Math.min(1, p.a * 1.5 * fadeScale(now));
+      ctx.save(); ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot + Math.sin(t * 1.4 + p.ph) * 0.6);
+      ctx.scale(1, 0.6 + 0.4 * Math.abs(Math.cos(t * 2 + p.ph)));
+      ctx.beginPath();
+      const lobes = [[0,-1],[0.55,-0.75],[0.95,-0.15],[0.6,0.35],[0.18,0.28],[0.1,0.75],[-0.1,0.75],[-0.18,0.28],[-0.6,0.35],[-0.95,-0.15],[-0.55,-0.75]];
+      lobes.forEach(([lx,ly],i)=> i?ctx.lineTo(lx*s,ly*s):ctx.moveTo(lx*s,ly*s));
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle='rgba(60,0,0,0.3)'; ctx.lineWidth=Math.max(0.8,p.r*0.3);
+      ctx.beginPath(); ctx.moveTo(0,s*0.7); ctx.lineTo(0,s*1.15); ctx.stroke();
+      ctx.restore();
+    } else if (kind === 'petals' || kind === 'leaves' || kind === 'goldleaves') {
       // Real leaf/petal silhouette: pointed oval from two quadratic curves,
       // fluttering as it falls, with a subtle darker central vein.
       const petal = kind === 'petals';
@@ -310,8 +327,38 @@ function drawParticles(t, dt, now) {
       ctx.arc(0, 0, Math.max(0.9, p.r * 0.45), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-    } else if (kind === 'dust' || kind === 'embers' || kind === 'sparks' || kind === 'golddust') {
-      // Ember spark: short flickering streak rising, brighter at the head.
+    } else if (kind === 'dust' || kind === 'golddust') {
+      // Dust: soft round motes drifting, no streaks — golden dust glows
+      // warm and round, plain dust is a faint tan haze mote.
+      const pulse = 0.6 + 0.4 * Math.sin(t * 1.8 + p.ph);
+      const glow = p.r * (kind === 'golddust' ? 4.2 : 3.2) * pulse;
+      ctx.globalAlpha = Math.min(1, p.a * (kind === 'golddust' ? 0.95 : 0.6) * fadeScale(now));
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
+      g.addColorStop(0, `rgba(${p.c},0.95)`);
+      g.addColorStop(0.35, `rgba(${p.c},0.45)`);
+      g.addColorStop(1, `rgba(${p.c},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, glow, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgb(${p.c})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1, p.r * 0.62), 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'sparks') {
+      // Sparks: sharp four-ray starburst flickering, not a streak or dot.
+      const flick = 0.5 + 0.5 * Math.abs(Math.sin(t * 7 + p.ph * 4));
+      const s = p.r * 3.4 * (0.6 + 0.6 * flick);
+      ctx.globalAlpha = Math.min(1, p.a * (0.5 + flick) * fadeScale(now));
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1, p.r * 0.42);
+      ctx.beginPath();
+      for (let ray = 0; ray < 4; ray++) {
+        const a = ray * Math.PI / 2;
+        ctx.moveTo(Math.cos(a) * s * 0.25, Math.sin(a) * s * 0.25);
+        ctx.lineTo(Math.cos(a) * s, Math.sin(a) * s);
+      }
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (kind === 'embers') {
+      // Ember: short flickering streak rising, brighter at the head.
       const flick = 0.65 + 0.35 * Math.sin(t * 9 + p.ph * 3);
       ctx.globalAlpha = Math.min(1, p.a * flick * fadeScale(now));
       ctx.lineCap = 'round';
@@ -347,9 +394,16 @@ function drawParticles(t, dt, now) {
         ctx.stroke();
       }
       ctx.fillStyle = `rgb(${p.c})`;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2);
-      ctx.fill();
+      if (kind === 'spores') {
+        // Cluster of three tiny fuzzy motes, unlike a single glow dot.
+        for (const [ox, oy, orr] of [[0,0,0.55],[p.r*1.1,p.r*0.5,0.38],[-p.r*0.9,p.r*0.7,0.32]]) {
+          ctx.beginPath(); ctx.arc(p.x + ox, p.y + oy, Math.max(0.8, p.r * orr), 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (kind === 'ps4' || kind === 'ps5') {
       // PS4: light points floating up with real depth — far ones small and
       // sharp, near ones big, soft and faint, like the stock PS4 backdrop.
@@ -429,7 +483,7 @@ export function syncThemeFx() {
   const next = wanted();
   const manual = (state.settings?.themeEffect || 'auto') !== 'auto';
   colors = EFFECT_COLORS[state.settings?.themeEffectColor]
-    || (manual && (MANUAL[next] || CLASSIC[next]))
+    || (manual && MANUAL[next])
     || (t && t.effectColors) || CLASSIC[next] || ['255,255,255'];
   if (next === 'off') {
     kind = 'off';

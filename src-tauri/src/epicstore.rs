@@ -6,8 +6,9 @@
 //! in the background or polls. A request happens only when the store screen
 //! is opened, a tab is first shown, or a search is typed; answers are cached
 //! in memory for ten minutes in a small bounded cache, lists are capped at
-//! 24 items, and pictures are streamed by the page from Epic's CDN at tile
-//! size (never downloaded or saved here). Buying/claiming is Epic's: the
+//! 24 items (search asks for 40 so the game itself is not cut), and pictures
+//! are streamed by the page from Epic's CDN at tile size (never downloaded
+//! or saved here). Buying/claiming is Epic's: the
 //! page hands the game to the Epic Games Launcher.
 
 use serde_json::{json, Value};
@@ -151,29 +152,33 @@ fn slug_of(item: &Value) -> Option<String> {
 
 // Adult/sexual store content is hidden in this custom build (living-room
 // TV), as in steamstore.rs. Epic exposes no Steam-style content descriptors
-// in this feed, so the signals are tags, category paths and unmistakable
-// title/description words. Best-effort, not a guarantee: an item Epic does
-// not tag can slip through.
-const ADULT_TERMS: [&str; 10] = [
+// in this feed, and Epic does not sell adult-only sexual games, so the tag
+// signal is kept to unmistakable words only: broader terms like "sexual
+// content", "nudity" or "erotic" also tag mainstream games (the same trap
+// that hid GTA V on Steam) and must not block them. Titles keep the broader
+// list, since a mainstream title does not call itself that. Best-effort,
+// not a guarantee: an item Epic does not tag can slip through.
+const ADULT_TITLE_TERMS: [&str; 10] = [
     "hentai", "porn", "nsfw", "xxx", "adult only", "sexual content", "nudity", "erotic", "sex game", "adult game",
 ];
+const ADULT_TAG_TERMS: [&str; 7] = ["hentai", "porn", "nsfw", "xxx", "adult only", "sex game", "adult game"];
 
 fn adult_item(item: &Value) -> bool {
-    let has_term = |text: &str| {
+    let has_term = |terms: &[&str], text: &str| {
         let lower = text.to_lowercase();
-        ADULT_TERMS.iter().any(|term| lower.contains(term))
+        terms.iter().any(|term| lower.contains(term))
     };
-    if str_of(item, "title").is_some_and(has_term) {
+    if str_of(item, "title").is_some_and(|t| has_term(&ADULT_TITLE_TERMS, t)) {
         return true;
     }
     let tagged = item["tags"].as_array().into_iter().flatten().any(|tag| {
-        [tag["name"].as_str(), tag["groupName"].as_str()].into_iter().flatten().any(has_term)
+        [tag["name"].as_str(), tag["groupName"].as_str()].into_iter().flatten().any(|t| has_term(&ADULT_TAG_TERMS, t))
     });
     let categorized = item["categories"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|c| c["path"].as_str().is_some_and(|p| has_term(&p.replace(['/', '-'], " "))));
+        .any(|c| c["path"].as_str().is_some_and(|p| has_term(&ADULT_TAG_TERMS, &p.replace(['/', '-'], " "))));
     tagged || categorized
 }
 
@@ -240,8 +245,8 @@ fn slim(item: &Value) -> Option<Value> {
     }
     let name = str_of(item, "title")?;
     let slug = slug_of(item)?;
-    let tall = image_of(item, &["OfferImageTall", "DieselStoreFrontTall", "CodeRedemption_340x440", "Thumbnail"]);
-    let wide = image_of(item, &["OfferImageWide", "DieselStoreFrontWide", "VaultClosed", "Thumbnail"]);
+    let tall = image_of(item, &["OfferImageTall", "DieselStoreFrontTall", "DieselGameBoxTall", "CodeRedemption_340x440", "Thumbnail"]);
+    let wide = image_of(item, &["OfferImageWide", "DieselStoreFrontWide", "DieselGameBox", "VaultClosed", "Thumbnail"]);
     let logo = image_of(item, &["ProductLogo", "FranchiseLogo"]);
     let header = wide.as_deref().map(|u| resized(u, 616, 353));
     let released = str_of(item, "effectiveDate").and_then(crate::metadata::parse_date_ms);
@@ -270,12 +275,16 @@ fn slim(item: &Value) -> Option<Value> {
             "capsule2x": Value::Null,
             "hasCapsule": tall.is_some(),
             "header": header,
-            "main": wide.as_deref().map(|u| resized(u, 616, 353)),
-            "hero": wide.as_deref().map(|u| resized(u, 1280, 720)),
-            "hero2x": Value::Null,
+            "main": wide.as_deref().map(|u| resized(u, 1232, 706)),
+            "heroCapsule": wide.as_deref().map(|u| resized(u, 1232, 706)),
+            // The hero covers a TV screen, so ask Epic's CDN for 1080p
+            // instead of the soft 720p upscale (one image, GPU-decoded).
+            "hero": wide.as_deref().map(|u| resized(u, 1920, 1080)),
+            "hero2x": wide.as_deref().map(|u| resized(u, 2560, 1440)),
             "hasHero": wide.is_some(),
             "logo": logo.as_deref().map(|u| resized(u, 600, 300)),
-            "background": wide.as_deref().map(|u| resized(u, 1280, 720)),
+            "logo2x": logo.as_deref().map(|u| resized(u, 1200, 600)),
+            "background": wide.as_deref().map(|u| resized(u, 1920, 1080)),
         },
         "screenshots": [],
         "editions": [],
@@ -338,6 +347,68 @@ async fn free_games() -> Result<Value, String> {
     Ok(json!({ "total": items.len(), "items": items }))
 }
 
+/// A title/term reduced for matching: lowercase, punctuation to spaces,
+/// collapsed ("EA SPORTS FC™ 26" -> "ea sports fc 26").
+fn normalize(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// How well a result's title matches the term (exact, then prefix, then
+/// every word present). Epic's keyword search also matches descriptions,
+/// so without this the game itself can sit below newer lookalikes.
+fn title_match(term: &str, name: &str) -> i32 {
+    let (term, name) = (normalize(term), normalize(name));
+    if term.is_empty() || name.is_empty() {
+        return 0;
+    }
+    if name == term {
+        3
+    } else if name.starts_with(&term) {
+        2
+    } else if term.split(' ').all(|w| name.split(' ').any(|n| n == w)) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Well-known abbreviations Epic's keyword search does not expand by itself
+/// ("GTA V" is not in the title "Grand Theft Auto V"). Returns the expanded
+/// term when the search starts with one, else None.
+fn expand_alias(keywords: &str) -> Option<String> {
+    let words: Vec<&str> = keywords.split_whitespace().collect();
+    let first = words.first()?.to_lowercase();
+    let expanded = match first.as_str() {
+        "gta" => "Grand Theft Auto",
+        "rdr" => "Red Dead Redemption",
+        "cod" => "Call of Duty",
+        "cs2" => "Counter-Strike 2",
+        "nfs" => "Need for Speed",
+        // "FC 26" -> "EA SPORTS FC 26", but a bare "fc" stays as typed.
+        "fc" if words.get(1).is_some_and(|w| w.chars().all(|c| c.is_ascii_digit())) => "EA SPORTS FC",
+        _ => return None,
+    };
+    let rest = words[1..].join(" ");
+    Some(if rest.is_empty() { expanded.to_string() } else { format!("{expanded} {rest}") })
+}
+
+/// Rank a search answer's items by title match (stable: Epic's relevance
+/// order breaks ties), best match against the typed or expanded term.
+fn rank_search(result: &mut Value, typed: &str, expanded: Option<&str>) {
+    if let Some(items) = result["items"].as_array_mut() {
+        items.sort_by_key(|it| {
+            let name = it["name"].as_str().unwrap_or("");
+            std::cmp::Reverse(title_match(typed, name).max(expanded.map_or(0, |e| title_match(e, name))))
+        });
+    }
+}
+
 /// One store list. `kind`: featured | free | deals | new | browse | search.
 /// Everything is capped and cached; nothing here is called on a timer.
 pub async fn query(q: &Value) -> Result<Value, String> {
@@ -396,7 +467,27 @@ pub async fn query(q: &Value) -> Result<Value, String> {
             if keywords.is_empty() {
                 json!({ "total": 0, "items": [] })
             } else {
-                search_store(base(json!({ "keywords": keywords, "count": count.min(20) }))).await?
+                // Search must not inherit the lists' release-date order:
+                // sorted newest-first and capped at 20, an older big game
+                // (GTA V) fell past the cut under newer keyword matches.
+                // Ask for relevance and a wider net, expand abbreviations
+                // Epic does not ("GTA V"), then rank by title match here.
+                let expanded = expand_alias(&keywords);
+                let term = expanded.clone().unwrap_or_else(|| keywords.clone());
+                let vars = |sort_by: &str| {
+                    base(json!({ "keywords": term, "count": 40, "start": 0, "sortBy": sort_by, "sortDir": "DESC" }))
+                };
+                let mut result = match search_store(vars("relevance")).await {
+                    Ok(r) => r,
+                    // If Epic ever drops the relevance sort, the old order
+                    // plus the title ranking below still finds the game.
+                    Err(_) => search_store(vars("releaseDate")).await?,
+                };
+                if expanded.is_some() && result["items"].as_array().is_none_or(|a| a.is_empty()) {
+                    result = search_store(base(json!({ "keywords": keywords, "count": 40, "start": 0, "sortBy": "relevance", "sortDir": "DESC" }))).await?;
+                }
+                rank_search(&mut result, &keywords, expanded.as_deref());
+                result
             }
         }
         _ => {
@@ -495,18 +586,42 @@ mod tests {
         assert_eq!(item["price"]["final"], "R$ 29,99");
         assert_eq!(item["price"]["discount"], 50);
         assert!(item["art"]["capsule"].as_str().unwrap().contains("w=300"));
-        assert!(item["art"]["hero"].as_str().unwrap().contains("w=1280"));
+        assert!(item["art"]["hero"].as_str().unwrap().contains("w=1920"));
     }
 
     #[test]
     fn adult_epic_items_are_filtered() {
+        // Broad content tags also sit on mainstream games and must not hide
+        // them; only unmistakable tag/title words block.
         let mut tagged = offer();
         tagged["tags"] = json!([{ "id": "2", "name": "Sexual Content", "groupName": "feature" }]);
-        assert!(slim(&tagged).is_none());
+        assert!(slim(&tagged).is_some());
+        let mut hentai_tagged = offer();
+        hentai_tagged["tags"] = json!([{ "id": "3", "name": "Hentai", "groupName": "feature" }]);
+        assert!(slim(&hentai_tagged).is_none());
         let mut titled = offer();
         titled["title"] = json!("Hentai Puzzle");
         assert!(slim(&titled).is_none());
         assert!(slim(&offer()).is_some());
+    }
+
+    #[test]
+    fn search_aliases_and_ranking() {
+        assert_eq!(expand_alias("GTA V").as_deref(), Some("Grand Theft Auto V"));
+        assert_eq!(expand_alias("gta").as_deref(), Some("Grand Theft Auto"));
+        assert_eq!(expand_alias("FC 26").as_deref(), Some("EA SPORTS FC 26"));
+        assert_eq!(expand_alias("fc"), None);
+        assert_eq!(expand_alias("Hades II"), None);
+        assert_eq!(title_match("Grand Theft Auto V", "Grand Theft Auto V"), 3);
+        assert_eq!(title_match("Grand Theft Auto V", "Grand Theft Auto V: Premium Edition"), 2);
+        let mut result = json!({ "items": [
+            { "name": "Some Newer Game About Cars" },
+            { "name": "Grand Theft Auto V: Premium Edition" },
+            { "name": "Grand Theft Auto V" },
+        ] });
+        rank_search(&mut result, "GTA V", Some("Grand Theft Auto V"));
+        assert_eq!(result["items"][0]["name"], "Grand Theft Auto V");
+        assert_eq!(result["items"][1]["name"], "Grand Theft Auto V: Premium Edition");
     }
 
     #[test]

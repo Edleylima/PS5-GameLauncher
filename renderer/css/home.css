@@ -2264,6 +2264,49 @@ html.font-sst .gh-name {
   font-weight: 600;
 }
 
+/* The What's New carousel (L1 / R1, like Most Played): the text block
+   slides in from the side the game came from, the pager under it mirrors
+   .ex-most-pager (arrows, dots, "1 of N", button hints). */
+.ex-news-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ex-news-main.from-left { animation: exSlideL 0.4s var(--ease-out); }
+.ex-news-main.from-right { animation: exSlideR 0.4s var(--ease-out); }
+
+.ex-news-pager {
+  margin-top: 1.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  font-size: 1.7rem;
+  color: var(--text-2);
+  opacity: 0.72;
+  transition: opacity var(--fade-out);
+}
+
+.ex-news.focused .ex-news-pager {
+  opacity: 1;
+  transition: opacity var(--fade-in);
+}
+
+.ex-news-arrow {
+  display: flex;
+  font-size: 2.2rem;
+  color: #fff;
+}
+
+.ex-news-count {
+  min-width: 7rem;
+  text-align: center;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+}
+
 /* Downloads */
 .ex-downloads {
   flex-direction: column;

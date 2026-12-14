@@ -114,13 +114,18 @@ fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 }
 
 // Adult/sexual store content is hidden in this custom build (the launcher is
-// used on a living-room TV). Steam's own content descriptors are the main
-// signal: 3 = adult-only sexual content, 4 = frequent nudity/sexual content.
-// The community tags are a backstop when descriptors are missing: Hentai,
-// Sexual Content and Nudity. A few unmistakable title words cover items whose
-// metadata Steam returns empty. This is best-effort, not a guarantee.
+// used on a living-room TV). Steam's own content descriptors are the signal:
+// 3 = adult-only sexual content, 4 = frequent nudity/sexual content, which
+// Steam requires adult games to declare. The community tags Sexual Content
+// (12095) and Nudity (6650) must NOT block on their own: mainstream games
+// carry them too (verified 2026-12-14 against the live API: Grand Theft
+// Auto V Enhanced, The Witcher 3, Cyberpunk 2077, Red Dead Redemption 2 and
+// Baldur's Gate 3 all have one or both, with descriptors [1, 2, 5] or [5]),
+// so blocking on them hid GTA V from search and lists. Only the Hentai tag
+// (9130) blocks as a backstop, plus a few unmistakable title words for items
+// whose metadata Steam returns empty. Best-effort, not a guarantee.
 const ADULT_DESCRIPTOR_IDS: [i64; 2] = [3, 4];
-const ADULT_TAG_IDS: [i64; 3] = [9130, 12095, 6650];
+const ADULT_TAG_IDS: [i64; 1] = [9130];
 
 fn ids_include(v: &Value, blocked: &[i64]) -> bool {
     v.as_array().is_some_and(|a| a.iter().any(|x| x.as_i64().is_some_and(|id| blocked.contains(&id))))
@@ -201,11 +206,13 @@ fn slim(item: &Value) -> Option<Value> {
             "capsule2x": u("library_capsule_2x"),
             "hasCapsule": a["library_capsule"].is_string(),
             "header": u("header").unwrap_or_else(|| plain("header.jpg")),
-            "main": u("main_capsule"),
+            "main": u("main_capsule_2x").or_else(|| u("main_capsule")),
+            "heroCapsule": u("hero_capsule_2x").or_else(|| u("hero_capsule")),
             "hero": u("library_hero").unwrap_or_else(|| plain("library_hero.jpg")),
             "hero2x": u("library_hero_2x"),
             "hasHero": a["library_hero"].is_string(),
             "logo": plain("logo.png"),
+            "logo2x": plain("logo_2x.png"),
             "background": u("raw_page_background").or_else(|| u("page_background")),
         },
         "screenshots": item["screenshots"]["all_ages_screenshots"].as_array().map(|l| l.iter().take(12).filter_map(|s| s["filename"].as_str()).map(|f| json!({
@@ -280,14 +287,49 @@ pub async fn featured(l: &str) -> Result<Value, String> {
     items(&ids, l).await
 }
 
+/// A title/term reduced for matching: lowercase, punctuation to spaces,
+/// collapsed ("EA SPORTS FC™ 26" -> "ea sports fc 26").
+fn normalize(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// How well a search result's title matches the term: exact title first,
+/// then a title starting with the term, then one containing every word of
+/// it. Steam's own order breaks ties (the sort is stable).
+fn title_match(term: &str, name: &str) -> i32 {
+    let (term, name) = (normalize(term), normalize(name));
+    if term.is_empty() || name.is_empty() {
+        return 0;
+    }
+    if name == term {
+        3
+    } else if name.starts_with(&term) {
+        2
+    } else if term.split(' ').all(|w| name.split(' ').any(|n| n == w)) {
+        1
+    } else {
+        0
+    }
+}
+
 pub async fn search(term: &str, l: &str) -> Result<Value, String> {
     let term = term.trim();
     if term.is_empty() {
         return Ok(json!({ "items": [] }));
     }
-    let input = json!({ "search_term": term, "max_results": 30, "context": context(l), "data_request": data_request(false), "use_spellcheck": true });
+    // 50 suggestions: with 30, a big game's editions/DLC and lookalikes can
+    // push the game itself past the cut before the adult filter even runs.
+    let input = json!({ "search_term": term, "max_results": 50, "context": context(l), "data_request": data_request(false), "use_spellcheck": true });
     let j = get(&api_url("IStoreQueryService/SearchSuggestions", &input), TTL).await?;
-    Ok(json!({ "items": slim_list(j["response"]["store_items"].as_array()) }))
+    let mut items = slim_list(j["response"]["store_items"].as_array());
+    items.sort_by_key(|it| std::cmp::Reverse(title_match(term, it["name"].as_str().unwrap_or(""))));
+    Ok(json!({ "items": items }))
 }
 
 /// Tag ids and their names in the language.
@@ -471,6 +513,20 @@ mod tests {
         assert!(adult_item(&json!({ "name": "Game", "tagids": [492, 9130] })));
         assert!(adult_item(&json!({ "name": "Hentai Puzzle" })));
         assert!(!adult_item(&json!({ "name": "God of War", "content_descriptorids": [2, 5], "tagids": [19, 21] })));
+        // Mainstream games carry the Sexual Content (12095) / Nudity (6650)
+        // community tags; those alone must not hide them (GTA V Enhanced,
+        // descriptors [1, 2, 5], was missing from search because of this).
+        assert!(!adult_item(&json!({ "name": "Grand Theft Auto V Enhanced", "content_descriptorids": [1, 2, 5], "tagids": [1695, 12095, 6650] })));
+        assert!(!adult_item(&json!({ "name": "Granblue Fantasy Versus: Rising", "tagids": [12095, 6650] })));
         assert!(slim(&json!({ "appid": 1, "success": 1, "name": "Game", "content_descriptorids": [3] })).is_none());
+        assert!(slim(&json!({ "appid": 3240220, "success": 1, "name": "Grand Theft Auto V Enhanced", "content_descriptorids": [1, 2, 5], "tagids": [12095, 6650] })).is_some());
+    }
+
+    #[test]
+    fn search_title_matching() {
+        assert_eq!(title_match("Grand Theft Auto V", "Grand Theft Auto V Enhanced"), 2);
+        assert_eq!(title_match("GTA V", "Grand Theft Auto V Enhanced"), 0);
+        assert_eq!(title_match("ea sports fc 26", "EA SPORTS FC™ 26"), 3);
+        assert_eq!(title_match("witcher 3", "The Witcher 3: Wild Hunt"), 1);
     }
 }

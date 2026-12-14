@@ -239,21 +239,63 @@ pub fn steam_candidates(appid: &str, item: Option<&Value>) -> Candidates {
     let fmt = a["asset_url_format"].as_str().map(str::to_string).unwrap_or_else(|| format!("steam/apps/{appid}/${{FILENAME}}"));
     let u = |k: &str| a[k].as_str().filter(|f| !f.is_empty()).map(|f| format!("{STORE_ASSETS}{}", fmt.replace("${FILENAME}", f)));
     let plain = |f: &str| format!("{STORE_ASSETS}steam/apps/{appid}/{f}");
-    let list = |v: Vec<Option<String>>| v.into_iter().flatten().collect::<Vec<_>>();
+    // First occurrence wins; identical URLs later in a list only waste a
+    // download attempt.
+    let list = |v: Vec<Option<String>>| {
+        let mut out: Vec<String> = Vec::new();
+        for url in v.into_iter().flatten() {
+            if !out.contains(&url) {
+                out.push(url);
+            }
+        }
+        out
+    };
+    // The store page's own background key art and a screenshot: both are
+    // real 16:9 pictures, unlike some games' library hero (EA SPORTS FC
+    // 26's is a near-blank black pattern, which download() now skips).
+    let page_bg = u("raw_page_background").or_else(|| u("page_background"));
+    let shot = item
+        .and_then(|i| i["screenshots"]["all_ages_screenshots"].as_array())
+        .and_then(|l| l.first())
+        .and_then(|s| s["filename"].as_str())
+        .map(|f| format!("{STORE_ASSETS}{f}"));
     Candidates {
         // The 2x hero (3840 × 1240) first: the 1x banner (1920 × 620) is
         // stretched soft when it covers a 16:9 screen. The plain CDN path
         // covers games whose store assets carry no library_hero_2x entry.
-        hero: list(vec![u("library_hero_2x"), Some(plain("library_hero_2x.jpg")), u("library_hero"), Some(format!("{STEAM_CDN}{appid}/library_hero.jpg"))]),
-        logo: vec![plain("logo_2x.png"), plain("logo.png"), format!("{STEAM_CDN}{appid}/logo.png")],
+        // After the library heroes come the page background, the hero
+        // capsule and a screenshot, so a missing or near-blank hero still
+        // lands on a good-looking official picture.
+        hero: list(vec![
+            u("library_hero_2x"),
+            Some(plain("library_hero_2x.jpg")),
+            u("library_hero"),
+            Some(plain("library_hero.jpg")),
+            Some(format!("{STEAM_CDN}{appid}/library_hero.jpg")),
+            page_bg.clone(),
+            u("hero_capsule_2x"),
+            u("hero_capsule"),
+            shot.clone(),
+        ]),
+        logo: list(vec![u("logo_2x"), u("logo"), Some(plain("logo_2x.png")), Some(plain("logo.png")), Some(format!("{STEAM_CDN}{appid}/logo.png"))]),
         capsule: list(vec![
             u("library_capsule_2x"),
             u("library_capsule"),
+            Some(plain("library_600x900_2x.jpg")),
+            Some(plain("library_600x900.jpg")),
             Some(format!("{STEAM_CDN}{appid}/library_600x900_2x.jpg")),
             Some(format!("{STEAM_CDN}{appid}/library_600x900.jpg")),
         ]),
-        banner: list(vec![u("header_2x"), u("header"), Some(format!("{STEAM_CDN}{appid}/header.jpg"))]),
-        backdrop: list(vec![u("raw_page_background"), u("hero_capsule_2x")]),
+        banner: list(vec![
+            u("header_2x"),
+            u("header"),
+            Some(plain("header.jpg")),
+            Some(format!("{STEAM_CDN}{appid}/header.jpg")),
+            u("main_capsule_2x"),
+            u("main_capsule"),
+            u("hero_capsule_2x"),
+        ]),
+        backdrop: list(vec![page_bg, u("hero_capsule_2x"), u("hero_capsule"), shot]),
         grid: Vec::new(),
     }
 }
@@ -296,30 +338,72 @@ async fn sgdb_get(access: &crate::sgdb::Access, p: &str) -> Result<Value, String
     crate::sgdb::get(access, p, 3).await
 }
 
+/// Order one kind of SteamGridDB art best-first for automatic use: never
+/// nsfw/humor pieces, then the community's score, then a style that suits
+/// a PS5-style screen (official/white logos, clean covers over blurred or
+/// white-logo ones), then resolution. The API's own order is roughly
+/// newest-first, which put arbitrary unvoted art on the home screen.
+fn sgdb_urls(data: &Value, kind: &str) -> Vec<String> {
+    let style_rank = |style: &str| match (kind, style) {
+        ("logo", "official") => 0,
+        ("logo", "white") => 1,
+        ("logo", "custom") => 2,
+        ("logo", _) => 3,
+        (_, "alternate") | (_, "no_logo") => 0,
+        (_, "white_logo") => 1,
+        (_, "material") => 2,
+        (_, "blurred") => 3,
+        _ => 1,
+    };
+    let mut assets: Vec<&Value> = data
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["nsfw"] != true && a["humor"] != true && a["url"].is_string())
+        .collect();
+    assets.sort_by_key(|a| {
+        (
+            std::cmp::Reverse(a["score"].as_i64().unwrap_or(0)),
+            style_rank(a["style"].as_str().unwrap_or("")),
+            std::cmp::Reverse(a["width"].as_i64().unwrap_or(0)),
+        )
+    });
+    assets.iter().filter_map(|a| a["url"].as_str().map(str::to_string)).collect()
+}
+
 pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<&str>, name: &str) -> Option<Candidates> {
     let mut game_id = None;
     if let Some(appid) = steam_app_id {
         game_id = sgdb_get(access, &format!("/games/steam/{appid}")).await.ok().and_then(|d| d["id"].as_i64());
     }
     if game_id.is_none() {
-        game_id = sgdb_get(access, &format!("/search/autocomplete/{}", encode_uri_component(&search_term(name))))
-            .await
-            .ok()
-            .and_then(|d| d[0]["id"].as_i64());
+        // By name only when a result really matches: taking the first
+        // autocomplete hit blindly gave some games another game's art.
+        // No confident match means Steam/Epic art stands on its own.
+        let results = sgdb_get(access, &format!("/search/autocomplete/{}", encode_uri_component(&search_term(name)))).await.ok();
+        game_id = results
+            .as_ref()
+            .and_then(|d| d.as_array())
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(rank, g)| g["id"].as_i64().map(|id| (id, score_match(name, g["name"].as_str().unwrap_or(""), rank))))
+            .filter(|(_, s)| *s >= 0.62)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id);
     }
     let id = game_id?;
-    let grab = |p: String| async move {
-        sgdb_get(access, &p)
-            .await
-            .ok()
-            .and_then(|d| d.as_array().map(|a| a.iter().filter_map(|x| x["url"].as_str().map(str::to_string)).collect::<Vec<_>>()))
-            .unwrap_or_default()
+    let grab = |p: String, kind: &'static str| async move {
+        sgdb_get(access, &p).await.ok().map(|d| sgdb_urls(&d, kind)).unwrap_or_default()
     };
+    // nsfw/humor/epilepsy off at the source too (living-room TV), and hero
+    // sizes limited to the wide banners the home screen can actually use.
+    let clean = "types=static&nsfw=false&humor=false&epilepsy=false";
     let (grid, capsule, hero, logo) = tokio::join!(
-        grab(format!("/grids/game/{id}?dimensions=1024x1024,512x512&types=static")),
-        grab(format!("/grids/game/{id}?dimensions=600x900&types=static")),
-        grab(format!("/heroes/game/{id}?types=static")),
-        grab(format!("/logos/game/{id}?types=static")),
+        grab(format!("/grids/game/{id}?dimensions=1024x1024,512x512&{clean}"), "grid"),
+        grab(format!("/grids/game/{id}?dimensions=600x900&{clean}"), "capsule"),
+        grab(format!("/heroes/game/{id}?dimensions=3840x1240,1920x620,1600x650&{clean}"), "hero"),
+        grab(format!("/logos/game/{id}?{clean}"), "logo"),
     );
     Some(Candidates { hero, logo, capsule, grid, ..Default::default() })
 }
@@ -328,9 +412,53 @@ pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<
 /* Downloads                                                           */
 /* ------------------------------------------------------------------ */
 
+/// A JPEG's pixel size from its SOF marker, without decoding it.
+fn jpeg_size(buf: &[u8]) -> Option<(u32, u32)> {
+    if buf.len() < 4 || buf[0] != 0xFF || buf[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2;
+    while i + 9 < buf.len() {
+        if buf[i] != 0xFF {
+            return None;
+        }
+        let marker = buf[i + 1];
+        // SOF0/SOF1/SOF2 carry height then width after the segment length
+        // and sample precision.
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) {
+            let h = u16::from_be_bytes([buf[i + 5], buf[i + 6]]) as u32;
+            let w = u16::from_be_bytes([buf[i + 7], buf[i + 8]]) as u32;
+            return (w > 0 && h > 0).then_some((w, h));
+        }
+        if marker == 0xD9 || marker == 0xDA {
+            return None;
+        }
+        let len = u16::from_be_bytes([buf[i + 2], buf[i + 3]]) as usize;
+        if len < 2 {
+            return None;
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+/// A near-blank background: a big JPEG squeezed to almost nothing per
+/// pixel is a flat pattern, not a picture. EA SPORTS FC 26's official
+/// library hero is exactly that (3840×1240, 230 KB, 0.048 bytes/pixel: a
+/// black pattern), while real heroes measured 0.09–0.42 bytes/pixel
+/// (Stardew Valley and Black Myth: Wukong lowest). Only backgrounds are
+/// judged this way, and only to move on to the next candidate.
+fn near_blank_hero(buf: &[u8]) -> bool {
+    jpeg_size(buf).is_some_and(|(w, h)| w >= 1280 && (buf.len() as f64) < 0.07 * f64::from(w) * f64::from(h))
+}
+
 /// Try the URLs in order; save the first real image as <dest_no_ext>.<ext>
-/// and return its file name.
+/// and return its file name. A near-blank hero is held back as a last
+/// resort instead of winning over later, better candidates; artwork the
+/// user picked by hand (custom-*) is never second-guessed.
 pub async fn download(urls: &[String], dest_no_ext: &Path) -> Option<String> {
+    let judge_hero = dest_no_ext.file_stem().is_some_and(|s| s == "hero");
+    let mut fallback: Option<(Vec<u8>, &'static str)> = None;
     for url in urls {
         let Ok(res) = CLIENT.get(url).timeout(Duration::from_secs(30)).send().await else { continue };
         if !res.status().is_success() {
@@ -353,10 +481,56 @@ pub async fn download(urls: &[String], dest_no_ext: &Path) -> Option<String> {
         } else {
             "jpg"
         };
+        if judge_hero && ext == "jpg" && near_blank_hero(&buf) {
+            if fallback.is_none() {
+                fallback = Some((buf.to_vec(), ext));
+            }
+            continue;
+        }
+        let file = dest_no_ext.with_extension(ext);
+        if tokio::fs::write(&file, &buf).await.is_ok() {
+            return file.file_name().map(|n| n.to_string_lossy().into_owned());
+        }
+    }
+    if let Some((buf, ext)) = fallback {
         let file = dest_no_ext.with_extension(ext);
         if tokio::fs::write(&file, &buf).await.is_ok() {
             return file.file_name().map(|n| n.to_string_lossy().into_owned());
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn near_blank_hero_detection() {
+        // A minimal JPEG header: SOI, then SOF0 saying 3840×1240.
+        let mut buf = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x04, 0xD8, 0x0F, 0x00];
+        buf.resize(230_506, 0); // EA SPORTS FC 26's hero, byte for byte in size
+        assert_eq!(jpeg_size(&buf), Some((3840, 1240)));
+        assert!(near_blank_hero(&buf));
+        buf.resize(900_000, 0); // a real hero's weight at the same size
+        assert!(!near_blank_hero(&buf));
+        assert!(!near_blank_hero(b"not a jpeg at all, just some bytes"));
+    }
+
+    #[test]
+    fn sgdb_art_is_ranked_and_cleaned() {
+        let data = json!([
+            { "url": "https://cdn2.steamgriddb.com/hero/new.jpg", "score": 0, "style": "alternate", "width": 3840, "nsfw": false, "humor": false },
+            { "url": "https://cdn2.steamgriddb.com/hero/loved.jpg", "score": 42, "style": "alternate", "width": 1920, "nsfw": false, "humor": false },
+            { "url": "https://cdn2.steamgriddb.com/hero/nsfw.jpg", "score": 99, "style": "alternate", "width": 3840, "nsfw": true, "humor": false },
+        ]);
+        let urls = sgdb_urls(&data, "hero");
+        assert_eq!(urls.len(), 2);
+        assert!(urls[0].ends_with("loved.jpg"));
+        let logos = json!([
+            { "url": "https://cdn2.steamgriddb.com/logo/black.png", "score": 5, "style": "black", "width": 2000 },
+            { "url": "https://cdn2.steamgriddb.com/logo/official.png", "score": 5, "style": "official", "width": 1000 },
+        ]);
+        assert!(sgdb_urls(&logos, "logo")[0].ends_with("official.png"));
+    }
 }

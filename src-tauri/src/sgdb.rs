@@ -16,12 +16,20 @@ const API: &str = "https://www.steamgriddb.com/api/v2";
 /// SteamGridDB then needs the user's own key. PS5L_SGDB_PROXY overrides it.
 const PROXY: &str = "https://ps5-launcher-sgdb.ps5gamelauncher.workers.dev";
 
-/// How the launcher gets to SteamGridDB.
-pub enum Access {
+/// One way to reach SteamGridDB.
+enum Route {
     /// The user's own API key, straight to SteamGridDB.
     Key(String),
     /// The built-in Worker (its address).
     Proxy(String),
+}
+
+/// How the launcher gets to SteamGridDB: the routes to try, in order. The
+/// user's own key goes first, but a key SteamGridDB rejects (wrong, old or
+/// pasted from somewhere else) must not break all artwork when the
+/// built-in access could serve it, so the Worker stays as a fallback.
+pub struct Access {
+    routes: Vec<Route>,
 }
 
 /// The user's key (None when there is none).
@@ -47,9 +55,17 @@ fn valid_proxy(s: &str) -> Option<String> {
     ok.then(|| s.to_string())
 }
 
-/// The user's key if there is one, else the built-in access (None: neither).
+/// The user's key first with the built-in access behind it, else just the
+/// built-in access (None: neither).
 pub fn access(user_key: &str) -> Option<Access> {
-    key_for(user_key).map(Access::Key).or_else(|| proxy().map(Access::Proxy))
+    let mut routes = Vec::new();
+    if let Some(key) = key_for(user_key) {
+        routes.push(Route::Key(key));
+    }
+    if let Some(proxy) = proxy() {
+        routes.push(Route::Proxy(proxy));
+    }
+    (!routes.is_empty()).then_some(Access { routes })
 }
 
 fn type_for(kind: &str) -> Result<&'static str, String> {
@@ -77,22 +93,47 @@ fn positive_id(v: &Value) -> Result<i64, String> {
 }
 
 const LOAD_FAILED: &str = "SteamGridDB could not load this item. Please try again.";
+const KEY_REJECTED: &str = "SteamGridDB rejected the API key. Check or paste it again in Settings › Library › Artwork › SteamGridDB API Key. Artwork from Steam and other sources still works.";
+const PROXY_DOWN: &str = "The launcher’s SteamGridDB access isn’t working right now. Try again later, or add your own API key in Settings › Library › Artwork.";
 
 /// GET an API endpoint ("/games/steam/620"); its `data` on success. `retries`:
 /// how often to wait and try again when SteamGridDB (or the Worker's limit)
 /// says it's busy. Background work waits longer than the picker does.
+/// A rejected key, an unreachable route or an exhausted rate limit falls
+/// through to the next route instead of failing the whole lookup.
 pub async fn get(access: &Access, endpoint: &str, retries: u32) -> Result<Value, String> {
+    let mut last_err = LOAD_FAILED.to_string();
+    for route in &access.routes {
+        match get_route(route, endpoint, retries).await {
+            Ok(data) => return Ok(data),
+            // The key being wrong is the one error the user can fix, so it
+            // outranks a fallback route failing for its own reasons.
+            Err((true, e)) => {
+                if e != KEY_REJECTED && last_err == KEY_REJECTED {
+                    // keep KEY_REJECTED
+                } else {
+                    last_err = e;
+                }
+            }
+            Err((false, e)) => return Err(e),
+        }
+    }
+    Err(last_err)
+}
+
+/// One route's answer; the bool says whether another route may still work
+/// (rejected key, busy, unreachable) or the answer is final (not found).
+async fn get_route(route: &Route, endpoint: &str, retries: u32) -> Result<Value, (bool, String)> {
     let mut attempt = 0;
     loop {
-        let req = match access {
-            Access::Key(key) => crate::metadata::client().get(format!("{API}{endpoint}")).bearer_auth(key.trim()),
-            Access::Proxy(base) => crate::metadata::client().get(format!("{base}/api/v2{endpoint}")),
+        let req = match route {
+            Route::Key(key) => crate::metadata::client().get(format!("{API}{endpoint}")).bearer_auth(key.trim()),
+            Route::Proxy(base) => crate::metadata::client().get(format!("{base}/api/v2{endpoint}")),
         };
-        let res = req
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|_| "Could not reach SteamGridDB. Check your connection and try again.".to_string())?;
+        let res = match req.timeout(Duration::from_secs(20)).send().await {
+            Ok(res) => res,
+            Err(_) => return Err((true, "Could not reach SteamGridDB. Check your connection and try again.".into())),
+        };
         let status = res.status().as_u16();
         if status == 429 && attempt < retries {
             attempt += 1;
@@ -101,16 +142,16 @@ pub async fn get(access: &Access, endpoint: &str, retries: u32) -> Result<Value,
             tokio::time::sleep(Duration::from_secs(after.clamp(1, cap))).await;
             continue;
         }
-        match (access, status) {
-            (Access::Key(_), 401 | 403) => return Err("SteamGridDB rejected the API key. Check it in Settings.".into()),
-            (Access::Proxy(_), 401 | 403 | 502 | 503) => return Err("The launcher’s SteamGridDB access isn’t working right now. Try again later, or add your own API key in Settings.".into()),
-            (_, 429) => return Err("SteamGridDB is busy. Please wait a moment and try again.".into()),
-            (_, s) if !(200..300).contains(&s) => return Err(LOAD_FAILED.into()),
+        match (route, status) {
+            (Route::Key(_), 401 | 403) => return Err((true, KEY_REJECTED.into())),
+            (Route::Proxy(_), 401 | 403 | 502 | 503) => return Err((true, PROXY_DOWN.into())),
+            (_, 429) => return Err((true, "SteamGridDB is busy. Please wait a moment and try again.".into())),
+            (_, s) if !(200..300).contains(&s) => return Err((false, LOAD_FAILED.into())),
             _ => {}
         }
-        let j: Value = res.json().await.map_err(|_| LOAD_FAILED.to_string())?;
+        let j: Value = res.json().await.map_err(|_| (false, LOAD_FAILED.to_string()))?;
         if !crate::util::truthy(&j["success"]) {
-            return Err(LOAD_FAILED.into());
+            return Err((false, LOAD_FAILED.into()));
         }
         return Ok(j["data"].clone());
     }
@@ -118,7 +159,9 @@ pub async fn get(access: &Access, endpoint: &str, retries: u32) -> Result<Value,
 
 /// For the picker: the user's key or the built-in access, one short retry.
 async fn request(user_key: &str, endpoint: &str) -> Result<Value, String> {
-    let Some(access) = access(user_key) else { return Err("Add a SteamGridDB API key in Settings first.".into()) };
+    let Some(access) = access(user_key) else {
+        return Err("Add a SteamGridDB API key in Settings › Library › Artwork › SteamGridDB API Key first.".into());
+    };
     get(&access, endpoint, 1).await
 }
 
@@ -143,13 +186,27 @@ pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Resul
     let dimensions = match kind {
         "grid" => "&dimensions=512x512,1024x1024",
         "capsule" => "&dimensions=600x900",
+        "hero" => "&dimensions=3840x1240,1920x620,1600x650",
         _ => "",
     };
-    let data = request(key, &format!("/{ty}/game/{}?types=static&page={page}{dimensions}", positive_id(game_id)?)).await?;
+    // Clean art only in the picker too (living-room TV).
+    let data = request(
+        key,
+        &format!("/{ty}/game/{}?types=static&nsfw=false&humor=false&epilepsy=false&page={page}{dimensions}", positive_id(game_id)?),
+    )
+    .await?;
+    let mut assets: Vec<&Value> = data
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["nsfw"] != true && a["humor"] != true)
+        .collect();
+    // Best-loved first within the page, so the pretty art is up front
+    // instead of whatever was uploaded most recently.
+    assets.sort_by_key(|a| (std::cmp::Reverse(a["score"].as_i64().unwrap_or(0)), std::cmp::Reverse(a["width"].as_i64().unwrap_or(0))));
     Ok(Value::Array(
-        data.as_array()
+        assets
             .into_iter()
-            .flatten()
             .filter_map(|a| {
                 let url = asset_url(&a["url"])?;
                 Some(json!({
@@ -182,7 +239,13 @@ mod tests {
     }
 
     #[test]
-    fn own_key_wins() {
-        assert!(matches!(access(" abc "), Some(Access::Key(k)) if k == "abc"));
+    fn own_key_goes_first_with_builtin_behind_it() {
+        let access = access(" abc ").expect("access");
+        assert!(matches!(&access.routes[0], Route::Key(k) if k == "abc"));
+        // This build ships the built-in Worker, so a rejected key can fall
+        // through to it instead of breaking all SteamGridDB artwork.
+        assert!(matches!(access.routes.get(1), Some(Route::Proxy(_))));
+        let builtin_only = access("").expect("builtin access");
+        assert!(matches!(&builtin_only.routes[0], Route::Proxy(_)));
     }
 }

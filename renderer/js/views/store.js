@@ -113,7 +113,21 @@ export function heroOf(item) {
   const q = state.settings && state.settings.themeQuality;
   const big = q === 'high' || q === 'original' || window.innerWidth * (window.devicePixelRatio || 1) > 1920;
   if (item.art.hasHero) return (big && item.art.hero2x) || item.art.hero;
-  return item.art.background || item.art.hero;
+  return item.art.background || item.art.heroCapsule || item.art.hero;
+}
+
+/** A game's logo at the sharper 2x size when there is one, falling back to
+ * the plain logo and finally to the game's name as text. */
+function logoImg(item, cls, nameEl) {
+  const logo = h('img', { class: cls, alt: item.name, decoding: 'async', draggable: 'false' });
+  const plain = item.art && item.art.logo;
+  const big = item.art && item.art.logo2x;
+  logo.onerror = () => {
+    if (big && plain && logo.src !== plain) logo.src = plain;
+    else logo.replaceWith(nameEl);
+  };
+  logo.src = big || plain;
+  return logo;
 }
 
 /* ------------------------------------------------------------------ */
@@ -349,10 +363,7 @@ class StrandsPage {
     if (this.promo._appid === item.appid) return;
     this.promo._appid = item.appid;
     const name = h('div', { class: 'sp-title', text: item.name });
-    const logo = h('img', { class: 'sp-logo', alt: item.name, decoding: 'async', draggable: 'false' });
-    logo.onerror = () => logo.replaceWith(name);
-    if (item.art && item.art.logo) logo.src = item.art.logo;
-    else logo.replaceWith(name);
+    const logo = item.art && (item.art.logo || item.art.logo2x) ? logoImg(item, 'sp-logo', name) : name;
     const review = item.review && item.review.label ? `<span class="sp-review">${escapeHtml(item.review.label)}</span>` : '';
     const body = h(
       'div',
@@ -1112,12 +1123,7 @@ export class StoreAppView {
     const d = this.details || {};
     const name = h('div', { class: 'sa-title', text: it.name || d.name || '' });
     let head = name;
-    if (it.art && it.art.logo) {
-      const logo = h('img', { class: 'sa-logo', alt: it.name, decoding: 'async', draggable: 'false' });
-      logo.onerror = () => logo.replaceWith(name);
-      logo.src = it.art.logo;
-      head = logo;
-    }
+    if (it.art && (it.art.logo || it.art.logo2x)) head = logoImg(it, 'sa-logo', name);
     const who = [it.developer, it.publisher && it.publisher !== it.developer ? it.publisher : ''].filter(Boolean).join(' · ');
     const rev = it.review && it.review.label ? `${escapeHtml(it.review.label)}${it.review.percent != null ? ` · ${it.review.percent}%` : ''}` : '';
     const p = this.primary();
@@ -1412,7 +1418,7 @@ export function openStoreSearch(router, provider = 'steam') {
     timer = setTimeout(async () => {
       const my = ++gen;
       try {
-        const r = provider === 'epic' ? await epicQuery('search', { keywords: q, count: 20 }) : await api.storeSearch(q, lang());
+        const r = provider === 'epic' ? await epicQuery('search', { keywords: q, count: 40 }) : await api.storeSearch(q, lang());
         if (my !== gen) return;
         results = (r && r.items) || [];
         label.textContent = results.length ? t(results.length === 1 ? '1 result' : '{n} results', { n: results.length }) : t('No results for “{q}”', { q });
