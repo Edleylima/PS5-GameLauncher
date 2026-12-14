@@ -8,6 +8,7 @@ import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { heroBg } from '../ui/herobg.js';
+import { setThemeFxGame } from '../ui/themefx.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
@@ -442,6 +443,7 @@ export class HomeView {
     const dir = this.heroDir;
     this.heroDir = 0;
     themeFocus(it && it.type === 'game' ? it.game : null);
+    setThemeFxGame(it && it.type === 'game' ? it.game : null);
     if (it && it.type === 'nowplaying') {
       heroBg.set(sys.art, { blur: true, dir });
       return;
@@ -490,6 +492,7 @@ export class HomeView {
     this.layout();
     this.updateTitle();
     const cur = this.items[i];
+    setThemeFxGame(cur && cur.type === 'game' ? cur.game : null);
     this.hub.setItem(cur);
     this.hubKey = cur.key;
     this.syncLibrary();
@@ -979,6 +982,7 @@ export class HomeView {
     this.syncMediaWatch();
     heroBg.deep(false);
     themeFocus(null);
+    setThemeFxGame(null);
   }
 
   /**

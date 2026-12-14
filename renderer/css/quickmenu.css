@@ -2396,3 +2396,45 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   width: 3.9rem;
   height: 3.9rem;
 }
+
+/* Game theme (custom build): the quick menu follows the theme cleanly —
+   accent-tinted icons and focus, panel/cards in the theme's dark tone.
+   No texture; without a game theme the original PS5 look stays. */
+html[data-appearance^="game-"] .qm-bar {
+  background: linear-gradient(180deg, rgb(var(--mat) / 0) 0%, rgb(var(--mat) / 0.72) 45%, rgb(var(--mat) / 0.94) 100%);
+}
+html[data-appearance^="game-"] .qm-btn { color: rgb(var(--accent) / 0.88); }
+html[data-appearance^="game-"] .qm-btn.focused {
+  background: radial-gradient(circle at 50% 30%, #ffffff 0%, rgb(var(--accent) / 0.38) 58%, rgb(var(--accent) / 0.62) 100%);
+  color: rgb(var(--mat));
+  box-shadow: 0 0 0 0.24rem rgb(var(--accent) / 0.75), 0 0.6rem 2rem rgb(var(--accent) / 0.35);
+}
+html[data-appearance^="game-"] .qm.panel-open .qm-btn.active.focused {
+  background: none;
+  color: rgb(var(--accent));
+  box-shadow: none;
+}
+html[data-appearance^="game-"] .qm-active-dot { background: rgb(var(--accent)); }
+html[data-appearance^="game-"] .qm-badge {
+  background: rgb(var(--accent));
+  color: rgb(var(--mat));
+}
+html[data-appearance^="game-"] .qm-card {
+  background: rgb(var(--mat) / 0.94);
+  box-shadow: inset 0 0 0 0.16rem rgb(var(--accent) / 0.16);
+}
+html[data-appearance^="game-"] .qm-card.focused {
+  background: rgb(var(--mat) / 0.98);
+  box-shadow: inset 0 0 0 0.2rem rgb(var(--accent) / 0.55), 0 1.2rem 3.6rem rgba(0, 0, 0, 0.45);
+}
+html[data-appearance^="game-"] .qc-img { color: rgb(var(--accent) / 0.75); }
+html[data-appearance^="game-"] .qm-panel {
+  background: linear-gradient(160deg, rgb(var(--mat) / 0.97), rgb(var(--mat) / 0.99));
+  box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55), inset 0 0 0 0.16rem rgb(var(--accent) / 0.20);
+}
+html[data-appearance^="game-"] .qm-panel.adjust-on {
+  box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55), inset 0 0 0 200rem rgb(var(--mat));
+}
+html[data-appearance^="game-"] .qp-head svg,
+html[data-appearance^="game-"] .qm-panel:not(.gamebase) .qp-ic { color: rgb(var(--accent) / 0.92); }
+html[data-appearance^="game-"] .qp-row.focused { background: rgb(var(--accent) / 0.08); }

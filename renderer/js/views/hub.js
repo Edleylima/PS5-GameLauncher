@@ -4,6 +4,7 @@ import { h, escapeHtml } from '../util.js';
 import { state, on, findGame, heroArt, sourceLabel } from '../state.js';
 import { sfx } from '../sound.js';
 import { heroBg } from '../ui/herobg.js';
+import { setThemeFxGame } from '../ui/themefx.js';
 import { HubPanel } from '../ui/gamehub.js';
 import { gameOptions } from '../ui/gameactions.js';
 import { renderHints } from '../ui/glyphs.js';
@@ -55,7 +56,7 @@ export class HubView {
     this.hub.setItem({ type: 'game', game: g, key: `g:${g.id}` }, { animate });
     const hero = heroArt(g);
     heroBg.set(hero.url, { fallback: hero.fallback });
-    if (this.active) themeFocus(g);
+    if (this.active) { themeFocus(g); setThemeFxGame(g); }
     this.applyZone();
   }
 
@@ -129,5 +130,6 @@ export class HubView {
     this.active = false;
     heroBg.deep(false);
     themeFocus(null);
+    setThemeFxGame(null);
   }
 }

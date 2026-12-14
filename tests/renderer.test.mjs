@@ -330,3 +330,23 @@ test('twenty-one game themes, each with art, light and effect', async () => {
   assert.ok(horizon && horizon.effect === 'petals');
   assert.match(horizon.artHigh, /gmedia\.playstation\.com.*wid=3840/);
 });
+
+test('automatic effect follows the selected game (appid, then exact name)', async () => {
+  const { gameThemeForGame, normalizeGameName } = await import('../renderer/js/appearance.js');
+  // By Steam appid, whatever the library calls it.
+  assert.equal(gameThemeForGame({ name: 'Whatever', steamAppId: 2322010 }).effect, 'snow');
+  assert.equal(gameThemeForGame({ name: 'Whatever', steamAppId: '3405690' }).effect, 'confetti');
+  assert.equal(gameThemeForGame({ name: 'Whatever', steamAppId: 2420110 }).value, 'game-horizon');
+  // By exact normalized name/alias (Epic/Ubisoft copies, shortcuts).
+  assert.equal(gameThemeForGame({ name: 'God of War Ragnarök' }).effect, 'snow');
+  assert.equal(gameThemeForGame({ name: "Tom Clancy's Ghost Recon Breakpoint" }).effect, 'rain');
+  assert.equal(gameThemeForGame({ name: 'Grand Theft Auto V' }).effect, 'leaves');
+  assert.equal(gameThemeForGame({ name: 'Minecraft' }).effect, 'pixels');
+  assert.equal(gameThemeForGame({ name: 'Ghost of Tsushima: Director’s Cut' }).value, 'game-tsushima');
+  assert.equal(gameThemeForGame({ name: 'Horizon Forbidden West Complete Edition' }).effect, 'petals');
+  // Unknown games and non-games fall back to the active theme (null here).
+  assert.equal(gameThemeForGame({ name: 'Limbo', steamAppId: 48000 }), null);
+  assert.equal(gameThemeForGame({ name: 'God of War' }), null);
+  assert.equal(gameThemeForGame(null), null);
+  assert.equal(normalizeGameName('  Marvel’s Spider-Man:  Remastered '), 'marvel s spider man remastered');
+});

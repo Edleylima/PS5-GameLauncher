@@ -177,7 +177,8 @@ function themeColor(now) {
   if (now - themeRead > 1000) {
     themeRead = now;
     const v = getComputedStyle(document.documentElement).getPropertyValue('--focus-theme').trim();
-    theme = v ? v.split(',').map((c) => Math.round(parseFloat(c))) : null;
+    const parts = v ? v.split(/[\s,]+/).filter(Boolean).map((c) => Math.round(parseFloat(c))) : [];
+    theme = parts.length >= 3 && parts.every(Number.isFinite) ? parts.slice(0, 3) : null;
   }
   return theme;
 }

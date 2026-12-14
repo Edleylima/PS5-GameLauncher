@@ -27,28 +27,57 @@ export const APPEARANCES = [
   { value: 'ps3', label: 'PlayStation 3', light: 3 },
   { value: 'ps4', label: 'PlayStation 4', light: 4 },
   { value: 'ps5', label: 'PlayStation 5', light: 0 },
-  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true, art: steamHero(2322010), artHigh: steamHero(2322010, true), effect: 'snow', effectColors: ['255,255,255','170,220,255','110,190,255','205,242,255'] },
-  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true, art: steamHero(3405690), artHigh: steamHero(3405690, true), effect: 'confetti', effectColors: ['40,235,120','255,210,40','255,70,170','40,210,255','255,130,40','170,90,255'] },
-  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true, art: steamHero(1551360), artHigh: steamHero(1551360, true), effect: 'petals', effectColors: ['255,70,155','255,140,200','255,55,90','255,195,225','255,110,130'] },
-  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true, art: steamHero(2231380), artHigh: steamHero(2231380, true), effect: 'rain', effectColors: ['80,200,255','30,155,255','140,235,255','0,225,255','110,180,255'] },
-  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true, art: steamHero(271590), artHigh: steamHero(271590, true), effect: 'leaves', effectColors: ['55,220,85','165,240,55','255,205,45','255,135,45','90,200,60'] },
-  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true, art: steamHero(1174180), artHigh: steamHero(1174180, true), effect: 'dust', effectColors: ['255,115,25','255,55,20','255,185,55','255,225,140','255,85,35'] },
-  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030), artHigh: steamHero(292030, true), effect: 'fireflies', effectColors: ['185,255,55','255,240,85','110,255,165','225,255,120'] },
-  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500), artHigh: steamHero(1091500, true), effect: 'neonrain', effectColors: ['255,35,180','0,240,255','165,55,255','255,230,35','255,80,220'] },
-  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620), artHigh: steamHero(1245620, true), effect: 'goldleaves', effectColors: ['255,190,35','255,135,15','255,232,140','255,210,75'] },
-  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773', artHigh: 'https://minecraft.wiki/images/MC_key_art_2024.jpg?d8807', effect: 'pixels', effectColors: ['85,220,65','75,235,230','255,210,55','255,55,55','60,120,255','255,255,255'] },
-  { value: 'game-tlou', label: 'The Last of Us Part I', light: 15, game: true, art: steamHero(1888930), artHigh: steamHero(1888930, true), effect: 'spores', effectColors: ['150,255,140','90,220,120','210,255,170','120,200,90'] },
-  { value: 'game-spiderman', label: "Marvel's Spider-Man Remastered", light: 16, game: true, art: steamHero(1817070), artHigh: steamHero(1817070, true), effect: 'fireflies', effectColors: ['255,60,70','70,140,255','255,255,255','200,30,50'] },
-  { value: 'game-ratchet', label: 'Ratchet & Clank: Rift Apart', light: 17, game: true, art: steamHero(1895880), artHigh: steamHero(1895880, true), effect: 'dust', effectColors: ['190,90,255','255,150,50','90,220,255','255,210,90'] },
-  { value: 'game-tsushima', label: 'Ghost of Tsushima', light: 18, game: true, art: steamHero(2215430), artHigh: steamHero(2215430, true), effect: 'leaves', effectColors: ['255,60,45','230,30,35','255,120,60','200,20,40'] },
-  { value: 'game-uncharted', label: 'Uncharted: Legacy of Thieves', light: 19, game: true, art: steamHero(1659420), artHigh: steamHero(1659420, true), effect: 'dust', effectColors: ['255,205,110','240,175,80','255,230,170','215,150,70'] },
-  { value: 'game-ac-shadows', label: "Assassin's Creed Shadows", light: 20, game: true, art: steamHero(3159330), artHigh: steamHero(3159330, true), effect: 'petals', effectColors: ['255,170,200','255,120,160','255,210,225','240,90,140'] },
-  { value: 'game-hogwarts', label: 'Hogwarts Legacy', light: 21, game: true, art: steamHero(990080), artHigh: steamHero(990080, true), effect: 'fireflies', effectColors: ['255,215,110','120,180,255','255,240,190','170,140,255'] },
-  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), effect: 'dust', effectColors: ['190,110,255','150,70,255','225,180,255','255,120,200'] },
-  { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), effect: 'rain', effectColors: ['150,180,200','110,150,180','190,215,230','130,165,190'] },
-  { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), effect: 'stars', effectColors: ['255,255,255','170,210,255','255,230,190','140,180,255'] },
-  { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', effect: 'petals', effectColors: ['255,140,60','40,225,210','255,200,120','255,110,140','120,240,225'] },
+  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true, art: steamHero(2322010), artHigh: steamHero(2322010, true), steamAppId: 2322010, aliases: ['God of War Ragnarök','God of War Ragnarok'], effect: 'snow', effectColors: ['255,255,255','238,246,252','214,232,244','246,250,253'] },
+  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true, art: steamHero(3405690), artHigh: steamHero(3405690, true), steamAppId: 3405690, aliases: ['EA Sports FC 26','FC 26'], effect: 'confetti', effectColors: ['72,184,104','232,196,72','216,92,132','72,164,204','232,138,72','150,116,196'] },
+  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true, art: steamHero(1551360), artHigh: steamHero(1551360, true), steamAppId: 1551360, aliases: ['Forza Horizon 5'], effect: 'petals', effectColors: ['244,164,188','250,205,220','232,132,164','255,238,244','238,176,196'] },
+  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true, art: steamHero(2231380), artHigh: steamHero(2231380, true), steamAppId: 2231380, aliases: ['Ghost Recon Breakpoint',"Tom Clancy's Ghost Recon Breakpoint"], effect: 'rain', effectColors: ['168,190,205','138,164,184','196,214,226','154,176,194'] },
+  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true, art: steamHero(271590), artHigh: steamHero(271590, true), steamAppId: 271590, aliases: ['Grand Theft Auto V','GTA V','GTA 5'], effect: 'leaves', effectColors: ['176,72,52','216,124,52','224,176,72','112,144,72','196,92,44'] },
+  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true, art: steamHero(1174180), artHigh: steamHero(1174180, true), steamAppId: 1174180, aliases: ['Red Dead Redemption 2','Red Dead Redemption II','RDR2'], effect: 'dust', effectColors: ['232,124,52','204,72,36','244,176,84','250,214,150'] },
+  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030), artHigh: steamHero(292030, true), steamAppId: 292030, aliases: ['The Witcher 3','The Witcher 3: Wild Hunt'], effect: 'fireflies', effectColors: ['196,220,112','232,220,128','164,204,116','220,232,150'] },
+  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500), artHigh: steamHero(1091500, true), steamAppId: 1091500, aliases: ['Cyberpunk 2077'], effect: 'neonrain', effectColors: ['255,45,170','0,225,255','150,70,255','255,225,45'] },
+  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620), artHigh: steamHero(1245620, true), steamAppId: 1245620, aliases: ['Elden Ring'], effect: 'goldleaves', effectColors: ['216,172,76','196,140,52','238,208,132','224,188,96'] },
+  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773', artHigh: 'https://minecraft.wiki/images/MC_key_art_2024.jpg?d8807', steamAppId: null, aliases: ['Minecraft','Minecraft Launcher'], effect: 'pixels', effectColors: ['96,172,72','88,196,190','224,184,72','196,72,64','88,128,196','238,238,232'] },
+  { value: 'game-tlou', label: 'The Last of Us Part I', light: 15, game: true, art: steamHero(1888930), artHigh: steamHero(1888930, true), steamAppId: 1888930, aliases: ['The Last of Us Part I','The Last of Us Part 1','The Last of Us'], effect: 'spores', effectColors: ['154,196,132','116,168,104','196,220,164','136,184,116'] },
+  { value: 'game-spiderman', label: "Marvel's Spider-Man Remastered", light: 16, game: true, art: steamHero(1817070), artHigh: steamHero(1817070, true), steamAppId: 1817070, aliases: ['Marvel’s Spider-Man Remastered',"Marvel's Spider-Man Remastered",'Marvel’s Spider-Man',"Marvel's Spider-Man"], effect: 'fireflies', effectColors: ['216,72,80','92,132,196','238,240,244','176,52,64'] },
+  { value: 'game-ratchet', label: 'Ratchet & Clank: Rift Apart', light: 17, game: true, art: steamHero(1895880), artHigh: steamHero(1895880, true), steamAppId: 1895880, aliases: ['Ratchet & Clank: Rift Apart','Ratchet and Clank: Rift Apart'], effect: 'dust', effectColors: ['176,116,220','232,156,84','112,196,220','238,204,128'] },
+  { value: 'game-tsushima', label: 'Ghost of Tsushima', light: 18, game: true, art: steamHero(2215430), artHigh: steamHero(2215430, true), steamAppId: 2215430, aliases: ['Ghost of Tsushima','Ghost of Tsushima: Director’s Cut',"Ghost of Tsushima: Director's Cut"], effect: 'leaves', effectColors: ['204,72,56','176,44,44','220,116,72','188,60,52'] },
+  { value: 'game-uncharted', label: 'Uncharted: Legacy of Thieves', light: 19, game: true, art: steamHero(1659420), artHigh: steamHero(1659420, true), steamAppId: 1659420, aliases: ['Uncharted: Legacy of Thieves','Uncharted: Legacy of Thieves Collection'], effect: 'dust', effectColors: ['232,196,132','216,172,104','244,224,180','204,160,96'] },
+  { value: 'game-ac-shadows', label: "Assassin's Creed Shadows", light: 20, game: true, art: steamHero(3159330), artHigh: steamHero(3159330, true), steamAppId: 3159330, aliases: ['Assassin’s Creed Shadows',"Assassin's Creed Shadows"], effect: 'petals', effectColors: ['246,188,204','238,156,184','252,226,234','232,172,196'] },
+  { value: 'game-hogwarts', label: 'Hogwarts Legacy', light: 21, game: true, art: steamHero(990080), artHigh: steamHero(990080, true), steamAppId: 990080, aliases: ['Hogwarts Legacy'], effect: 'fireflies', effectColors: ['238,204,128','168,196,232','250,236,196','204,188,232'] },
+  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), steamAppId: 1086940, aliases: ['Baldur’s Gate 3',"Baldur's Gate 3",'BG3'], effect: 'dust', effectColors: ['176,128,220','148,100,204','216,184,240','220,148,188'] },
+  { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), steamAppId: 2050650, aliases: ['Resident Evil 4','Resident Evil 4 Remake'], effect: 'rain', effectColors: ['164,188,204','132,160,180','196,216,228','148,176,196'] },
+  { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), steamAppId: 1716740, aliases: ['Starfield'], effect: 'stars', effectColors: ['255,255,255','226,236,248','244,238,224','204,220,240'] },
+  { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', steamAppId: 2420110, aliases: ['Horizon Forbidden West','Horizon Forbidden West Complete Edition'], effect: 'petals', effectColors: ['232,150,96','112,196,188','244,204,152','236,164,172','156,216,208'] },
 ];
+
+/** A library game's name, folded for matching a game theme's aliases. */
+export function normalizeGameName(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * The game theme matching a library game, by Steam appid first and then by
+ * exact normalized name/alias (Epic/Ubisoft copies, shortcuts). Null when
+ * the game has no theme of its own.
+ */
+export function gameThemeForGame(game) {
+  if (!game) return null;
+  const appid = Number(game.steamAppId);
+  if (Number.isFinite(appid) && appid > 0) {
+    const byAppid = APPEARANCES.find((a) => a.game && a.steamAppId === appid);
+    if (byAppid) return byAppid;
+  }
+  const name = normalizeGameName(game.name);
+  if (!name) return null;
+  return APPEARANCES.find((a) => a.game && (a.aliases || [a.label]).some((alias) => normalizeGameName(alias) === name)) || null;
+}
 
 /** The chosen design's id (ps1-ps5, or a game theme). */
 export function appearance() {
@@ -108,9 +137,5 @@ export function applyAppearance() {
   // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
-  // Game themes dress the tiles/buttons too (css/base.css), unless turned off.
-  const theme = APPEARANCES.find((a) => a.value === id);
-  if (theme && theme.game && (!state.settings || state.settings.themeButtons !== false)) root.dataset.themeButtons = '';
-  else delete root.dataset.themeButtons;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light);
 }

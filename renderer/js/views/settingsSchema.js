@@ -1356,7 +1356,7 @@ export function buildSchema(router) {
                 { value: 'ps5', label: 'PS5 Light' },
                 { value: 'off', label: 'Off' },
               ],
-              desc: 'A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic gives each game its own: snow, rain, petals, fireflies, pixels and more. It pauses while a game is running.',
+              desc: 'A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza and more. It pauses while a game is running.',
             },
             {
               type: 'choice',
@@ -1371,7 +1371,6 @@ export function buildSchema(router) {
               ],
               desc: 'How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.',
             },
-            onOff('themeButtons', 'Theme Buttons', 'Dress the game tiles, Play button and cards in the game theme’s own material, like the PS4’s themes did: wood for Red Dead, pixels for Minecraft, a web for Spider-Man. Only with a game theme picked.'),
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'
               ? []
