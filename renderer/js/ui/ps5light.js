@@ -47,9 +47,17 @@ const THEMES = [
   [[0.05, 0.09, 0.15], [1, 2.75, 3], [0.119, 0.119, 0.119], [3, 7.15, 9], [0.15, 0.35, 1.1], [0.0125, 0.01, 0.05], 0.454545, 0.27, 0.008],
 ];
 
+// Game themes (custom build): the PS5 theme's shape, recoloured per game.
+for (const c of [[0.369, 0.722, 1.000], [0.204, 0.863, 0.471], [1.000, 0.282, 0.627], [1.000, 0.549, 0.157], [0.353, 0.863, 0.353], [0.902, 0.176, 0.176], [0.824, 0.824, 0.863], [0.980, 0.902, 0.157], [0.902, 0.725, 0.314], [0.471, 0.784, 0.275]]) {
+  const scaled = (k) => c.map((v) => v * k);
+  for (const intensity of [1, 0.52, 0.32, 0.27]) {
+    THEMES.push([scaled(0.12), scaled(2.4), [0.119, 0.119, 0.119], scaled(3.2), scaled(0.55), scaled(0.035), 0.454545, intensity, 0.008]);
+  }
+}
+
 /** The table entry for a theme and state (see THEMES). */
 export function lightEntry(theme = 0, { dim = false, highContrast = false } = {}) {
-  return Math.min(4, Math.max(0, theme | 0)) * 4 + (dim ? 1 : 0) + (highContrast ? 2 : 0);
+  return Math.min(THEMES.length / 4 - 1, Math.max(0, theme | 0)) * 4 + (dim ? 1 : 0) + (highContrast ? 2 : 0);
 }
 
 // The theme every light follows (System › Appearance: 0 the PS5's, 1-4 the
@@ -59,7 +67,7 @@ const passes = new Set();
 
 /** Change every light to a theme (0-4), over 0.3 s as on the PS5. */
 export function setLightTheme(theme) {
-  theme = Math.min(4, Math.max(0, theme | 0));
+  theme = Math.min(THEMES.length / 4 - 1, Math.max(0, theme | 0));
   if (theme === lightTheme) return;
   lightTheme = theme;
   for (const p of passes) p.setEntry(lightEntry(theme, p.mode));

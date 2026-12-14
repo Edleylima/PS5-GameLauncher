@@ -1342,7 +1342,7 @@ export function buildSchema(router) {
               label: 'Design',
               icon: 'sparkle',
               options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
-              desc: 'Pick a design from your favourite generation of PlayStation, as in the PS5’s 30th Anniversary update. It changes the background light and the colours, and the art on Home and the quick menu. Sound effects stay as set in Sound › Sound Effects.',
+              desc: 'Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme. It changes the background light and the colours, and the art on Home and the quick menu. Sound effects stay as set in Sound › Sound Effects.',
             },
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'

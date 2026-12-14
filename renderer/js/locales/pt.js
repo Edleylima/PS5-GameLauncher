@@ -1356,6 +1356,7 @@ export default {
   "Microphones": "Microfones",
   "Can't switch the input device": "Não é possível trocar o dispositivo de entrada",
   "This is the Windows default recording device. Voice chat in games and apps that follow the default device switches with it.": "Este é o dispositivo de gravação padrão do Windows. O chat de voz de jogos e apps que seguem o dispositivo padrão troca junto.",
+  "Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme. It changes the background light and the colours, and the art on Home and the quick menu. Sound effects stay as set in Sound › Sound Effects.": "Escolha um design de uma geração do PlayStation, como na atualização de 30 anos do PS5, ou um tema de jogo. Ele muda a luz de fundo e as cores, e a arte no Início e no menu rápido. Os efeitos sonoros continuam como definidos em Som › Efeitos sonoros.",
   "Design Colours on Focus and Menus": "Cores do design no foco e nos menus",
   "Also colour the focus, its glint, and menus such as a game’s Options in the design’s colours. The PS5 keeps these as in its own design.": "Pinta também o foco, o seu brilho e menus como as Opções de um jogo com as cores do design. A PS5 mantém-nos como no seu próprio design.",
   "Design Art on Home": "Arte do design no Início",

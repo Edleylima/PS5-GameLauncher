@@ -23,9 +23,19 @@ export const APPEARANCES = [
   { value: 'ps3', label: 'PlayStation 3', light: 3 },
   { value: 'ps4', label: 'PlayStation 4', light: 4 },
   { value: 'ps5', label: 'PlayStation 5', light: 0 },
+  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true },
+  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true },
+  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true },
+  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true },
+  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true },
+  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true },
+  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true },
+  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true },
+  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true },
+  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true },
 ];
 
-/** The chosen design's id (ps1-ps5). */
+/** The chosen design's id (ps1-ps5, or a game theme). */
 export function appearance() {
   const v = state.settings && state.settings.appearance;
   return APPEARANCES.some((a) => a.value === v) ? v : 'ps5';
@@ -51,6 +61,12 @@ export function designBannerOn() {
  * size in rem on the PS5's 1080p layout; null when there is none.
  */
 export function designArt(part, id = appearance()) {
+  // Game themes ship one original banner; the quick menu reuses it as its
+  // top corner and bottom band, so a theme is a single small SVG.
+  if (id.startsWith('game-')) {
+    const size = part === 'top' ? { w: 64, h: 18 } : { w: 192, h: 54 };
+    return { url: `media/gamethemes/${id}.svg`, ...size };
+  }
   const a = art[id] && art[id][part];
   return a ? { url: `media/ps5theme/${a.file}`, w: a.w, h: a.h } : null;
 }
