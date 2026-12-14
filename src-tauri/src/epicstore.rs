@@ -17,7 +17,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-const GRAPHQL: &str = "https://graphql.epicgames.com/graphql";
+const GRAPHQL: &str = "https://store.epicgames.com/graphql";
+// The storefront only answers its own persisted queries. Two known hashes
+// for searchStoreQuery are tried in order, so an Epic front-end deploy that
+// rotates one does not break the whole store screen.
+const SEARCH_HASHES: [&str; 2] = [
+    "29d49ab31d438cd90be2d554d2d54704951e4223a8fcd290fcf68308841a1979",
+    "7d58e12d9dd8cb14c84a3ff18d360bf9f0caa96bf218f2c5fda68ba88d68a437",
+];
+const OFFER_HASH: &str = "abafd6e0aa80535c43676f533f0283c7f5214a59e9fae6ebfb37bed1b1bb2e9b";
 const FREE_PROMOTIONS: &str =
     "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=pt-BR&country=BR&allowCountries=BR";
 const TTL: Duration = Duration::from_secs(600);
@@ -52,62 +60,50 @@ fn store_cache(key: String, value: Value) {
     c.insert(key, (now + TTL, value));
 }
 
-// One compact field set for every list/search answer: only what a tile and
-// the top of a game's page show. No screenshots, editions or long text in
-// lists, so parsing stays cheap on a weak CPU.
-const ELEMENT_FIELDS: &str = "
-  title id namespace description effectiveDate offerType status
-  keyImages { type url }
-  seller { name }
-  productSlug urlSlug
-  catalogNs { mappings { pageSlug pageType } }
-  offerMappings { pageSlug pageType }
-  price(country: $country) { totalPrice {
-    discountPrice originalPrice currencyCode
-    fmtPrice { originalPrice discountPrice }
-  } }
-  promotions {
-    promotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } }
-    upcomingPromotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } }
-  }
-  categories { path }
-  tags { id name groupName }
-";
-
-fn search_query() -> String {
+/// Current UTC time as an Epic ISO timestamp, for the effectiveDate bound
+/// that keeps not-yet-released offers out of the deals row.
+fn iso_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // Civil-from-days (Howard Hinnant), inverse of metadata::parse_date_ms.
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
     format!(
-        "query($country:String!,$locale:String!,$keywords:String,$count:Int,$start:Int,$onSale:Boolean,$sortBy:String,$sortDir:String) {{\
-           Catalog {{ searchStore(country:$country,locale:$locale,keywords:$keywords,count:$count,start:$start,onSale:$onSale,sortBy:$sortBy,sortDir:$sortDir,category:\"games/edition/base|bundles/games|games/edition\") {{\
-             paging {{ total count }} elements {{ {ELEMENT_FIELDS} }} }} }} }}"
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
     )
 }
 
-const OFFER_QUERY: &str = "
-query($namespace:String!,$id:String!,$locale:String,$country:String!) {
-  Catalog { catalogOffer(namespace:$namespace,id:$id,locale:$locale) {
-    title id namespace description longDescription effectiveDate offerType status
-    keyImages { type url }
-    seller { name }
-    productSlug urlSlug
-    catalogNs { mappings { pageSlug pageType } }
-    offerMappings { pageSlug pageType }
-    price(country:$country) { totalPrice {
-      discountPrice originalPrice currencyCode
-      fmtPrice { originalPrice discountPrice }
-    } }
-    categories { path }
-    tags { id name groupName }
-    customAttributes { key value }
-  } }
-}";
-
-async fn post_graphql(body: Value) -> Result<Value, String> {
+/// One persisted storefront query over GET, the way store.epicgames.com
+/// itself asks. The old graphql.epicgames.com host answers 404 now.
+async fn persisted(operation: &str, variables: &Value, hash: &str) -> Result<Value, String> {
+    let extensions = json!({ "persistedQuery": { "version": 1, "sha256Hash": hash } });
     let res = crate::metadata::client()
-        .post(GRAPHQL)
+        .get(GRAPHQL)
+        .query(&[
+            ("operationName", operation),
+            ("variables", &variables.to_string()),
+            ("extensions", &extensions.to_string()),
+        ])
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0")
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Accept-Language", "pt-BR,pt;q=0.8,en-US;q=0.5")
         .header("Origin", "https://store.epicgames.com")
         .header("Referer", "https://store.epicgames.com/pt-BR/")
         .timeout(Duration::from_secs(15))
-        .json(&body)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -210,9 +206,14 @@ fn price_of(item: &Value) -> Value {
         (Some(0), _) => json!({ "free": true }),
         (Some(d), Some(o)) if o > 0 => {
             let pct = if o > d { ((o - d) * 100 + o / 2) / o } else { 0 };
+            let brl = |cents: i64| format!("R$ {},{:02}", cents / 100, (cents % 100).abs());
             json!({
-                "final": str_of(fmt, "discountPrice"),
-                "original": if pct > 0 { str_of(fmt, "originalPrice") } else { None },
+                "final": str_of(fmt, "discountPrice").map(str::to_string).unwrap_or_else(|| brl(d)),
+                "original": if pct > 0 {
+                    Some(str_of(fmt, "originalPrice").map(str::to_string).unwrap_or_else(|| brl(o)))
+                } else {
+                    None
+                },
                 "discount": pct,
             })
         }
@@ -299,8 +300,18 @@ fn slim_list(items: Option<&Vec<Value>>) -> Vec<Value> {
 }
 
 async fn search_store(variables: Value) -> Result<Value, String> {
-    let body = json!({ "query": search_query(), "variables": variables });
-    let j = post_graphql(body).await?;
+    let mut last_err = String::new();
+    let mut answer = None;
+    for hash in SEARCH_HASHES {
+        match persisted("searchStoreQuery", &variables, hash).await {
+            Ok(j) => {
+                answer = Some(j);
+                break;
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    let j = answer.ok_or(last_err)?;
     let store = &j["data"]["Catalog"]["searchStore"];
     Ok(json!({
         "total": store["paging"]["total"].as_u64().unwrap_or(0),
@@ -343,10 +354,18 @@ pub async fn query(q: &Value) -> Result<Value, String> {
 
     let base = |extra: Value| {
         let mut vars = json!({
+            "allowCountries": "BR",
+            "category": "games/edition/base|bundles/games|games/edition|editors",
             "country": "BR",
             "locale": "pt-BR",
             "count": count,
             "start": start,
+            "keywords": "",
+            "tag": "",
+            "onSale": false,
+            "sortBy": "releaseDate",
+            "sortDir": "DESC",
+            "withPrice": true,
         });
         if let (Some(vars), Some(extra)) = (vars.as_object_mut(), extra.as_object()) {
             vars.extend(extra.clone());
@@ -361,7 +380,7 @@ pub async fn query(q: &Value) -> Result<Value, String> {
             // Two small requests, only when the store is opened.
             let mut items = free_games().await.map(|r| r["items"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
             if items.len() < 6 {
-                let deals = search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC" }))).await?;
+                let deals = search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC", "effectiveDate": format!("[,{}]", iso_now()) }))).await?;
                 for item in deals["items"].as_array().into_iter().flatten() {
                     if !items.iter().any(|i| i["appid"] == item["appid"]) {
                         items.push(item.clone());
@@ -371,7 +390,7 @@ pub async fn query(q: &Value) -> Result<Value, String> {
             items.truncate(12);
             json!({ "total": items.len(), "items": items })
         }
-        "deals" => search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC" }))).await?,
+        "deals" => search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC", "effectiveDate": format!("[,{}]", iso_now()) }))).await?,
         "new" => search_store(base(json!({ "sortBy": "releaseDate", "sortDir": "DESC" }))).await?,
         "search" => {
             if keywords.is_empty() {
@@ -411,11 +430,10 @@ pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
     if let Some(hit) = cached(&key) {
         return Ok(hit);
     }
-    let body = json!({
-        "query": OFFER_QUERY,
-        "variables": { "namespace": namespace, "id": id, "locale": "pt-BR", "country": "BR" },
+    let variables = json!({
+        "sandboxId": namespace, "offerId": id, "locale": "pt-BR", "country": "BR",
     });
-    let j = post_graphql(body).await?;
+    let j = persisted("getCatalogOffer", &variables, OFFER_HASH).await?;
     let offer = &j["data"]["Catalog"]["catalogOffer"];
     if !offer.is_object() || adult_item(offer) {
         return Err("This game is hidden by the adult-content filter.".into());
