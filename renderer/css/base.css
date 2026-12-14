@@ -208,26 +208,26 @@ html[data-appearance="ps4"][data-design-ui] {
   --menu-c: #224c61;
 }
 
-/* Game themes (custom build): colours only, plus one static banner. */
-html[data-appearance="game-god-of-war"] { --accent: 94 184 255; --fill: 94 184 255; --mat: 11 23 31; --widget: #123a55; }
+/* Game themes (custom build): official still key art plus quiet colours. */
+html[data-appearance="game-god-of-war"] { --accent: 94 184 255; --fill: 94 184 255; --mat: 11 23 31; --widget: #101c26; }
 html[data-appearance="game-god-of-war"][data-design-ui] { --focus-theme: 94, 184, 255; --menu: #071522; --menu-a: #123a55; --menu-b: #071522; --menu-c: #071522; }
-html[data-appearance="game-fc26"] { --accent: 52 220 120; --fill: 52 220 120; --mat: 6 27 15; --widget: #0b3d24; }
+html[data-appearance="game-fc26"] { --accent: 52 220 120; --fill: 52 220 120; --mat: 6 27 15; --widget: #0d1d14; }
 html[data-appearance="game-fc26"][data-design-ui] { --focus-theme: 52, 220, 120; --menu: #04170d; --menu-a: #0b3d24; --menu-b: #04170d; --menu-c: #04170d; }
-html[data-appearance="game-forza"] { --accent: 255 72 160; --fill: 255 72 160; --mat: 31 9 20; --widget: #4a1038; }
+html[data-appearance="game-forza"] { --accent: 255 72 160; --fill: 255 72 160; --mat: 31 9 20; --widget: #21101d; }
 html[data-appearance="game-forza"][data-design-ui] { --focus-theme: 255, 72, 160; --menu: #1a0718; --menu-a: #4a1038; --menu-b: #1a0718; --menu-c: #1a0718; }
-html[data-appearance="game-breakpoint"] { --accent: 255 140 40; --fill: 255 140 40; --mat: 31 17 5; --widget: #3d2408; }
+html[data-appearance="game-breakpoint"] { --accent: 255 140 40; --fill: 255 140 40; --mat: 31 17 5; --widget: #20160d; }
 html[data-appearance="game-breakpoint"][data-design-ui] { --focus-theme: 255, 140, 40; --menu: #170d04; --menu-a: #3d2408; --menu-b: #170d04; --menu-c: #170d04; }
-html[data-appearance="game-gta"] { --accent: 90 220 90; --fill: 90 220 90; --mat: 11 27 11; --widget: #173d1e; }
+html[data-appearance="game-gta"] { --accent: 90 220 90; --fill: 90 220 90; --mat: 11 27 11; --widget: #101f13; }
 html[data-appearance="game-gta"][data-design-ui] { --focus-theme: 90, 220, 90; --menu: #07150a; --menu-a: #173d1e; --menu-b: #07150a; --menu-c: #07150a; }
-html[data-appearance="game-rdr2"] { --accent: 230 45 45; --fill: 230 45 45; --mat: 28 5 5; --widget: #3d0d0d; }
+html[data-appearance="game-rdr2"] { --accent: 230 45 45; --fill: 230 45 45; --mat: 28 5 5; --widget: #1d0d0e; }
 html[data-appearance="game-rdr2"][data-design-ui] { --focus-theme: 230, 45, 45; --menu: #170505; --menu-a: #3d0d0d; --menu-b: #170505; --menu-c: #170505; }
-html[data-appearance="game-witcher"] { --accent: 210 210 220; --fill: 210 210 220; --mat: 26 26 27; --widget: #252b36; }
+html[data-appearance="game-witcher"] { --accent: 210 210 220; --fill: 210 210 220; --mat: 26 26 27; --widget: #14181f; }
 html[data-appearance="game-witcher"][data-design-ui] { --focus-theme: 210, 210, 220; --menu: #0b0d12; --menu-a: #252b36; --menu-b: #0b0d12; --menu-c: #0b0d12; }
-html[data-appearance="game-cyberpunk"] { --accent: 250 230 40; --fill: 250 230 40; --mat: 31 28 5; --widget: #3d3408; }
+html[data-appearance="game-cyberpunk"] { --accent: 250 230 40; --fill: 250 230 40; --mat: 31 28 5; --widget: #1e1b0d; }
 html[data-appearance="game-cyberpunk"][data-design-ui] { --focus-theme: 250, 230, 40; --menu: #171404; --menu-a: #3d3408; --menu-b: #171404; --menu-c: #171404; }
-html[data-appearance="game-elden"] { --accent: 230 185 80; --fill: 230 185 80; --mat: 28 23 10; --widget: #382a0c; }
+html[data-appearance="game-elden"] { --accent: 230 185 80; --fill: 230 185 80; --mat: 28 23 10; --widget: #1f190e; }
 html[data-appearance="game-elden"][data-design-ui] { --focus-theme: 230, 185, 80; --menu: #140f04; --menu-a: #382a0c; --menu-b: #140f04; --menu-c: #140f04; }
-html[data-appearance="game-minecraft"] { --accent: 120 200 70; --fill: 120 200 70; --mat: 15 25 8; --widget: #203d12; }
+html[data-appearance="game-minecraft"] { --accent: 120 200 70; --fill: 120 200 70; --mat: 15 25 8; --widget: #14200f; }
 html[data-appearance="game-minecraft"][data-design-ui] { --focus-theme: 120, 200, 70; --menu: #0a1405; --menu-a: #203d12; --menu-b: #0a1405; --menu-c: #0a1405; }
 
 html {

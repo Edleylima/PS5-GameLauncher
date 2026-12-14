@@ -16,6 +16,10 @@
 import { state, emit } from './state.js';
 import { setLightTheme } from './ui/ps5light.js';
 
+// Official store key art for the game themes. It is one still picture,
+// loaded only when that theme is selected; there is no animated banner.
+const steamHero = (appid) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_hero.jpg`;
+
 // In the PS5's order, oldest first; the value is the light's theme number.
 export const APPEARANCES = [
   { value: 'ps1', label: 'PlayStation', light: 1 },
@@ -23,16 +27,16 @@ export const APPEARANCES = [
   { value: 'ps3', label: 'PlayStation 3', light: 3 },
   { value: 'ps4', label: 'PlayStation 4', light: 4 },
   { value: 'ps5', label: 'PlayStation 5', light: 0 },
-  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true },
-  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true },
-  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true },
-  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true },
-  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true },
-  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true },
-  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true },
-  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true },
-  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true },
-  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true },
+  { value: 'game-god-of-war', label: 'God of War Ragnarök', light: 5, game: true, art: steamHero(2322010) },
+  { value: 'game-fc26', label: 'EA Sports FC 26', light: 6, game: true, art: steamHero(3405690) },
+  { value: 'game-forza', label: 'Forza Horizon 5', light: 7, game: true, art: steamHero(1551360) },
+  { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true, art: steamHero(2231380) },
+  { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true, art: steamHero(271590) },
+  { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true, art: steamHero(1174180) },
+  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030) },
+  { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500) },
+  { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620) },
+  { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773' },
 ];
 
 /** The chosen design's id (ps1-ps5, or a game theme). */
@@ -61,18 +65,23 @@ export function designBannerOn() {
  * size in rem on the PS5's 1080p layout; null when there is none.
  */
 export function designArt(part, id = appearance()) {
-  // Game themes ship one original banner; the quick menu reuses it as its
-  // top corner and bottom band, so a theme is a single small SVG.
-  if (id.startsWith('game-')) {
-    const size = part === 'top' ? { w: 64, h: 18 } : { w: 192, h: 54 };
-    return { url: `media/gamethemes/${id}.svg`, ...size };
-  }
+  // Game themes use their official key art as Home's still background
+  // (gameThemeArt below), not as a banner over the selected tile.
+  if (id.startsWith('game-')) return null;
   const a = art[id] && art[id][part];
   return a ? { url: `media/ps5theme/${a.file}`, w: a.w, h: a.h } : null;
 }
 
 /** The PS5's own preview of a design (its quick menu over the design), or null. */
+/** A game theme's official key art, or null for a PlayStation design. */
+export function gameThemeArt(id = appearance()) {
+  const a = APPEARANCES.find((x) => x.value === id);
+  return (a && a.art) || null;
+}
+
 export function designPreview(id = appearance()) {
+  const gameArt = gameThemeArt(id);
+  if (gameArt) return gameArt;
   const a = art[id] && art[id].preview;
   return a ? `media/ps5theme/${a.file}` : null;
 }

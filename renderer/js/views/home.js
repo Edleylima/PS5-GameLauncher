@@ -20,7 +20,7 @@ import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
 import { exploreBackground } from '../ps5media.js';
-import { designArt, designBannerOn } from '../appearance.js';
+import { designArt, designBannerOn, gameThemeArt } from '../appearance.js';
 import { storeFeatured, heroOf } from './store.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
@@ -97,7 +97,7 @@ export class HomeView {
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
-      if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
+      if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
     });
     on('appearance-art', () => this.updateBanner());
     this.updateBanner();
@@ -444,6 +444,13 @@ export class HomeView {
       heroBg.set(sys.art, { blur: true, dir });
       return;
     }
+    // A game theme's official key art stands still behind Home's non-game
+    // tiles, like a PS4 theme. A selected game's own hero still wins below.
+    const themeArt = gameThemeArt();
+    if (themeArt && (!it || it.type !== 'game')) {
+      heroBg.set(themeArt, { still: true, dir });
+      return;
+    }
     // Explore: the PS5's Welcome Hub background chosen in Settings (when this copy has them).
     const ex = it && it.type === 'explore' ? exploreBackground(state.settings.exploreBackground) : null;
     if (ex) {
@@ -465,7 +472,7 @@ export class HomeView {
       return;
     }
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
-    heroBg.set(url, { dir });
+    heroBg.set(url || themeArt, { still: !url && !!themeArt, dir });
   }
 
   /* ---------------------------------------------------------------- */
