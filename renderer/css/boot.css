@@ -571,20 +571,23 @@ body.booting.views-ready .boot-stage {
 }
 .cold-boot.direct.logo .cb-logo-screen { opacity: 1; }
 .cb-logo {
-  width: 34rem;
-  height: 34rem;
+  width: 42rem;
+  height: auto;
   color: #fff;
-  filter: drop-shadow(0 0 3rem rgba(255, 255, 255, 0.25));
+  --cb-logo-gap: #000;
+  filter: drop-shadow(0 0 3rem rgba(255, 255, 255, 0.22));
 }
 
-/* Dark teal with golden particles and light beams, drifting slowly. */
+/* Near-black teal (as in the reference video, not washed-out blue) with
+   golden particles and soft light beams, drifting slowly. The particles
+   are already up when the press screen arrives. */
 .cb-gold {
   position: absolute;
   inset: -6%;
   opacity: 0;
-  transition: opacity 1.1s var(--ease);
+  transition: opacity 0.65s var(--ease);
   background:
-    radial-gradient(ellipse 55% 45% at 50% 42%, rgba(64, 145, 150, 0.35), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 50% 42%, rgba(38, 92, 98, 0.2), transparent 70%),
     radial-gradient(circle 0.35rem at 18% 30%, rgba(255, 214, 130, 0.95), transparent 70%),
     radial-gradient(circle 0.25rem at 78% 22%, rgba(255, 224, 160, 0.9), transparent 70%),
     radial-gradient(circle 0.45rem at 64% 68%, rgba(255, 205, 110, 0.85), transparent 70%),
@@ -593,9 +596,15 @@ body.booting.views-ready .boot-stage {
     radial-gradient(circle 0.2rem at 8% 62%, rgba(255, 224, 160, 0.85), transparent 70%),
     radial-gradient(circle 0.28rem at 46% 16%, rgba(255, 214, 130, 0.8), transparent 70%),
     radial-gradient(circle 0.24rem at 55% 88%, rgba(255, 230, 175, 0.85), transparent 70%),
-    linear-gradient(115deg, transparent 30%, rgba(255, 220, 150, 0.07) 45%, transparent 60%),
-    linear-gradient(65deg, transparent 55%, rgba(140, 220, 220, 0.06) 70%, transparent 85%),
-    linear-gradient(180deg, #062a30 0%, #04181d 55%, #02090c 100%);
+    radial-gradient(circle 0.18rem at 26% 48%, rgba(255, 220, 150, 0.85), transparent 70%),
+    radial-gradient(circle 0.2rem at 70% 38%, rgba(255, 214, 130, 0.8), transparent 70%),
+    radial-gradient(circle 0.16rem at 40% 30%, rgba(255, 230, 175, 0.8), transparent 70%),
+    radial-gradient(circle 0.2rem at 84% 80%, rgba(255, 220, 150, 0.8), transparent 70%),
+    radial-gradient(circle 0.15rem at 12% 84%, rgba(255, 214, 130, 0.75), transparent 70%),
+    radial-gradient(circle 0.18rem at 60% 10%, rgba(255, 224, 160, 0.8), transparent 70%),
+    linear-gradient(115deg, transparent 30%, rgba(255, 220, 150, 0.05) 45%, transparent 60%),
+    linear-gradient(65deg, transparent 55%, rgba(110, 180, 185, 0.04) 70%, transparent 85%),
+    linear-gradient(180deg, #03161b 0%, #020d11 55%, #010507 100%);
   animation: cbGoldDrift 14s ease-in-out infinite alternate;
 }
 .cold-boot.direct.gold .cb-gold,
@@ -610,8 +619,8 @@ body.booting.views-ready .boot-stage {
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 1.1s var(--ease);
-  color: rgba(255, 235, 200, 0.16);
+  transition: opacity 0.65s var(--ease);
+  color: rgba(255, 235, 200, 0.2);
   font-size: 6rem;
   font-weight: 300;
 }
@@ -652,9 +661,10 @@ body.booting.views-ready .boot-stage {
   animation: cbDiscPulse 3.2s ease-in-out infinite alternate;
 }
 .cb-press-logo {
-  width: 58%;
-  height: 58%;
+  width: 64%;
+  height: auto;
   color: #0a0a0c;
+  --cb-logo-gap: #f2f4f7;
 }
 @keyframes cbDiscPulse {
   from { box-shadow: 0 0 5rem rgba(255, 255, 255, 0.38), 0 0 11rem rgba(255, 214, 130, 0.22); }

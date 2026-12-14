@@ -55,8 +55,11 @@ export class ExploreHub {
         style: { gridColumn: `${w.col + 1} / span ${w.cs}`, gridRow: `${w.row + 1} / span ${w.rs}` },
         onmouseenter: () => mouseActive() && host.onFocusRequest(i, 'hover'),
         onclick: () => {
+          // Collapsed (only the first row peeking at the bottom): the click
+          // expands the widgets, it doesn't also open the one clicked.
+          const expanded = !!this.el.closest('.home-view.explore-deep');
           host.onFocusRequest(i, 'click');
-          this.activate();
+          if (expanded) this.activate();
         },
       });
       this.grid.append(w.el);

@@ -101,11 +101,31 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
  * the press (enter) into the user select.
  */
 /**
- * A simple geometric PlayStation-style mark drawn from scratch (no Sony
- * asset): an upright P over a sweeping S base, in currentColor.
+ * The classic mark redrawn from scratch as vector shapes (no Sony asset):
+ * an upright P with a rounded bowl standing over an S lying flat in
+ * perspective — its upper arc passing behind the P's stem, its lower arc
+ * crossing in front of the stem's foot. Offset copies in a translucent
+ * shade give the extruded volume; a hairline gap in the background colour
+ * (--cb-logo-gap) keeps the white-on-black and black-on-disc versions
+ * readable where the shapes cross.
  */
 function psLogoSvg(cls) {
-  return `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M38 6 L62 14 L62 52 L50 57 L50 30 L38 26 Z"/><path fill="currentColor" d="M14 78 L50 64 L86 78 L86 88 L50 74 L14 88 Z"/><path fill="currentColor" d="M38 58 L50 53 L50 72 L38 77 Z"/></svg>`;
+  const sBack = 'M94 62 C80 53 54 54 47 62 C42 70 58 72 72 74';
+  const sFront = 'M72 74 C88 76 88 86 72 89 C52 92 34 90 22 83';
+  const p =
+    'M44 88 V14 C58 5 80 6 89 16 C97 26 92 42 79 49 C70 53 62 54 60 54 V88 Z' +
+    'M60 20 C70 17 79 21 79 30 C79 39 70 43 60 43 Z';
+  return (
+    `<svg class="${cls}" viewBox="0 0 120 100" aria-hidden="true">` +
+    `<path d="${sBack}" transform="translate(3.5 2.5)" fill="none" stroke="currentColor" stroke-opacity="0.38" stroke-width="11"/>` +
+    `<path d="${sBack}" fill="none" stroke="currentColor" stroke-width="11"/>` +
+    `<path d="${p}" transform="translate(3.5 -2)" fill="currentColor" fill-opacity="0.38" fill-rule="evenodd"/>` +
+    `<path d="${p}" fill="currentColor" fill-rule="evenodd" stroke="var(--cb-logo-gap, #000)" stroke-width="1.4" paint-order="stroke"/>` +
+    `<path d="${sFront}" transform="translate(3.5 2.5)" fill="none" stroke="currentColor" stroke-opacity="0.38" stroke-width="11"/>` +
+    `<path d="${sFront}" fill="none" stroke="var(--cb-logo-gap, #000)" stroke-width="13.6"/>` +
+    `<path d="${sFront}" fill="none" stroke="currentColor" stroke-width="11"/>` +
+    `</svg>`
+  );
 }
 
 class ColdBoot {
