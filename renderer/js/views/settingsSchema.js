@@ -1092,7 +1092,6 @@ export function buildSchema(router) {
                 { value: 'off', label: 'Black' },
               ],
             },
-            onOff('heroMotion', 'Slow Zoom on Game Art', 'Slowly zoom in on the selected game’s art on the home screen.'),
             // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
             ...(exploreBackgroundList().length
               ? [
@@ -1356,7 +1355,7 @@ export function buildSchema(router) {
                 { value: 'ps5', label: 'PS5 Light' },
                 { value: 'off', label: 'Off' },
               ],
-              desc: 'A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza and more. It pauses while a game is running.',
+              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza and more. PS3 Waves, PS4 Particles and PS5 Light work with any design, in the theme’s colours or the classic blue. It pauses while a game is running.',
             },
             {
               type: 'choice',
@@ -1371,6 +1370,19 @@ export function buildSchema(router) {
               ],
               desc: 'How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.',
             },
+            {
+              type: 'choice',
+              key: 'backgroundMotion',
+              label: 'Background Motion',
+              icon: 'image',
+              options: [
+                { value: 'off', label: 'Off' },
+                { value: 'slow', label: 'Slow' },
+                { value: 'normal', label: 'Normal' },
+              ],
+              desc: 'A gentle zoom and drift over the theme or selected game art, like a living wallpaper. Slow barely moves; Normal is a little more noticeable. Off keeps the picture perfectly still. Reduce Motion always wins.',
+            },
+            onOff('themeIcons', 'Theme Icons', 'With a game theme on, the icons at the top (search, settings, profile) and in the quick menu take the theme’s colour and shape — a pixel gear on Minecraft, a neon cut on Cyberpunk. Turn it off to keep the original icons; the theme, art and effect stay.'),
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'
               ? []

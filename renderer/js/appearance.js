@@ -137,5 +137,9 @@ export function applyAppearance() {
   // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
+  // Theme Icons (default on): off returns the top/quick-menu icons to the
+  // original look even with a game theme on; art, colours and effect stay.
+  if (!state.settings || state.settings.themeIcons !== false) root.dataset.themeIcons = '';
+  else delete root.dataset.themeIcons;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light);
 }

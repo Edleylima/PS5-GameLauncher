@@ -257,7 +257,7 @@ function applySettings() {
   applySoundPacks();
   updateAmbient();
   background.setMode(s.reduceMotion && s.background === 'animated' ? 'static' : s.background);
-  heroBg.setMotion(s.heroMotion !== false && !s.reduceMotion);
+  heroBg.setMotion(s.reduceMotion ? 'off' : s.backgroundMotion || (s.heroMotion === false ? 'off' : 'slow'));
   updateClocks();
 }
 

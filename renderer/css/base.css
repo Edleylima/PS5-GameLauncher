@@ -511,13 +511,18 @@ html.windowed .boot {
   object-position: center;
 }
 
+/* Background Motion (custom build): a Ken Burns drift over the art, pure
+   GPU transform, alternating forever so it never snaps back. Slow is the
+   PS5-like barely-there drift; Normal is a touch more present. */
+#hero-bg { --hero-drift: 40s; --hero-zoom: 1.045; }
+#hero-bg[data-motion="normal"] { --hero-drift: 20s; --hero-zoom: 1.09; }
 .hero-motion .hero-layer.drifting {
-  animation: heroDrift 18s var(--ease-out) backwards;
+  animation: heroDrift var(--hero-drift) ease-in-out infinite alternate;
 }
 
 @keyframes heroDrift {
-  from { transform: scale(1.09) translate3d(0.6%, 0, 0); }
-  to { transform: scale(1.0) translate3d(0, 0, 0); }
+  from { transform: scale(1.015) translate3d(-0.45%, -0.3%, 0); }
+  to { transform: scale(var(--hero-zoom)) translate3d(0.45%, 0.3%, 0); }
 }
 
 .hero-scrim {

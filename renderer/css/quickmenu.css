@@ -2403,19 +2403,19 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 html[data-appearance^="game-"] .qm-bar {
   background: linear-gradient(180deg, rgb(var(--mat) / 0) 0%, rgb(var(--mat) / 0.72) 45%, rgb(var(--mat) / 0.94) 100%);
 }
-html[data-appearance^="game-"] .qm-btn { color: rgb(var(--accent) / 0.88); }
-html[data-appearance^="game-"] .qm-btn.focused {
+html[data-appearance^="game-"][data-theme-icons] .qm-btn { color: rgb(var(--accent) / 0.88); }
+html[data-appearance^="game-"][data-theme-icons] .qm-btn.focused {
   background: radial-gradient(circle at 50% 30%, #ffffff 0%, rgb(var(--accent) / 0.38) 58%, rgb(var(--accent) / 0.62) 100%);
   color: rgb(var(--mat));
   box-shadow: 0 0 0 0.24rem rgb(var(--accent) / 0.75), 0 0.6rem 2rem rgb(var(--accent) / 0.35);
 }
-html[data-appearance^="game-"] .qm.panel-open .qm-btn.active.focused {
+html[data-appearance^="game-"][data-theme-icons] .qm.panel-open .qm-btn.active.focused {
   background: none;
   color: rgb(var(--accent));
   box-shadow: none;
 }
-html[data-appearance^="game-"] .qm-active-dot { background: rgb(var(--accent)); }
-html[data-appearance^="game-"] .qm-badge {
+html[data-appearance^="game-"][data-theme-icons] .qm-active-dot { background: rgb(var(--accent)); }
+html[data-appearance^="game-"][data-theme-icons] .qm-badge {
   background: rgb(var(--accent));
   color: rgb(var(--mat));
 }
@@ -2435,8 +2435,8 @@ html[data-appearance^="game-"] .qm-panel {
 html[data-appearance^="game-"] .qm-panel.adjust-on {
   box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55), inset 0 0 0 200rem rgb(var(--mat));
 }
-html[data-appearance^="game-"] .qp-head svg,
-html[data-appearance^="game-"] .qm-panel:not(.gamebase) .qp-ic { color: rgb(var(--accent) / 0.92); }
+html[data-appearance^="game-"][data-theme-icons] .qp-head svg,
+html[data-appearance^="game-"][data-theme-icons] .qm-panel:not(.gamebase) .qp-ic { color: rgb(var(--accent) / 0.92); }
 html[data-appearance^="game-"] .qp-row.focused { background: rgb(var(--accent) / 0.08); }
 
 /* Game theme icon shapes (custom build): the top icons (search, gear,
@@ -2466,19 +2466,19 @@ html[data-appearance="game-re4"]{--ic-r:22% 50% 22% 50%;--ic-cap:butt;--ic-join:
 html[data-appearance="game-starfield"]{--ic-r:50%;--ic-fx:drop-shadow(0 0 .5rem rgb(180 215 255/.85));--ic-motif:radial-gradient(circle at 22% 28%,#fff 0 .16rem,transparent .26rem),radial-gradient(circle at 80% 66%,#fff 0 .13rem,transparent .22rem),radial-gradient(circle at 64% 16%,#fff 0 .1rem,transparent .18rem)}
 html[data-appearance="game-ratchet"]{--ic-r:50%;--ic-fx:drop-shadow(0 0 .55rem rgb(190 110 255/.8));--ic-motif:conic-gradient(from 20deg at 50% 50%,rgb(255 150 60/.5),rgb(190 110 255/.5),rgb(255 150 60/.5))}
 
-html[data-appearance^="game-"] .tb-icon,
-html[data-appearance^="game-"] .qm-btn{
+html[data-appearance^="game-"][data-theme-icons] .tb-icon,
+html[data-appearance^="game-"][data-theme-icons] .qm-btn{
   border-radius:var(--ic-r,50%);
   background-image:var(--ic-motif,none);
 }
-html[data-appearance^="game-"] .tb-icon.focused,
-html[data-appearance^="game-"] .qm-btn.focused{
+html[data-appearance^="game-"][data-theme-icons] .tb-icon.focused,
+html[data-appearance^="game-"][data-theme-icons] .qm-btn.focused{
   background-image:var(--ic-motif,none),radial-gradient(circle at 50% 30%,#ffffff 0%,rgb(var(--accent)/.38) 58%,rgb(var(--accent)/.62) 100%);
 }
-html[data-appearance^="game-"] .tb-icon svg,
-html[data-appearance^="game-"] .qm-btn .qm-ic svg,
-html[data-appearance^="game-"] .qp-ic svg,
-html[data-appearance^="game-"] .qp-head svg{
+html[data-appearance^="game-"][data-theme-icons] .tb-icon svg,
+html[data-appearance^="game-"][data-theme-icons] .qm-btn .qm-ic svg,
+html[data-appearance^="game-"][data-theme-icons] .qp-ic svg,
+html[data-appearance^="game-"][data-theme-icons] .qp-head svg{
   shape-rendering:var(--ic-render,geometricPrecision);
   stroke-linecap:var(--ic-cap,round);
   stroke-linejoin:var(--ic-join,round);
@@ -2486,4 +2486,4 @@ html[data-appearance^="game-"] .qp-head svg{
   transform:var(--ic-tf,none);
   filter:var(--ic-fx,none);
 }
-html[data-appearance^="game-"] .tb-avatar{border-radius:var(--ic-r,50%)}
+html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--ic-r,50%)}

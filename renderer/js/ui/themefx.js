@@ -44,13 +44,22 @@ function effectTheme() {
   return t;
 }
 
+// The classic PlayStation blues, for the manual effects with no game theme.
+const CLASSIC = {
+  ps3: ['120,190,255', '70,140,240', '190,225,255', '90,165,250'],
+  ps4: ['140,200,255', '200,230,255', '100,170,245', '230,245,255'],
+  ps5: ['220,235,255', '160,200,250', '255,255,255', '190,220,255'],
+};
+
 function wanted() {
   if (state.asleep || document.hidden || state.settings?.reduceMotion) return 'off';
   const choice = state.settings?.themeEffect || 'auto';
   if (choice === 'off') return 'off';
+  // Manual PS3/PS4/PS5 effects run with or without a game theme (classic
+  // blue when there is none); Automatic needs a theme to follow.
+  if (choice !== 'auto') return choice;
   const t = effectTheme();
-  if (t) return choice === 'auto' ? t.effect || 'ps5' : choice;
-  return 'off';
+  return t ? t.effect || 'ps5' : 'off';
 }
 
 /** The game selected on Home/in a hub (null: a non-game tile or none). */
@@ -98,23 +107,73 @@ function fadeScale(now) {
   return fadeStarted ? Math.min(1, Math.max(0.18, (now - fadeStarted) / 450)) : 1;
 }
 
-function drawWaves(t, now) {
+function waveY(u, t, band, h) {
+  // Two slow sines per ribbon, each band drifting at its own pace (parallax),
+  // like the XMB wave breathing across the screen.
+  const baseY = h * (0.52 + band * 0.075);
+  const amp = h * (0.045 + band * 0.014);
+  const speed = 0.16 + band * 0.045;
+  return baseY
+    + Math.sin(u * 3.6 + t * speed + band * 1.15) * amp
+    + Math.sin(u * 7.5 - t * speed * 0.6 + band * 2.1) * amp * 0.38
+    + Math.sin(u * 1.7 + t * 0.07 + band) * amp * 0.5;
+}
+
+function drawWaves(t, dt, now) {
   const w = canvas.width;
   const h = canvas.height;
+  const fade = fadeScale(now);
   ctx.globalCompositeOperation = 'lighter';
-  for (let band = 0; band < 5; band++) {
-    const baseY = h * (0.48 + band * 0.09);
-    const amp = h * (0.035 + band * 0.012);
+  // Ribbons back to front: a filled translucent band under each crest with a
+  // soft vertical falloff, then the bright crest line itself.
+  for (let band = 4; band >= 0; band--) {
+    const c = colors[band % colors.length];
+    const depth = 1 - band / 5; // front ribbons brighter
     ctx.beginPath();
-    for (let x = 0; x <= w; x += 10) {
-      const u = x / w;
-      const y = baseY + Math.sin(u * 4.4 + t * 0.35 + band * 0.8) * amp + Math.sin(u * 9 - t * 0.18 + band) * amp * 0.35;
+    for (let x = 0; x <= w; x += 8) {
+      const y = waveY(x / w, t, band, h);
       if (x === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = `rgba(${colors[band % colors.length]},${(0.26 - band * 0.035) * fadeScale(now)})`;
-    ctx.lineWidth = Math.max(1.5, h * 0.007);
-    ctx.stroke();
+    const crest = ctx.createLinearGradient(0, h * 0.3, 0, h);
+    crest.addColorStop(0, `rgba(${c},${0.16 * depth * fade})`);
+    crest.addColorStop(0.55, `rgba(${c},${0.07 * depth * fade})`);
+    crest.addColorStop(1, `rgba(${c},0)`);
+    ctx.save();
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fillStyle = crest;
+    ctx.fill();
+    ctx.restore();
+    // Wide soft glow under a thin bright crest: light, not a drawn line.
+    for (const [width, alpha] of [[h * 0.035, 0.05], [h * 0.014, 0.12], [Math.max(1.2, h * 0.0035), 0.5]]) {
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 8) {
+        const y = waveY(x / w, t, band, h);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `rgba(${c},${alpha * depth * fade})`;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+  // XMB light motes rising gently through the ribbons.
+  for (const p of particles) {
+    p.x += (p.vx * 0.35 + Math.sin(t * 0.7 + p.ph) * 5) * dt;
+    p.y -= p.vy * 0.42 * dt;
+    if (p.y < -16 || p.x < -16 || p.x > w + 16) Object.assign(p, spawn(false), { y: h + 12 });
+    const tw = 0.6 + 0.4 * Math.sin(t * 1.6 + p.ph);
+    const glow = p.r * 3.4;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
+    g.addColorStop(0, `rgba(${p.c},${0.75 * tw * fade})`);
+    g.addColorStop(1, `rgba(${p.c},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, glow, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';
 }
@@ -128,7 +187,8 @@ function drawParticles(t, dt, now) {
   for (const p of particles) {
     const sway = Math.sin(t * 1.4 + p.ph) * (rain ? 2 : kind === 'stars' ? 1.5 : kind === 'spores' ? 9 : 14);
     p.x += (p.vx + sway) * dt;
-    p.y += (kind === 'stars' ? p.vy * 0.04 : rising ? -p.vy * (kind === 'spores' ? 0.32 : 1) : p.vy * (rain ? 5.2 : 1)) * dt;
+    const depthSpeed = kind === 'ps4' ? 0.35 + (p.g / 3) * 0.9 : kind === 'ps5' ? 0.22 + (p.g / 3) * 0.4 : 1;
+    p.y += (kind === 'stars' ? p.vy * 0.04 : rising ? -p.vy * (kind === 'spores' ? 0.32 : depthSpeed) : p.vy * (rain ? 5.2 : 1)) * dt;
     p.rot += p.vr * dt;
     if (p.y < -24 || p.y > h + 24 || p.x < -24 || p.x > w + 24) Object.assign(p, spawn(false), { y: rising ? h + 16 : -16 });
     const tw = rain ? 1 : 0.78 + Math.sin(t * 2 + p.ph) * 0.22;
@@ -254,11 +314,37 @@ function drawParticles(t, dt, now) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2);
       ctx.fill();
+    } else if (kind === 'ps4' || kind === 'ps5') {
+      // PS4: light points floating up with real depth — far ones small and
+      // sharp, near ones big, soft and faint, like the stock PS4 backdrop.
+      // PS5: the same field as slow, wide, gently pulsing orbs of light.
+      const depth = p.g / 3; // 0 far .. 1 near
+      const pulse = kind === 'ps5'
+        ? 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(t * 0.9 + p.ph))
+        : 0.8 + 0.2 * Math.sin(t * 1.3 + p.ph);
+      const glow = p.r * (kind === 'ps5' ? 6.5 + depth * 5 : 2.6 + depth * 4.6) * (0.8 + 0.35 * pulse);
+      ctx.globalAlpha = Math.min(1, p.a * (kind === 'ps5' ? 0.5 : 0.95 - depth * 0.45) * pulse * fadeScale(now));
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
+      g.addColorStop(0, `rgba(${p.c},${kind === 'ps5' ? 0.55 : 0.95 - depth * 0.5})`);
+      g.addColorStop(0.4, `rgba(${p.c},${kind === 'ps5' ? 0.22 : 0.4 - depth * 0.2})`);
+      g.addColorStop(1, `rgba(${p.c},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, glow, 0, Math.PI * 2);
+      ctx.fill();
+      if (kind === 'ps4' && depth < 0.7) {
+        // Only the far/mid points keep a solid core; near ones stay bokeh.
+        ctx.globalAlpha = Math.min(1, p.a * pulse * fadeScale(now));
+        ctx.fillStyle = `rgb(${p.c})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.8, p.r * (0.34 + depth * 0.3)), 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else {
-      // ps5/ps4 light particles and fireflies: glowing dot; fireflies pulse.
-      const pulse = kind === 'fireflies' ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.4 + p.ph)) : 1;
+      // Fireflies: glowing dot with a pulsing halo.
+      const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.4 + p.ph));
       ctx.globalAlpha = Math.min(1, p.a * tw * pulse * fadeScale(now));
-      const glow = p.r * (kind === 'ps4' ? 3.6 : 4.8) * (kind === 'fireflies' ? 0.7 + 0.5 * pulse : 1);
+      const glow = p.r * 4.8 * (0.7 + 0.5 * pulse);
       const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
       g.addColorStop(0, `rgba(${p.c},0.95)`);
       g.addColorStop(1, `rgba(${p.c},0)`);
@@ -283,7 +369,7 @@ function frame(now) {
   last = now;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const t = now / 1000;
-  if (kind === 'ps3') drawWaves(t, now);
+  if (kind === 'ps3') drawWaves(t, dt, now);
   else drawParticles(t, dt, now);
   timer = setTimeout(() => {
     timer = 0;
@@ -304,8 +390,8 @@ let palette = '';
 
 export function syncThemeFx() {
   const t = effectTheme();
-  colors = (t && t.effectColors) || ['255,255,255'];
   const next = wanted();
+  colors = (t && t.effectColors) || CLASSIC[next] || ['255,255,255'];
   if (next === 'off') {
     kind = 'off';
     stop();

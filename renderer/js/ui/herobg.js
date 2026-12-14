@@ -547,7 +547,11 @@ export const heroBg = {
     this.set(null);
     this.deep(false);
   },
-  setMotion(on) {
-    root.classList.toggle('hero-motion', !!on);
+  // Background Motion: 'off' | 'slow' | 'normal' (legacy boolean accepted).
+  // Pure CSS transform on the layer (GPU); asleep/hidden pause via base.css.
+  setMotion(mode) {
+    const m = mode === true ? 'slow' : mode === false ? 'off' : mode || 'slow';
+    root.dataset.motion = m;
+    root.classList.toggle('hero-motion', m !== 'off');
   },
 };

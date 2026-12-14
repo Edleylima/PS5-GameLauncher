@@ -2293,13 +2293,13 @@ html.font-sst .hub-title.big {
 
 /* Game theme (custom build): Home's top icons (search, settings, profile)
    take the theme's accent, cleanly; the avatar keeps its own colours. */
-html[data-appearance^="game-"] .tb-icon { color: rgb(var(--accent) / 0.92); }
-html[data-appearance^="game-"] .tb-icon.focused {
+html[data-appearance^="game-"][data-theme-icons] .tb-icon { color: rgb(var(--accent) / 0.92); }
+html[data-appearance^="game-"][data-theme-icons] .tb-icon.focused {
   background: radial-gradient(circle at 50% 30%, #ffffff 0%, rgb(var(--accent) / 0.38) 58%, rgb(var(--accent) / 0.62) 100%);
   color: rgb(var(--mat));
 }
-html[data-appearance^="game-"] .tb-icon.tb-profile.focused {
+html[data-appearance^="game-"][data-theme-icons] .tb-icon.tb-profile.focused {
   background: rgb(var(--accent) / 0.16);
   box-shadow: 0 0 0 0.32rem rgb(var(--accent)), 0 0 2.4rem rgb(var(--accent) / 0.35);
 }
-html[data-appearance^="game-"] .tb-avatar { box-shadow: 0 0 0 0.12rem rgb(var(--accent) / 0.75); }
+html[data-appearance^="game-"][data-theme-icons] .tb-avatar { box-shadow: 0 0 0 0.12rem rgb(var(--accent) / 0.75); }
