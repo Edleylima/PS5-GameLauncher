@@ -7,7 +7,7 @@
 // widgets remembers the row it came from, so going right through a tall widget
 // and on lands level with where it started.
 
-import { h, escapeHtml, fmtPlaytime, timeAgo, clamp } from '../util.js';
+import { h, escapeHtml, fmtPlaytime, timeAgo, clamp, scrollXToReveal } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl } from '../state.js';
 import { sfx } from '../sound.js';
@@ -377,19 +377,32 @@ export class ExploreHub {
     return true;
   }
 
-  /** Columns off the right edge slide into view. */
+  /**
+   * Columns off either edge slide fully into view. The widget's offsetLeft is
+   * relative to the grid, so the grid's own left inset (17.4rem) counts too —
+   * leaving it out left the last column (What's New / Downloads) cut off by
+   * that much. The right margin keeps it clear of TV overscan; the left one
+   * is the grid's inset, so the first column lands back at the start.
+   */
   scrollTo(w) {
     const vp = this.grid.parentElement;
     if (!vp || !w) return;
     const vw = vp.clientWidth;
-    const right = w.el.offsetLeft + w.el.offsetWidth;
-    const pad = vw * 0.05;
-    const x = Math.max(0, right - vw + pad);
+    const x = scrollXToReveal({
+      viewportWidth: vw,
+      left: this.grid.offsetLeft + w.el.offsetLeft,
+      width: w.el.offsetWidth,
+      current: this.scrollX || 0,
+      leftMargin: this.grid.offsetLeft,
+      rightMargin: vw * 0.05,
+    });
+    this.scrollX = x;
     this.grid.style.transform = x ? `translateX(${-x}px)` : '';
   }
 
   /** Back to the start: the first column in view, nothing focused. */
   reset() {
+    this.scrollX = 0;
     this.grid.style.transform = '';
   }
 

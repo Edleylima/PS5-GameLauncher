@@ -27,6 +27,19 @@ export function h(tag, props = {}, ...children) {
 }
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/**
+ * Horizontal scroll offset that brings an item fully into a viewport, keeping
+ * the current offset when it already fits. left/right are in the unscrolled
+ * content's coordinates (including any content inset); the margins keep the
+ * item clear of the screen edges (TV overscan).
+ */
+export function scrollXToReveal({ viewportWidth, left, width, current = 0, leftMargin = 0, rightMargin = 0 }) {
+  let x = Math.max(0, current || 0);
+  if (left + width - x > viewportWidth - rightMargin) x = left + width - viewportWidth + rightMargin;
+  if (left - x < leftMargin) x = left - leftMargin;
+  return Math.max(0, x);
+}
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 

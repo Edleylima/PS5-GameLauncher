@@ -3,7 +3,7 @@
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api } from '../state.js';
+import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api, HOME_TABS, adjacentHomeTab } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
@@ -140,7 +140,7 @@ export class HomeView {
     // the selection moves), and the two cross-fade (see home.css).
     const tab = (id, name) =>
       h('button', { class: 'tb-tab fx', dataset: { tab: id }, 'aria-label': name }, h('span', { class: 'tb-tab-name', text: name }), h('span', { class: 'tb-tab-name sel', text: name, 'aria-hidden': 'true' }));
-    this.tabs = [tab('game', t('Games')), tab('apps', t('Apps')), tab('media', t('Media'))];
+    this.tabs = HOME_TABS.map((id) => tab(id, t({ game: 'Games', apps: 'Apps', media: 'Media' }[id])));
     const fn = (cls, ic, title) => h('button', { class: `tb-icon fx ${cls}`, html: icon(ic), title: t(title) });
     this.searchBtn = fn('', 'tbSearch', 'Search');
     this.settingsBtn = fn('', 'tbSettings', 'Settings');
@@ -777,8 +777,12 @@ export class HomeView {
     }
     // Not while Games / Media itself has the focus: there ✕ chooses one (PS5).
     if ((action === 'l1' || action === 'r1') && this.zone === 'top' && this.topItems[this.topNav.index]?.dataset.tab) return true;
-    if (action === 'l1') return this.switchTab('game'), true;
-    if (action === 'r1') return this.switchTab('media'), true;
+    if (action === 'l1' || action === 'r1') {
+      const next = adjacentHomeTab(this.tab, action === 'l1' ? -1 : 1);
+      if (next === this.tab) sfx.bump();
+      else this.switchTab(next);
+      return true;
+    }
     if (action === 'search') return this.router.openSearch(), true;
 
     switch (this.zone) {

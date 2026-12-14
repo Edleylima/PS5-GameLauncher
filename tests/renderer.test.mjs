@@ -351,6 +351,36 @@ test('automatic effect follows the selected game (appid, then exact name)', asyn
   assert.equal(normalizeGameName('  Marvel’s Spider-Man:  Remastered '), 'marvel s spider man remastered');
 });
 
+test('L1/R1 step through Games, Apps, Media one tab at a time', async () => {
+  const { HOME_TABS, adjacentHomeTab } = await import('../renderer/js/state.js');
+  assert.deepEqual(HOME_TABS, ['game', 'apps', 'media']);
+  // R1 from Games lands on Apps, not Media; L1 walks back the same way.
+  assert.equal(adjacentHomeTab('game', 1), 'apps');
+  assert.equal(adjacentHomeTab('apps', 1), 'media');
+  assert.equal(adjacentHomeTab('media', -1), 'apps');
+  assert.equal(adjacentHomeTab('apps', -1), 'game');
+  // The ends stop instead of wrapping.
+  assert.equal(adjacentHomeTab('game', -1), 'game');
+  assert.equal(adjacentHomeTab('media', 1), 'media');
+});
+
+test('explore widgets scroll fully into view, last column included', async () => {
+  const { scrollXToReveal } = await import('../renderer/js/util.js');
+  // The real geometry, in rem: 192-wide stage, grid inset 17.4, columns
+  // 50.4 wide with 2.4 gaps. The last column starts at 175.8 and ends at
+  // 226.2, so it needs a 43.8 scroll to end 9.6 (5% overscan) from the edge.
+  const col = (i, current = 0) =>
+    scrollXToReveal({ viewportWidth: 192, left: 17.4 + i * 52.8, width: 50.4, current, leftMargin: 17.4, rightMargin: 192 * 0.05 });
+  assert.equal(col(0), 0);
+  assert.equal(col(1), 0);
+  assert.equal(col(2), 0);
+  assert.ok(Math.abs(col(3) - 43.8) < 1e-9, col(3));
+  // Coming back left: columns already fully visible keep the scroll, the
+  // first column returns to the start.
+  assert.ok(Math.abs(col(2, 43.8) - 43.8) < 1e-9);
+  assert.equal(col(0, 43.8), 0);
+});
+
 test('theme icons and background motion defaults', async () => {
   const { readFile } = await import('node:fs/promises');
   const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));

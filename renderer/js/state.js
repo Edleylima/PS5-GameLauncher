@@ -246,6 +246,14 @@ export function homeGames(category) {
   return sortGames(list, state.settings.homeSort || 'recent').slice(0, state.settings.homeCount || 12);
 }
 
+/** Home's tabs in order; L1 / R1 step one at a time and stop at the ends. */
+export const HOME_TABS = ['game', 'apps', 'media'];
+export function adjacentHomeTab(tab, dir) {
+  const i = HOME_TABS.indexOf(tab);
+  if (i < 0) return HOME_TABS[0];
+  return HOME_TABS[Math.max(0, Math.min(HOME_TABS.length - 1, i + (dir < 0 ? -1 : 1)))];
+}
+
 export function findGame(id) {
   return state.games.find((g) => g.id === id);
 }
