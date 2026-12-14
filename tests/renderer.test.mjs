@@ -251,3 +251,40 @@ test('home can show uninstalled games and batch shortcuts live in Apps', async (
   state.settings.homeUninstalled = false;
   assert.deepEqual(homeGames('game').map((g) => g.id), ['installed']);
 });
+
+test('favorites come first on Home, then recently played', async () => {
+  const { state, homeGames, sortGames } = await import('../renderer/js/state.js');
+  const games = [
+    { id: 'recent', name: 'Recent', category: 'game', installed: true, lastPlayed: 100 },
+    { id: 'fav-old', name: 'Favorite Old', category: 'game', installed: true, favorite: true, lastPlayed: 10 },
+    { id: 'fav-new', name: 'Favorite New', category: 'game', installed: true, favorite: true, lastPlayed: 50 },
+    { id: 'plain', name: 'Plain', category: 'game', installed: true, lastPlayed: 90 },
+  ];
+  assert.deepEqual(sortGames(games, 'favorites').map((g) => g.id), ['fav-new', 'fav-old', 'recent', 'plain']);
+  state.games = games;
+  state.settings = { homeSort: 'favorites', homeCount: 3, homeUninstalled: false };
+  assert.deepEqual(homeGames('game').map((g) => g.id), ['fav-new', 'fav-old', 'recent']);
+});
+
+test('close-unused-stores keeps the game store, local shortcuts keep Steam and EA', async () => {
+  const { storesToKeepForGame, downloadProtectedStores } = await import('../renderer/js/ui/gameactions.js');
+  assert.deepEqual(storesToKeepForGame({ source: 'steam' }), ['steam']);
+  assert.deepEqual(storesToKeepForGame({ source: 'epic' }), ['epic']);
+  assert.deepEqual(storesToKeepForGame({ source: 'ubisoft' }), ['ubisoft']);
+  assert.deepEqual(storesToKeepForGame({ source: 'ea' }), ['ea']);
+  assert.deepEqual(storesToKeepForGame({ source: 'xbox' }), ['ea']);
+  // The FC 26 .bat (folder shortcut that starts the EA App) and any other
+  // local/unknown entry: Steam and EA stay, Epic and Ubisoft can close.
+  assert.deepEqual(storesToKeepForGame({ source: 'folder', launch: { type: 'shell', target: 'C:\\Atalhos\\Abrir FC26 com Mod.bat' } }), ['steam', 'ea']);
+  assert.deepEqual(storesToKeepForGame({ source: 'manual', launch: { type: 'exe', target: 'D:\\Jogos\\game.exe' } }), ['steam', 'ea']);
+  assert.deepEqual(storesToKeepForGame(null), ['steam', 'ea']);
+  // Only downloads known to be active protect their store.
+  assert.deepEqual(downloadProtectedStores([
+    { source: 'epic', status: 'downloading' },
+    { status: 'queued' },
+    { source: 'epic', status: 'paused' },
+    { status: 'available' },
+    { status: 'error' },
+  ]).sort(), ['epic', 'steam']);
+  assert.deepEqual(downloadProtectedStores([]), []);
+});

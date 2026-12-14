@@ -16,6 +16,39 @@ import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, dr
 let launching = false;
 let continuing = false;
 
+/**
+ * Stores that must stay open for this game (the optional close-unused-stores
+ * setting). A known store game keeps only its own store. Anything local or
+ * unknown (a .bat like the FC 26 + EA App shortcut, a folder/manual game, an
+ * emulator) keeps Steam and the EA App, because a shortcut can depend on
+ * either and there is no reliable way to know; Epic and Ubisoft Connect
+ * still close. Xbox keeps the EA App too (EA Play titles can need it).
+ */
+export function storesToKeepForGame(game) {
+  const target = String((game && game.launch && game.launch.target) || '');
+  if (game && (game.source === 'steam' || /^steam:/i.test(target))) return ['steam'];
+  if (game && (game.source === 'epic' || /^com\.epicgames\.launcher:/i.test(target))) return ['epic'];
+  if (game && game.source === 'ubisoft') return ['ubisoft'];
+  if (game && game.source === 'ea') return ['ea'];
+  if (game && game.source === 'xbox') return ['ea'];
+  return ['steam', 'ea'];
+}
+
+/**
+ * Stores with a download the launcher knows is active (Steam/Epic state).
+ * Paused, waiting and failed downloads do not block closing. Ubisoft/EA
+ * downloads are not observable here; the setting's description says so.
+ */
+export function downloadProtectedStores(items) {
+  const active = new Set(['starting', 'queued', 'downloading', 'installing']);
+  const keep = new Set();
+  for (const d of items || []) {
+    if (!d || !active.has(d.status)) continue;
+    keep.add(d.source === 'epic' ? 'epic' : 'steam');
+  }
+  return [...keep];
+}
+
 const reduced = () => document.body.classList.contains('reduce-motion');
 
 /** The launch screen's art: the game's background (unless the ripple draws it), a shade, its logo (or name). */
@@ -462,6 +495,12 @@ ${t('You’ll lose any unsaved progress.')}`,
   try {
     await sleep(650);
     const result = await api.launch(game.id);
+    // Optional, off by default: once the game is starting, close the other
+    // store apps in the background (never awaited, so launching never waits
+    // on it and nothing polls afterwards).
+    if (state.settings.closeUnusedStoresOnLaunch === true && !(result && typeof result.continued === 'boolean')) {
+      api.closeUnusedStores(storesToKeepForGame(game), downloadProtectedStores(state.downloads.items)).catch(() => {});
+    }
     // The monitor can find an already-running game during the ripple. In
     // that case the host switches to it and never sends game:started.
     if (result && typeof result.continued === 'boolean') {

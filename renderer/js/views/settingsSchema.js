@@ -1068,6 +1068,7 @@ export function buildSchema(router) {
               label: 'Order',
               options: [
                 { value: 'recent', label: 'Recently Played' },
+                { value: 'favorites', label: 'Favorites First' },
                 { value: 'added', label: 'Recently Added' },
                 { value: 'name', label: 'Alphabetical' },
                 { value: 'playtime', label: 'Most Played' },
@@ -1075,6 +1076,7 @@ export function buildSchema(router) {
             },
             onOff('homeUninstalled', 'Show Games That Aren’t Installed on Home', 'Games you own but haven’t installed can appear in the Home carousel, with a download badge. The order and number of games above still apply.'),
             onOff('homeStore', 'Show Steam Store', 'A Steam Store tile next to Explore, as the PS5 has PlayStation Store. Pictures in the store are streamed from Steam, not saved.'),
+            onOff('homeEpicStore', 'Show Epic Games Store', 'An Epic Games Store tile next to the Steam Store. It loads only when opened; nothing runs in the background.'),
           ],
         },
         {
@@ -1393,6 +1395,7 @@ export function buildSchema(router) {
               ],
             },
             onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
+            onOff('closeUnusedStoresOnLaunch', 'Close Unused Stores When a Game Starts', 'After a game starts, close the other store apps to free memory and processor. The game’s own store stays open. Known Steam and Epic downloads are protected; downloads inside Ubisoft Connect or the EA App cannot be detected, so leave this off while they are downloading. Local shortcuts keep Steam and the EA App open, because a shortcut may depend on them.'),
             onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
             { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
           ],

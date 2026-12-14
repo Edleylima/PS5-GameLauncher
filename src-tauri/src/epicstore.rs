@@ -1,0 +1,504 @@
+//! The Epic Games Store screen's data (renderer/js/views/store.js), from
+//! Epic's public store GraphQL endpoint and free-games promotions feed: no
+//! key, no sign-in. Prices and text are requested for Brazil / pt-BR.
+//!
+//! CPU is the priority on the target PC (Xeon E3-1220 v2): nothing here runs
+//! in the background or polls. A request happens only when the store screen
+//! is opened, a tab is first shown, or a search is typed; answers are cached
+//! in memory for ten minutes in a small bounded cache, lists are capped at
+//! 24 items, and pictures are streamed by the page from Epic's CDN at tile
+//! size (never downloaded or saved here). Buying/claiming is Epic's: the
+//! page hands the game to the Epic Games Launcher.
+
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+const GRAPHQL: &str = "https://graphql.epicgames.com/graphql";
+const FREE_PROMOTIONS: &str =
+    "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=pt-BR&country=BR&allowCountries=BR";
+const TTL: Duration = Duration::from_secs(600);
+const CACHE_CAP: usize = 32;
+const MAX_ITEMS: u64 = 24;
+
+static CACHE: LazyLock<Mutex<HashMap<String, (Instant, Value)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Drop cached store responses when going into in-game sleep to free RAM.
+pub fn trim_cache() {
+    let mut c = CACHE.lock().unwrap();
+    c.clear();
+    c.shrink_to_fit();
+}
+
+fn cached(key: &str) -> Option<Value> {
+    let now = Instant::now();
+    CACHE.lock().unwrap().get(key).filter(|(exp, _)| *exp > now).map(|(_, v)| v.clone())
+}
+
+fn store_cache(key: String, value: Value) {
+    let now = Instant::now();
+    let mut c = CACHE.lock().unwrap();
+    if c.len() >= CACHE_CAP {
+        c.retain(|_, (exp, _)| *exp > now);
+        while c.len() >= CACHE_CAP {
+            let Some(oldest) = c.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) else { break };
+            c.remove(&oldest);
+        }
+    }
+    c.insert(key, (now + TTL, value));
+}
+
+// One compact field set for every list/search answer: only what a tile and
+// the top of a game's page show. No screenshots, editions or long text in
+// lists, so parsing stays cheap on a weak CPU.
+const ELEMENT_FIELDS: &str = "
+  title id namespace description effectiveDate offerType status
+  keyImages { type url }
+  seller { name }
+  productSlug urlSlug
+  catalogNs { mappings { pageSlug pageType } }
+  offerMappings { pageSlug pageType }
+  price(country: $country) { totalPrice {
+    discountPrice originalPrice currencyCode
+    fmtPrice { originalPrice discountPrice }
+  } }
+  promotions {
+    promotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } }
+    upcomingPromotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } }
+  }
+  categories { path }
+  tags { id name groupName }
+";
+
+fn search_query() -> String {
+    format!(
+        "query($country:String!,$locale:String!,$keywords:String,$count:Int,$start:Int,$onSale:Boolean,$sortBy:String,$sortDir:String) {{\
+           Catalog {{ searchStore(country:$country,locale:$locale,keywords:$keywords,count:$count,start:$start,onSale:$onSale,sortBy:$sortBy,sortDir:$sortDir,category:\"games/edition/base|bundles/games|games/edition\") {{\
+             paging {{ total count }} elements {{ {ELEMENT_FIELDS} }} }} }} }}"
+    )
+}
+
+const OFFER_QUERY: &str = "
+query($namespace:String!,$id:String!,$locale:String,$country:String!) {
+  Catalog { catalogOffer(namespace:$namespace,id:$id,locale:$locale) {
+    title id namespace description longDescription effectiveDate offerType status
+    keyImages { type url }
+    seller { name }
+    productSlug urlSlug
+    catalogNs { mappings { pageSlug pageType } }
+    offerMappings { pageSlug pageType }
+    price(country:$country) { totalPrice {
+      discountPrice originalPrice currencyCode
+      fmtPrice { originalPrice discountPrice }
+    } }
+    categories { path }
+    tags { id name groupName }
+    customAttributes { key value }
+  } }
+}";
+
+async fn post_graphql(body: Value) -> Result<Value, String> {
+    let res = crate::metadata::client()
+        .post(GRAPHQL)
+        .header("Origin", "https://store.epicgames.com")
+        .header("Referer", "https://store.epicgames.com/pt-BR/")
+        .timeout(Duration::from_secs(15))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Epic answered {}", res.status().as_u16()));
+    }
+    let v = res.json::<Value>().await.map_err(|e| e.to_string())?;
+    if v["data"].is_null() {
+        let msg = v["errors"][0]["message"].as_str().unwrap_or("Epic returned no data");
+        return Err(msg.to_string());
+    }
+    Ok(v)
+}
+
+async fn get_json(url: &str) -> Result<Value, String> {
+    let res = crate::metadata::client().get(url).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Epic answered {}", res.status().as_u16()));
+    }
+    res.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v[k].as_str().filter(|s| !s.is_empty())
+}
+
+/// The store page slug: product-home mapping first, then the product slug.
+fn slug_of(item: &Value) -> Option<String> {
+    let mapping = |v: &Value| {
+        v.as_array().into_iter().flatten().find_map(|m| {
+            let slug = str_of(m, "pageSlug")?;
+            (m["pageType"].as_str().map_or(true, |t| t == "productHome")).then(|| slug.to_string())
+        })
+    };
+    let clean = |s: &str| {
+        let s = s.trim().trim_matches('/').trim_end_matches("/home");
+        (!s.is_empty() && s != "[]").then(|| s.to_string())
+    };
+    mapping(&item["offerMappings"])
+        .or_else(|| mapping(&item["catalogNs"]["mappings"]))
+        .and_then(|s| clean(&s))
+        .or_else(|| str_of(item, "productSlug").and_then(clean))
+        .or_else(|| str_of(item, "urlSlug").and_then(clean))
+}
+
+// Adult/sexual store content is hidden in this custom build (living-room
+// TV), as in steamstore.rs. Epic exposes no Steam-style content descriptors
+// in this feed, so the signals are tags, category paths and unmistakable
+// title/description words. Best-effort, not a guarantee: an item Epic does
+// not tag can slip through.
+const ADULT_TERMS: [&str; 10] = [
+    "hentai", "porn", "nsfw", "xxx", "adult only", "sexual content", "nudity", "erotic", "sex game", "adult game",
+];
+
+fn adult_item(item: &Value) -> bool {
+    let has_term = |text: &str| {
+        let lower = text.to_lowercase();
+        ADULT_TERMS.iter().any(|term| lower.contains(term))
+    };
+    if str_of(item, "title").is_some_and(has_term) {
+        return true;
+    }
+    let tagged = item["tags"].as_array().into_iter().flatten().any(|tag| {
+        [tag["name"].as_str(), tag["groupName"].as_str()].into_iter().flatten().any(has_term)
+    });
+    let categorized = item["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|c| c["path"].as_str().is_some_and(|p| has_term(&p.replace(['/', '-'], " "))));
+    tagged || categorized
+}
+
+/// Epic's CDN can resize; ask for tile/hero sizes instead of originals so
+/// decoding stays cheap. URLs that already carry a query are left alone.
+fn resized(url: &str, w: u32, h: u32) -> String {
+    if url.contains('?') {
+        url.to_string()
+    } else {
+        format!("{url}?h={h}&resize=1&w={w}")
+    }
+}
+
+fn image_of(item: &Value, types: &[&str]) -> Option<String> {
+    let images = item["keyImages"].as_array()?;
+    for wanted in types {
+        if let Some(url) = images.iter().find(|i| i["type"] == *wanted).and_then(|i| str_of(i, "url")) {
+            return Some(url.to_string());
+        }
+    }
+    images.iter().find_map(|i| str_of(i, "url").map(str::to_string))
+}
+
+fn price_of(item: &Value) -> Value {
+    let total = &item["price"]["totalPrice"];
+    let discount = total["discountPrice"].as_i64();
+    let original = total["originalPrice"].as_i64();
+    let fmt = &total["fmtPrice"];
+    match (discount, original) {
+        (Some(0), _) => json!({ "free": true }),
+        (Some(d), Some(o)) if o > 0 => {
+            let pct = if o > d { ((o - d) * 100 + o / 2) / o } else { 0 };
+            json!({
+                "final": str_of(fmt, "discountPrice"),
+                "original": if pct > 0 { str_of(fmt, "originalPrice") } else { None },
+                "discount": pct,
+            })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// Whether a promotions block has a currently-running 100%-off offer
+/// (discountPercentage is the share of the price still paid: 0 = free).
+fn free_now(item: &Value) -> bool {
+    item["promotions"]["promotionalOffers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["promotionalOffers"].as_array().into_iter().flatten())
+        .any(|offer| offer["discountSetting"]["discountPercentage"].as_i64() == Some(0))
+}
+
+/// An item in the same shape the Steam store page uses (views/store.js), so
+/// both stores share one UI. `appid` carries the Epic slug.
+fn slim(item: &Value) -> Option<Value> {
+    if adult_item(item) {
+        return None;
+    }
+    let name = str_of(item, "title")?;
+    let slug = slug_of(item)?;
+    let tall = image_of(item, &["OfferImageTall", "DieselStoreFrontTall", "CodeRedemption_340x440", "Thumbnail"]);
+    let wide = image_of(item, &["OfferImageWide", "DieselStoreFrontWide", "VaultClosed", "Thumbnail"]);
+    let logo = image_of(item, &["ProductLogo", "FranchiseLogo"]);
+    let header = wide.as_deref().map(|u| resized(u, 616, 353));
+    let released = str_of(item, "effectiveDate").and_then(crate::metadata::parse_date_ms);
+    Some(json!({
+        "appid": slug,
+        "store": "epic",
+        "epicId": item["id"],
+        "epicNamespace": item["namespace"],
+        "name": name,
+        "type": 0,
+        "price": price_of(item),
+        "comingSoon": released.is_some_and(|d| d > chrono_now_ms()),
+        "released": released,
+        "releaseText": Value::Null,
+        "releaseShow": Value::Null,
+        "review": Value::Null,
+        "short": item["description"].as_str().unwrap_or(""),
+        "developer": item["seller"]["name"].as_str().unwrap_or(""),
+        "publisher": "",
+        "tags": [],
+        "rating": Value::Null,
+        "windows": true,
+        "freeNow": free_now(item),
+        "art": {
+            "capsule": tall.as_deref().map(|u| resized(u, 300, 400)).or_else(|| header.clone()),
+            "capsule2x": Value::Null,
+            "hasCapsule": tall.is_some(),
+            "header": header,
+            "main": wide.as_deref().map(|u| resized(u, 616, 353)),
+            "hero": wide.as_deref().map(|u| resized(u, 1280, 720)),
+            "hero2x": Value::Null,
+            "hasHero": wide.is_some(),
+            "logo": logo.as_deref().map(|u| resized(u, 600, 300)),
+            "background": wide.as_deref().map(|u| resized(u, 1280, 720)),
+        },
+        "screenshots": [],
+        "editions": [],
+    }))
+}
+
+fn chrono_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn slim_list(items: Option<&Vec<Value>>) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(slim)
+        .filter(|item| seen.insert(item["appid"].as_str().unwrap_or("").to_string()))
+        .collect()
+}
+
+async fn search_store(variables: Value) -> Result<Value, String> {
+    let body = json!({ "query": search_query(), "variables": variables });
+    let j = post_graphql(body).await?;
+    let store = &j["data"]["Catalog"]["searchStore"];
+    Ok(json!({
+        "total": store["paging"]["total"].as_u64().unwrap_or(0),
+        "items": slim_list(store["elements"].as_array()),
+    }))
+}
+
+async fn free_games() -> Result<Value, String> {
+    let j = get_json(FREE_PROMOTIONS).await?;
+    let elements = j["data"]["Catalog"]["searchStore"]["elements"].as_array();
+    // Only offers that are free right now (the feed also carries ordinary
+    // sales and upcoming promotions, which do not belong in this row).
+    let current: Vec<Value> = elements
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            free_now(item)
+                || (item["price"]["totalPrice"]["discountPrice"].as_i64() == Some(0)
+                    && item["categories"].as_array().into_iter().flatten().any(|c| c["path"] == "freegames"))
+        })
+        .cloned()
+        .collect();
+    let items = slim_list(Some(&current));
+    Ok(json!({ "total": items.len(), "items": items }))
+}
+
+/// One store list. `kind`: featured | free | deals | new | browse | search.
+/// Everything is capped and cached; nothing here is called on a timer.
+pub async fn query(q: &Value) -> Result<Value, String> {
+    let kind = q["kind"].as_str().unwrap_or("browse");
+    let start = q["start"].as_u64().unwrap_or(0).min(600);
+    let count = q["count"].as_u64().unwrap_or(MAX_ITEMS).clamp(1, MAX_ITEMS);
+    let keywords = q["keywords"].as_str().unwrap_or("").trim().chars().take(80).collect::<String>();
+    let sort = q["sort"].as_str().unwrap_or("newest");
+    let price = q["price"].as_str().unwrap_or("all");
+    let key = format!("{kind}|{start}|{count}|{keywords}|{sort}|{price}");
+    if let Some(hit) = cached(&key) {
+        return Ok(hit);
+    }
+
+    let base = |extra: Value| {
+        let mut vars = json!({
+            "country": "BR",
+            "locale": "pt-BR",
+            "count": count,
+            "start": start,
+        });
+        if let (Some(vars), Some(extra)) = (vars.as_object_mut(), extra.as_object()) {
+            vars.extend(extra.clone());
+        }
+        vars
+    };
+
+    let result = match kind {
+        "free" => free_games().await?,
+        "featured" => {
+            // The free games of the week, topped up with current deals.
+            // Two small requests, only when the store is opened.
+            let mut items = free_games().await.map(|r| r["items"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
+            if items.len() < 6 {
+                let deals = search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC" }))).await?;
+                for item in deals["items"].as_array().into_iter().flatten() {
+                    if !items.iter().any(|i| i["appid"] == item["appid"]) {
+                        items.push(item.clone());
+                    }
+                }
+            }
+            items.truncate(12);
+            json!({ "total": items.len(), "items": items })
+        }
+        "deals" => search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC" }))).await?,
+        "new" => search_store(base(json!({ "sortBy": "releaseDate", "sortDir": "DESC" }))).await?,
+        "search" => {
+            if keywords.is_empty() {
+                json!({ "total": 0, "items": [] })
+            } else {
+                search_store(base(json!({ "keywords": keywords, "count": count.min(20) }))).await?
+            }
+        }
+        _ => {
+            // Browse: newest / name / deals / free, from the filter panel.
+            let (sort_by, sort_dir, on_sale) = match (sort, price) {
+                ("name", _) => ("title", "ASC", price == "sale"),
+                ("deals", _) | (_, "sale") => ("effectiveDate", "DESC", true),
+                _ => ("releaseDate", "DESC", false),
+            };
+            if price == "free" {
+                free_games().await?
+            } else if on_sale {
+                search_store(base(json!({ "sortBy": sort_by, "sortDir": sort_dir, "onSale": true }))).await?
+            } else {
+                search_store(base(json!({ "sortBy": sort_by, "sortDir": sort_dir }))).await?
+            }
+        }
+    };
+    store_cache(key, result.clone());
+    Ok(result)
+}
+
+/// A game's page details by catalog namespace + offer id (from its tile).
+/// The tile already carries art and price; this adds the long description
+/// and seller. Any failure leaves the page with the tile's data.
+pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
+    if namespace.is_empty() || id.is_empty() {
+        return Err("Not an Epic offer.".into());
+    }
+    let key = format!("app|{namespace}|{id}");
+    if let Some(hit) = cached(&key) {
+        return Ok(hit);
+    }
+    let body = json!({
+        "query": OFFER_QUERY,
+        "variables": { "namespace": namespace, "id": id, "locale": "pt-BR", "country": "BR" },
+    });
+    let j = post_graphql(body).await?;
+    let offer = &j["data"]["Catalog"]["catalogOffer"];
+    if !offer.is_object() || adult_item(offer) {
+        return Err("This game is hidden by the adult-content filter.".into());
+    }
+    let about = str_of(offer, "longDescription").or_else(|| str_of(offer, "description"));
+    let result = json!({
+        "item": slim(offer),
+        "name": offer["title"],
+        "free": price_of(offer)["free"] == true,
+        "about": about,
+        "short": offer["description"],
+        "developers": [offer["seller"]["name"].clone()],
+        "publishers": [],
+        "genres": offer["tags"].as_array().map(|tags| {
+            tags.iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>().join(", ")
+        }).unwrap_or_default(),
+        "released": str_of(offer, "effectiveDate").map(|d| d.chars().take(10).collect::<String>()),
+        "comingSoon": false,
+        "dlc": [],
+        "editions": [],
+    });
+    store_cache(key, result.clone());
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer() -> Value {
+        json!({
+            "title": "Example Game",
+            "id": "offer-id",
+            "namespace": "ns",
+            "description": "A game.",
+            "effectiveDate": "2026-01-02T00:00:00.000Z",
+            "keyImages": [
+                { "type": "OfferImageTall", "url": "https://cdn1.epicgames.com/tall.jpg" },
+                { "type": "OfferImageWide", "url": "https://cdn1.epicgames.com/wide.jpg" }
+            ],
+            "seller": { "name": "Studio" },
+            "productSlug": "example-game/home",
+            "catalogNs": { "mappings": [{ "pageSlug": "example-game", "pageType": "productHome" }] },
+            "offerMappings": [],
+            "price": { "totalPrice": {
+                "discountPrice": 2999, "originalPrice": 5999, "currencyCode": "BRL",
+                "fmtPrice": { "originalPrice": "R$ 59,99", "discountPrice": "R$ 29,99" }
+            } },
+            "categories": [{ "path": "games" }],
+            "tags": [{ "id": "1", "name": "Action", "groupName": "genre" }]
+        })
+    }
+
+    #[test]
+    fn slim_maps_an_epic_offer_to_the_store_tile_shape() {
+        let item = slim(&offer()).expect("item");
+        assert_eq!(item["appid"], "example-game");
+        assert_eq!(item["store"], "epic");
+        assert_eq!(item["price"]["final"], "R$ 29,99");
+        assert_eq!(item["price"]["discount"], 50);
+        assert!(item["art"]["capsule"].as_str().unwrap().contains("w=300"));
+        assert!(item["art"]["hero"].as_str().unwrap().contains("w=1280"));
+    }
+
+    #[test]
+    fn adult_epic_items_are_filtered() {
+        let mut tagged = offer();
+        tagged["tags"] = json!([{ "id": "2", "name": "Sexual Content", "groupName": "feature" }]);
+        assert!(slim(&tagged).is_none());
+        let mut titled = offer();
+        titled["title"] = json!("Hentai Puzzle");
+        assert!(slim(&titled).is_none());
+        assert!(slim(&offer()).is_some());
+    }
+
+    #[test]
+    fn free_promotions_are_detected() {
+        let mut item = offer();
+        item["promotions"] = json!({
+            "promotionalOffers": [{ "promotionalOffers": [{ "discountSetting": { "discountPercentage": 0 } }] }],
+            "upcomingPromotionalOffers": []
+        });
+        assert!(free_now(&item));
+        assert!(!free_now(&offer()));
+    }
+}

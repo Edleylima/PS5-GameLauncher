@@ -86,6 +86,8 @@
   "language": "auto",
   "epicOwned": true,
   "homeStore": true,
+  "homeEpicStore": true,
+  "closeUnusedStoresOnLaunch": false,
   "profileName": "Player",
   "avatar": 0,
   "avatarImage": null,

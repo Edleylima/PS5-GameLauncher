@@ -1092,6 +1092,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "store:search" => crate::steamstore::search(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "store:tags" => crate::steamstore::tags(&s_or_empty(&arg(&args, 0))).await,
         "store:app" => crate::steamstore::app(&crate::util::js_str(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "epicstore:query" => crate::epicstore::query(&arg(&args, 0)).await,
+        "epicstore:app" => crate::epicstore::app(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "cache:size" => Ok(json!(library::cache_size(&app).await)),
         "app:dataDir" => Ok(json!(l.dirs.data.to_string_lossy())),
         "app:openExternal" => {
@@ -1173,6 +1175,18 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(json!({ "fullscreen": w.is_fullscreen().unwrap_or(false) }))
         }
         "stores:close" => Ok(crate::stores::close_stores().await),
+        "stores:closeUnused" => {
+            // Keep-lists from the renderer: the launched game's store, then
+            // stores with a known active download. Names are validated in
+            // stores.rs; anything else is ignored there.
+            let mut keep: Vec<String> = Vec::new();
+            for list in [arg(&args, 0), arg(&args, 1)] {
+                if let Some(names) = list.as_array() {
+                    keep.extend(names.iter().filter_map(|n| n.as_str().map(str::to_string)));
+                }
+            }
+            Ok(crate::stores::close_stores_except(&keep).await)
+        }
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {

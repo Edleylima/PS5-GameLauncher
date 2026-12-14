@@ -366,6 +366,8 @@ async function main() {
   router.register(new GalleryView(router));
   router.register(new StoreView(router));
   router.register(new StoreAppView(router));
+  router.register(new StoreView(router, 'epic'));
+  router.register(new StoreAppView(router, 'epic'));
   // A Steam game's page in the store (Options › View in Steam Store).
   on('open-store', (p) => p && p.appid && router.open('storeapp', { appid: String(p.appid) }));
   quick = new QuickMenu(router);

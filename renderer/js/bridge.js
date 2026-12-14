@@ -159,6 +159,8 @@
     storeSearch: 'store:search',
     storeTags: 'store:tags',
     storeApp: 'store:app',
+    epicStoreQuery: 'epicstore:query',
+    epicStoreApp: 'epicstore:app',
 
     updateState: 'update:state',
     updateCheck: 'update:check',
@@ -234,6 +236,7 @@
     perfHitch: 'perf:hitch',
     power: 'power:action',
     closeStores: 'stores:close',
+    closeUnusedStores: 'stores:closeUnused',
     debugRecord: 'debug:record',
     debugReport: 'debug:report',
     debugState: 'debug:state',

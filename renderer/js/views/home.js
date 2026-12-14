@@ -95,7 +95,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
+      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
@@ -240,6 +240,9 @@ export class HomeView {
       items.push({ type: 'explore', key: 'explore' });
       // The Steam Store next to it, where the PS5 has PlayStation Store (when Steam is here).
       if ((state.info.steam || state.games.some((g) => g.source === 'steam')) && s.homeStore !== false) items.push({ type: 'store', key: 'store' });
+      // The Epic store tile next to it. No featured art is fetched for it:
+      // the store loads only when opened, to keep Home light on the CPU.
+      if ((state.info.epic || state.games.some((g) => g.source === 'epic')) && s.homeEpicStore !== false) items.push({ type: 'epicstore', key: 'epicstore' });
       if (!state.games.length) items.push({ type: 'add', key: 'add' });
       for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
     } else if (this.tab === 'apps') {
@@ -426,7 +429,7 @@ export class HomeView {
           ? it.game.name
           : it.type === 'nowplaying'
             ? appName(sys.media && sys.media.app)
-            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
+            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', epicstore: 'Epic Games Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
     }
     if (animate) replayClass(this.titleEl, 'swap');
   }
@@ -722,6 +725,9 @@ export class HomeView {
     else if (it.type === 'store') {
       sfx.select();
       this.router.open('store');
+    } else if (it.type === 'epicstore') {
+      sfx.select();
+      this.router.open('epicstore');
     } else if (it.type === 'media-empty') {
       sfx.select();
       this.router.open('library', { tab: 'media' });

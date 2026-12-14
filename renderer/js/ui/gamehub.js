@@ -194,7 +194,7 @@ export class HubPanel {
     }
     if (item.type === 'game') this.buildGame(item.game);
     else if (item.type === 'library') this.buildLibrary();
-    else if (item.type === 'store') this.buildStore();
+    else if (item.type === 'store' || item.type === 'epicstore') this.buildStore(item.type);
     else if (item.type === 'explore') this.buildExplore(animate);
     else if (item.type === 'media-empty') this.buildMediaEmpty();
     else if (item.type === 'nowplaying') this.buildNowPlaying();
@@ -357,12 +357,16 @@ export class HubPanel {
   }
 
   /** The Steam Store tile: what it is; ✕ or Down opens it (views/store.js). */
-  buildStore() {
+  buildStore(type = 'store') {
     this.actionDefs = [];
     this.cardDefs = [];
+    const epic = type === 'epicstore';
     this.main.append(
-      h('div', { class: 'hub-logo-wrap' }, h('div', { class: 'hub-title big', text: t('Steam Store') })),
-      h('div', { class: 'hub-desc', text: t('Find new games and deals on Steam. Buying happens in Steam; games you own and free games download from here.') })
+      h('div', { class: 'hub-logo-wrap' }, h('div', { class: 'hub-title big', text: t(epic ? 'Epic Games Store' : 'Steam Store') })),
+      h('div', {
+        class: 'hub-desc',
+        text: t(epic ? 'Free games, deals and new releases on Epic Games. Buying and claiming happen in the Epic Games Launcher.' : 'Find new games and deals on Steam. Buying happens in Steam; games you own and free games download from here.'),
+      })
     );
   }
 

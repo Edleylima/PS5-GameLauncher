@@ -47,6 +47,10 @@ const games = { include_games: true };
 
 const query = (q) => api.storeQuery(q, lang());
 
+/** Epic lists: one small request per row/grid page, only while the Epic
+ * store is open (epicstore.rs caches answers; nothing polls). */
+const epicQuery = (kind, extra = {}) => api.epicStoreQuery({ kind, start: 0, count: 18, ...extra });
+
 /** The genres Collections shows, by Steam tag id (their names come in the language). */
 const GENRES = [
   [19, 'Action'],
@@ -74,9 +78,18 @@ async function genreName(id, fallback) {
   return (await tagNames).get(id) || t(fallback);
 }
 
-/** The library's entry for a Steam game, if it's there (owned: installed or not). */
-export function ownedGame(appid) {
-  const id = String(appid);
+/** The library's entry for a store game, if it's there (owned: installed or not). */
+export function ownedGame(item) {
+  if (item && typeof item === 'object' && item.store === 'epic') {
+    const slug = String(item.appid || '');
+    const name = String(item.name || '').toLowerCase();
+    return (
+      state.games.find((g) => g.source === 'epic' && g.epicSlug && String(g.epicSlug) === slug) ||
+      state.games.find((g) => g.source === 'epic' && g.name.toLowerCase() === name) ||
+      null
+    );
+  }
+  const id = String((item && item.appid) || item);
   return state.games.find((g) => g.source === 'steam' && String(g.steamAppId) === id) || null;
 }
 
@@ -138,7 +151,7 @@ export function releaseLabel(item) {
 }
 
 export function priceHtml(item, { owned = true } = {}) {
-  const g = owned ? ownedGame(item.appid) : null;
+  const g = owned ? ownedGame(item) : null;
   if (g) return `<span class="sp-owned">${icon(isInstalled(g) ? 'check' : 'library')}${escapeHtml(t(isInstalled(g) ? 'Installed' : 'In Your Library'))}</span>`;
   const p = item.price;
   if ((!p || !p.final) && item.comingSoon) return `<span class="sp-soon">${escapeHtml(releaseLabel(item))}</span>`;
@@ -287,7 +300,7 @@ class StrandsPage {
         if (this.view.active && this.view.page === this && this.strands[this.r] === strand) this.focus(this.r, null, true);
         if (this.featured && strand === this.strands[0]) this.showPromo(strand.item);
       })
-      .catch((e) => strand.failed(t('Can’t reach the Steam Store: {e}', { e: errText(e) })));
+      .catch((e) => strand.failed(t(this.view.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: errText(e) })));
   }
 
   get item() {
@@ -337,7 +350,8 @@ class StrandsPage {
     const name = h('div', { class: 'sp-title', text: item.name });
     const logo = h('img', { class: 'sp-logo', alt: item.name, decoding: 'async', draggable: 'false' });
     logo.onerror = () => logo.replaceWith(name);
-    logo.src = item.art.logo;
+    if (item.art && item.art.logo) logo.src = item.art.logo;
+    else logo.replaceWith(name);
     const review = item.review && item.review.label ? `<span class="sp-review">${escapeHtml(item.review.label)}</span>` : '';
     const body = h(
       'div',
@@ -441,12 +455,12 @@ class GridPage {
     this.busy = true;
     const gen = this.gen;
     try {
-      const r = await this.load(this.items.length, 36);
+      const r = await this.load(this.items.length, this.view.provider === 'epic' ? 24 : 36);
       if (gen !== this.gen) return;
       if (first) this.grid.replaceChildren();
       // Up to 600 load here; the count shows everything Steam found.
       this.found = r.total || 0;
-      this.total = Math.min(r.total || 0, 600);
+      this.total = Math.min(r.total || 0, this.view.provider === 'epic' ? 240 : 600);
       const fresh = (r.items || []).filter((it) => !this.items.some((x) => x.appid === it.appid));
       const base = this.els.length;
       const els = fresh.map((it, k) => {
@@ -475,7 +489,7 @@ class GridPage {
     } catch (e) {
       if (gen !== this.gen) return;
       if (first) this.grid.replaceChildren();
-      this.note.textContent = t('Can’t reach the Steam Store: {e}', { e: errText(e) });
+      this.note.textContent = t(this.view.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: errText(e) });
     } finally {
       if (gen === this.gen) this.busy = false;
     }
@@ -591,6 +605,11 @@ const BROWSE_SORTS = [
   { value: 'trending', label: 'Trending' },
   { value: 'name', label: 'Name (A–Z)' },
 ];
+const EPIC_BROWSE_SORTS = [
+  { value: 'newest', label: 'New Releases' },
+  { value: 'deals', label: 'Special Offers' },
+  { value: 'name', label: 'Name (A–Z)' },
+];
 const BROWSE_PRICES = [
   { value: 'all', label: 'All' },
   { value: 'free', label: 'Free to Play' },
@@ -598,14 +617,15 @@ const BROWSE_PRICES = [
 ];
 
 export class StoreView {
-  constructor(router) {
+  constructor(router, provider = 'steam') {
     this.router = router;
-    this.name = 'store';
+    this.provider = provider;
+    this.name = provider === 'epic' ? 'epicstore' : 'store';
     this.usesHero = true;
     this.tab = 'latest';
     this.zone = 'page';
     this.pages = {};
-    this.browse = { sort: 'topSellers', price: 'all', tag: null };
+    this.browse = { sort: provider === 'epic' ? 'newest' : 'topSellers', price: 'all', tag: null };
     this.build();
     on('games', () => this.active && this.repaintPrices());
   }
@@ -649,7 +669,7 @@ export class StoreView {
     this.el = h(
       'section',
       { class: 'view store-view' },
-      h('header', { class: 'lib-header st-header' }, h('div', { class: 'lib-badge', html: icon('bag') }), h('div', { class: 'lib-title', text: t('Steam Store') })),
+      h('header', { class: 'lib-header st-header' }, h('div', { class: 'lib-badge', html: icon('bag') }), h('div', { class: 'lib-title', text: t(this.provider === 'epic' ? 'Epic Games Store' : 'Steam Store') })),
       h('nav', { class: 'lib-tabs st-tabs' }, ...this.tabEls),
       this.searchBtn,
       this.body,
@@ -673,6 +693,39 @@ export class StoreView {
   makePage(key) {
     if (this.pages[key]) return this.pages[key];
     let page;
+    if (this.provider === 'epic') {
+      // Same layout as Steam, fewer and smaller rows: each row is one
+      // cached request made only when this tab is first opened.
+      if (key === 'latest') {
+        page = new StrandsPage(this, { featured: true });
+        const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
+        page.fill(feat, epicQuery('featured', { count: 12 }));
+        for (const [title, kind] of [['Free Games', 'free'], ['Special Offers', 'deals'], ['New Releases', 'new']]) {
+          const strand = page.add(new Strand({ title: t(title) }));
+          page.fill(strand, epicQuery(kind));
+        }
+      } else if (key === 'collections') {
+        page = new StrandsPage(this);
+        for (const [title, kind] of [['Free Games', 'free'], ['Special Offers', 'deals'], ['New Releases', 'new']]) {
+          const strand = page.add(new Strand({ title: t(title) }));
+          page.fill(strand, epicQuery(kind));
+        }
+      } else if (key === 'deals') {
+        page = new GridPage(this, {
+          load: (start, count) => epicQuery('deals', { start, count }),
+          empty: 'No deals right now.',
+        });
+        page.reload();
+      } else {
+        page = new GridPage(this, {
+          load: (start, count) => epicQuery('browse', { start, count, sort: this.browse.sort, price: this.browse.price }),
+          filter: (anchor) => this.browseFilters(anchor),
+        });
+        page.reload();
+      }
+      this.pages[key] = page;
+      return page;
+    }
     if (key === 'latest') {
       page = new StrandsPage(this, { featured: true });
       const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
@@ -776,7 +829,7 @@ export class StoreView {
   openItem(item) {
     if (!item) return;
     sfx.select();
-    this.router.open('storeapp', { appid: item.appid, item });
+    this.router.open(this.provider === 'epic' ? 'epicstoreapp' : 'storeapp', { appid: item.appid, item });
   }
 
   itemOptions(item, anchor) {
@@ -787,7 +840,8 @@ export class StoreView {
   async browseFilters(anchor) {
     sfx.select();
     const page = this.pages.browse;
-    const tags = await Promise.all(GENRES.map(async ([id, fb]) => ({ value: id, label: await genreName(id, fb) })));
+    const sorts = this.provider === 'epic' ? EPIC_BROWSE_SORTS : BROWSE_SORTS;
+    const tags = this.provider === 'epic' ? [] : await Promise.all(GENRES.map(async ([id, fb]) => ({ value: id, label: await genreName(id, fb) })));
     const genres = [{ value: null, label: t('All Genres') }, ...tags];
     await filterPanel({
       anchor,
@@ -795,9 +849,9 @@ export class StoreView {
         {
           type: 'value',
           label: 'Sort by',
-          value: () => BROWSE_SORTS.find((s) => s.value === this.browse.sort).label,
+          value: () => (sorts.find((s) => s.value === this.browse.sort) || sorts[0]).label,
           run: async (el) => {
-            const c = await optionsMenu({ anchor: el, index: BROWSE_SORTS.findIndex((s) => s.value === this.browse.sort), items: BROWSE_SORTS.map((s) => ({ ...s, checked: s.value === this.browse.sort })) });
+            const c = await optionsMenu({ anchor: el, index: Math.max(0, sorts.findIndex((s) => s.value === this.browse.sort)), items: sorts.map((s) => ({ ...s, checked: s.value === this.browse.sort })) });
             if (c && c.value !== this.browse.sort) {
               this.browse.sort = c.value;
               page.reload();
@@ -806,7 +860,9 @@ export class StoreView {
         },
         { type: 'divider' },
         { type: 'header', label: 'Filters' },
-        {
+        ...(this.provider === 'epic'
+          ? []
+          : [{
           type: 'value',
           label: 'Genre',
           value: () => (this.browse.tag ? (genres.find((g) => g.value === this.browse.tag) || {}).label : ''),
@@ -817,7 +873,7 @@ export class StoreView {
               page.reload();
             }
           },
-        },
+        }]),
         {
           type: 'value',
           label: 'Price',
@@ -847,7 +903,7 @@ export class StoreView {
 
   openSearch() {
     sfx.select();
-    openStoreSearch(this.router);
+    openStoreSearch(this.router, this.provider);
   }
 
   handle(action) {
@@ -917,9 +973,10 @@ export class StoreView {
   }
 }
 
-/** Options on a store tile: its page, Steam's page, a download for owned and free games. */
+/** Options on a store tile: its page, the store's page, a download for owned games. */
 export function storeItemOptions(item, anchor) {
-  const g = ownedGame(item.appid);
+  const g = ownedGame(item);
+  const epic = item.store === 'epic';
   return optionsMenu({
     title: item.name,
     anchor,
@@ -927,8 +984,10 @@ export function storeItemOptions(item, anchor) {
     items: [
       g && isInstalled(g) ? { label: 'Play', icon: 'play', run: () => launchGame(g, { from: anchor }) } : null,
       g && !isInstalled(g) ? { label: 'Download', icon: 'download', run: () => startInstall(g) } : null,
-      !g && item.price && item.price.free ? { label: 'Download', icon: 'download', run: () => installFree(item) } : null,
-      { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${item.appid}`) },
+      !epic && !g && item.price && item.price.free ? { label: 'Download', icon: 'download', run: () => installFree(item) } : null,
+      epic
+        ? { label: 'View in Epic Games', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(item.appid)}`) }
+        : { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${item.appid}`) },
     ].filter(Boolean),
   });
 }
@@ -950,9 +1009,10 @@ const textHtml = (s) =>
     .join('');
 
 export class StoreAppView {
-  constructor(router) {
+  constructor(router, provider = 'steam') {
     this.router = router;
-    this.name = 'storeapp';
+    this.provider = provider;
+    this.name = provider === 'epic' ? 'epicstoreapp' : 'storeapp';
     this.usesHero = true;
     this.rows = [];
     this.r = 0;
@@ -986,13 +1046,16 @@ export class StoreAppView {
     this.render();
     const my = (this.gen = (this.gen || 0) + 1);
     try {
-      const d = await api.storeApp(this.appid, lang());
+      const d =
+        this.provider === 'epic'
+          ? await api.epicStoreApp((item && item.epicNamespace) || '', (item && item.epicId) || '')
+          : await api.storeApp(this.appid, lang());
       if (my !== this.gen || !this.active) return;
       this.details = d;
       if (d.item) this.item = d.item;
       if (!this.item) this.item = { appid: this.appid, name: d.name || '', art: {}, price: null };
       this.render();
-      if (Array.isArray(d.dlc) && d.dlc.length) {
+      if (this.provider !== 'epic' && Array.isArray(d.dlc) && d.dlc.length) {
         const r = await api.storeItems(d.dlc.slice(0, 24).map(String), lang()).catch(() => null);
         if (my !== this.gen || !this.active || !r || !r.items || !r.items.length) return;
         this.dlc = r.items;
@@ -1008,18 +1071,23 @@ export class StoreAppView {
   /** The CTA as the PS5's: Play / Download for what the library has, else Steam's. */
   primary() {
     const it = this.item;
-    const g = ownedGame(this.appid);
+    const g = ownedGame(it || this.appid);
     if (g && isInstalled(g)) return { label: 'Play', icon: 'play', run: (el) => launchGame(g, { from: el }) };
     if (g) return { label: 'Download', icon: 'download', run: () => startInstall(g) };
     const free = (it && it.price && it.price.free) || (this.details && this.details.free);
+    if (this.provider === 'epic') {
+      // Claiming/buying happens in the Epic Games Launcher.
+      return { label: free ? 'Get in Epic Games' : 'Buy in Epic Games', icon: 'external', withIcon: true, run: () => this.toStore() };
+    }
     if (free) return { label: 'Download', icon: 'download', run: () => installFree(it || { appid: this.appid, name: '' }) };
     const soon = (it && it.comingSoon) || (this.details && this.details.comingSoon);
-    return { label: soon ? 'View in Steam' : 'Buy in Steam', icon: 'steam', withIcon: true, run: () => this.toSteam() };
+    return { label: soon ? 'View in Steam' : 'Buy in Steam', icon: 'steam', withIcon: true, run: () => this.toStore() };
   }
 
-  toSteam() {
+  toStore() {
     sfx.select();
-    api.openExternal(`steam://store/${this.appid}`);
+    if (this.provider === 'epic') api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(this.appid)}`);
+    else api.openExternal(`steam://store/${this.appid}`);
   }
 
   renderTop() {
@@ -1082,7 +1150,7 @@ export class StoreAppView {
       h('div', { class: 'sa-price', html: priceHtml(it) }),
       h('div', { class: 'sa-actions' }, ...btns),
       it.short || d.short ? h('div', { class: 'sa-short', text: it.short || d.short }) : null,
-      this.error ? h('div', { class: 'sa-error', text: t('Can’t reach the Steam Store: {e}', { e: this.error }) }) : null
+      this.error ? h('div', { class: 'sa-error', text: t(this.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: this.error }) }) : null
     );
   }
 
@@ -1135,10 +1203,10 @@ export class StoreAppView {
             h('div', { class: 'se-art' }, remoteImg(it.art.header, null)),
             h('div', { class: 'se-name', text: e.name || '' }),
             h('div', { class: 'se-price', html: `${e.discount ? `<span class="sp-disc">-${e.discount}%</span>` : ''}${e.original ? `<s class="sp-orig">${escapeHtml(e.original)}</s>` : ''}<span class="sp-final">${escapeHtml(e.final || '')}</span>` }),
-            h('div', { class: 'se-cta', html: `${icon('steam')}<span>${escapeHtml(t('Buy in Steam'))}</span>` })
+            h('div', { class: 'se-cta', html: `${icon(this.provider === 'epic' ? 'external' : 'steam')}<span>${escapeHtml(t(this.provider === 'epic' ? 'Buy in Epic Games' : 'Buy in Steam'))}</span>` })
           )
         ),
-        () => this.toSteam(),
+        () => this.toStore(),
         'editions'
       );
     }
@@ -1228,13 +1296,15 @@ export class StoreAppView {
   options(anchor) {
     sfx.select();
     const it = this.item;
-    const g = ownedGame(this.appid);
+    const g = ownedGame(it || this.appid);
     optionsMenu({
       title: (it && it.name) || '',
       anchor,
       wide: true,
       items: [
-        { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${this.appid}`) },
+        this.provider === 'epic'
+          ? { label: 'View in Epic Games', icon: 'external', run: () => this.toStore() }
+          : { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${this.appid}`) },
         g ? { label: 'Game Hub', icon: 'library', run: () => this.router.open('hub', { id: g.id }) } : null,
       ].filter(Boolean),
     });
@@ -1303,14 +1373,14 @@ export class StoreAppView {
 
 let searching = false;
 
-export function openStoreSearch(router) {
+export function openStoreSearch(router, provider = 'steam') {
   if (searching) return;
   searching = true;
   sfx.kbOpen();
   let zone = 'osk';
   let results = [];
   let gen = 0;
-  const input = h('input', { class: 'search-input', placeholder: t('Search the Steam Store'), spellcheck: 'false' });
+  const input = h('input', { class: 'search-input', placeholder: t(provider === 'epic' ? 'Search the Epic Games Store' : 'Search the Steam Store'), spellcheck: 'false' });
   const resultsRow = h('div', { class: 'search-results st-results' });
   const label = h('div', { class: 'search-label' });
   const osk = createOSK({
@@ -1341,14 +1411,14 @@ export function openStoreSearch(router) {
     timer = setTimeout(async () => {
       const my = ++gen;
       try {
-        const r = await api.storeSearch(q, lang());
+        const r = provider === 'epic' ? await epicQuery('search', { keywords: q, count: 20 }) : await api.storeSearch(q, lang());
         if (my !== gen) return;
         results = (r && r.items) || [];
         label.textContent = results.length ? t(results.length === 1 ? '1 result' : '{n} results', { n: results.length }) : t('No results for “{q}”', { q });
       } catch (e) {
         if (my !== gen) return;
         results = [];
-        label.textContent = t('Can’t reach the Steam Store: {e}', { e: errText(e) });
+        label.textContent = t(provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: errText(e) });
       }
       paint();
     }, 350);
@@ -1402,7 +1472,7 @@ export function openStoreSearch(router) {
   function openItem(it) {
     sfx.select();
     close();
-    router.open('storeapp', { appid: it.appid, item: it });
+    router.open(provider === 'epic' ? 'epicstoreapp' : 'storeapp', { appid: it.appid, item: it });
   }
 
   const ctl = mountOverlay(

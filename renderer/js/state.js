@@ -211,6 +211,7 @@ export function sortGames(list, mode) {
   if (mode === 'name') arr.sort(byName);
   else if (mode === 'added') arr.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
   else if (mode === 'playtime') arr.sort((a, b) => playtimeOf(b) - playtimeOf(a) || byName(a, b));
+  else if (mode === 'favorites') arr.sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || lastActive(b) - lastActive(a) || (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
   else arr.sort((a, b) => lastActive(b) - lastActive(a) || (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
   return arr;
 }

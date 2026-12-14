@@ -446,6 +446,10 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   background: linear-gradient(150deg, #1f6fe0, #0b3fa8);
 }
 
+.epic-store-art {
+  background: linear-gradient(150deg, #3a3f4a, #101216);
+}
+
 .media-art {
   background: linear-gradient(150deg, #0d9488, #1e3a8a);
 }
