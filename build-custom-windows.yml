@@ -1,0 +1,54 @@
+name: Build custom Windows portable
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: -C target-cpu=x86-64-v2
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Renderer tests
+        run: node --test tests/renderer.test.mjs
+
+      - name: Install NSIS (setup + latest.yml)
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+
+      - name: Build portable zip and setup
+        run: npm run dist:rust
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5-game-launcher-custom-windows
+          if-no-files-found: error
+          path: |
+            dist/rust/*.zip
+            dist/rust/*Setup*.exe
+            dist/rust/latest.yml
