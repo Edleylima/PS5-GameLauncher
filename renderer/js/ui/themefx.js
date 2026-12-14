@@ -3,7 +3,7 @@
 // canvas, capped at 30 fps (20 on low quality), paused while asleep/hidden.
 
 import { on, state } from '../state.js';
-import { appearance, APPEARANCES } from '../appearance.js';
+import { appearance, APPEARANCES, interfaceMode } from '../appearance.js';
 
 const root = document.getElementById('hero-bg');
 const canvas = document.createElement('canvas');
@@ -34,11 +34,15 @@ function theme() {
 }
 
 function wanted() {
-  const t = theme();
-  if (!t || !t.game || state.asleep || document.hidden || state.settings?.reduceMotion) return 'off';
+  if (state.asleep || document.hidden || state.settings?.reduceMotion) return 'off';
   const choice = state.settings?.themeEffect || 'auto';
   if (choice === 'off') return 'off';
-  return choice === 'auto' ? t.effect || 'ps5' : choice;
+  const t = theme();
+  if (t && t.game) return choice === 'auto' ? t.effect || 'ps5' : choice;
+  // The PS4 interface's own floating particles over its blue waves, unless
+  // another effect was picked by hand. Same capped canvas, no extra cost.
+  if (interfaceMode() === 'ps4') return choice === 'auto' ? 'ps4' : choice;
+  return 'off';
 }
 
 function resize() {
@@ -177,7 +181,7 @@ function stop() {
 
 export function syncThemeFx() {
   const t = theme();
-  colors = (t && t.effectColors) || ['255,255,255'];
+  colors = (t && t.effectColors) || (interfaceMode() === 'ps4' ? ['190,225,255', '255,255,255', '120,190,255'] : ['255,255,255']);
   const next = wanted();
   if (next === 'off') {
     kind = 'off';
@@ -202,5 +206,5 @@ window.addEventListener('resize', () => {
 document.addEventListener('visibilitychange', syncThemeFx);
 on('sleep', syncThemeFx);
 on('settings', (k) => {
-  if (k === null || ['appearance', 'themeEffect', 'themeQuality', 'reduceMotion'].includes(k)) syncThemeFx();
+  if (k === null || ['appearance', 'interface', 'themeEffect', 'themeQuality', 'reduceMotion'].includes(k)) syncThemeFx();
 });

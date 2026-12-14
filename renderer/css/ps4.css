@@ -1,0 +1,484 @@
+/* ------------------------------------------------------------------ */
+/* PS4 interface (System › Appearance › Interface: PlayStation 4).     */
+/* Everything here is keyed off html[data-interface="ps4"], set by     */
+/* js/appearance.js; without it none of this applies and the PS5       */
+/* interface is untouched. All recreated with CSS/SVG of our own:     */
+/* the PS4's blue waves, square tiles, function row and content area. */
+/* ------------------------------------------------------------------ */
+
+/* The PS4's blue, unless a game theme brings its own colours. */
+html[data-interface="ps4"]:not([data-appearance^="game-"]) {
+  --accent: 0 160 230;
+  --fill: 0 160 230;
+  --mat: 0 24 72;
+  --widget: rgba(0, 42, 110, 0.72);
+}
+
+/* Background: deep blue, lighter up top, like the PS4's default theme. */
+html[data-interface="ps4"] #bg-canvas {
+  background:
+    radial-gradient(110% 80% at 78% -10%, #2e7fe0 0%, rgba(46, 127, 224, 0) 55%),
+    radial-gradient(90% 70% at 8% 108%, #0a3f9e 0%, rgba(10, 63, 158, 0) 60%),
+    linear-gradient(180deg, #0d4fc4 0%, #083a9e 42%, #052a78 72%, #031c55 100%);
+}
+
+/* The wave ribbons, drawn as our own SVG strokes, drifting very slowly
+   (one composited transform; off with Reduce Motion via base.css). They sit
+   over the hero art and under every screen. */
+html[data-interface="ps4"] #app::after {
+  content: "";
+  position: absolute;
+  inset: -6% -4%;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.55;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1920 1080' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23bfe2ff' stroke-linecap='round'%3E%3Cpath d='M-80 760 C 420 600, 760 880, 1240 700 S 1900 520, 2060 600' stroke-width='90' opacity='0.10'/%3E%3Cpath d='M-80 820 C 460 660, 820 930, 1300 760 S 1920 590, 2060 660' stroke-width='46' opacity='0.13'/%3E%3Cpath d='M-80 690 C 380 540, 700 800, 1180 640 S 1880 470, 2060 540' stroke-width='22' opacity='0.16'/%3E%3Cpath d='M-80 300 C 500 190, 900 380, 1400 250 S 1960 130, 2060 190' stroke-width='60' opacity='0.07'/%3E%3Cpath d='M-80 240 C 520 140, 940 320, 1440 200 S 1980 90, 2060 140' stroke-width='26' opacity='0.09'/%3E%3C/g%3E%3C/svg%3E")
+    center / 100% 100% no-repeat;
+  animation: ps4Waves 30s ease-in-out infinite alternate;
+}
+
+@keyframes ps4Waves {
+  from { transform: translate3d(-1.2%, 0.6%, 0) scale(1.02); }
+  to { transform: translate3d(1.2%, -0.8%, 0) scale(1.05); }
+}
+
+html[data-interface="ps4"] #views {
+  z-index: 2;
+}
+
+/* A game's art still stands behind Home, under a blue PS4 scrim. */
+html[data-interface="ps4"] .hero-scrim {
+  background:
+    linear-gradient(180deg, rgba(3, 24, 72, 0.62) 0%, rgba(4, 38, 105, 0.12) 30%, rgba(4, 38, 105, 0.05) 48%, rgba(3, 26, 80, 0.72) 82%, rgba(2, 16, 52, 0.94) 100%),
+    linear-gradient(90deg, rgba(3, 24, 72, 0.55) 0%, rgba(3, 24, 72, 0.12) 46%, rgba(3, 24, 72, 0) 72%);
+}
+
+/* ------------------------------------------------------------------ */
+/* Function row (top): small icons, the focused one's name below it,   */
+/* avatar with the profile name, clock at the far right.               */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] .topbar {
+  height: 9.5rem;
+  padding: 0 6rem 0 7.4rem;
+  align-items: flex-start;
+  padding-top: 2.6rem;
+}
+
+html[data-interface="ps4"] .tb-tabs {
+  gap: 3.4rem;
+}
+
+html[data-interface="ps4"] .tb-tab {
+  font-size: 2.7rem;
+  height: 5rem;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 20, 60, 0.6);
+}
+
+html[data-interface="ps4"] .tb-tab.active {
+  color: #fff;
+  font-weight: 600;
+}
+
+html[data-interface="ps4"] .tb-right {
+  gap: 2.2rem;
+  top: 0;
+}
+
+html[data-interface="ps4"] .tb-icon {
+  width: 5rem;
+  height: 5rem;
+  border-radius: 0.7rem;
+  font-size: 3rem;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 20, 60, 0.6);
+}
+
+html[data-interface="ps4"] .tb-icon svg {
+  width: 3.1rem;
+  height: 3.1rem;
+}
+
+/* Focused function icon: the PS4's white frame, name underneath. */
+html[data-interface="ps4"] .tb-icon.focused,
+html[data-interface="ps4"] .tb-icon.tb-profile.focused {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  box-shadow: 0 0 0 0.28rem #fff, 0 0 2.2rem rgba(140, 200, 255, 0.55);
+  transform: scale(1.08);
+}
+
+html[data-interface="ps4"] .tb-icon.focused::after {
+  content: attr(title);
+  position: absolute;
+  top: calc(100% + 0.9rem);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 2rem;
+  font-weight: 400;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 20, 60, 0.8);
+}
+
+/* Avatar + name, as the PS4 shows them beside the clock. */
+html[data-interface="ps4"] .tb-profile {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 1.3rem;
+  padding: 0 1.2rem 0 0.4rem;
+}
+
+html[data-interface="ps4"] .tb-avatar {
+  width: 4.4rem;
+  height: 4.4rem;
+  font-size: 4.4rem;
+  box-shadow: 0 0 0 0.14rem rgba(255, 255, 255, 0.85);
+}
+
+.tb-profile-name {
+  display: none;
+}
+
+html[data-interface="ps4"] .tb-profile-name {
+  display: inline;
+  font-size: 2.5rem;
+  font-weight: 400;
+  color: #fff;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 20, 60, 0.6);
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-interface="ps4"] .tb-clock {
+  font-size: 2.9rem;
+  font-weight: 400;
+  min-width: 11rem;
+  margin-left: 2.6rem;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 20, 60, 0.6);
+}
+
+/* The extra function icons only exist in this interface. */
+.tb-ps4only {
+  display: none;
+}
+
+html[data-interface="ps4"] .tb-ps4only {
+  display: grid;
+}
+
+/* ------------------------------------------------------------------ */
+/* Content row: square tiles, the chosen one larger, name below it.    */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] .carousel {
+  top: 15rem;
+}
+
+html[data-interface="ps4"] .tile-inner {
+  border-radius: 0.5rem;
+  background: rgba(4, 34, 96, 0.85);
+  box-shadow: 0 0.6rem 1.8rem rgba(0, 12, 44, 0.5);
+}
+
+html[data-interface="ps4"] .tile:not(.sel) .tile-inner {
+  filter: brightness(0.82);
+}
+
+html[data-interface="ps4"] .tile.sel .tile-inner {
+  box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.95), 0 0 3rem rgba(120, 195, 255, 0.5), 0 1.4rem 3.6rem rgba(0, 12, 44, 0.6);
+}
+
+html[data-interface="ps4"] .tile.focused .tile-inner {
+  box-shadow: 0 0 0 0.38rem #fff, 0 0 4rem rgba(150, 210, 255, 0.75), 0 1.6rem 4rem rgba(0, 12, 44, 0.65);
+}
+
+/* "What's New" (Novidades): the □ △ × ○ symbols on blue, as on the PS4. */
+html[data-interface="ps4"] .explore-art {
+  background:
+    radial-gradient(90% 90% at 50% 32%, #2b7fe2 0%, #0d4fb8 58%, #07357f 100%);
+}
+
+html[data-interface="ps4"] .explore-art svg.ic {
+  display: none;
+}
+
+html[data-interface="ps4"] .tile-explore .tile-art::after {
+  content: "□ △\A× ○";
+  white-space: pre;
+  font-size: 4.6rem;
+  line-height: 1.25;
+  letter-spacing: 0.55em;
+  text-indent: 0.55em;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.96);
+  text-shadow: 0 0.3rem 1rem rgba(0, 24, 72, 0.65);
+}
+
+/* Folder-like system tiles in PS4 blues. */
+html[data-interface="ps4"] .library-art {
+  background: linear-gradient(160deg, #1c66cc, #0a3d8f);
+}
+
+html[data-interface="ps4"] .add-art {
+  background: linear-gradient(160deg, rgba(90, 160, 240, 0.5), rgba(10, 58, 140, 0.55));
+}
+
+/* The chosen tile's name below it, not beside it. */
+html[data-interface="ps4"] .tile-title {
+  left: 17.4rem;
+  top: 33rem;
+  right: 30rem;
+  font-size: 3.4rem;
+  font-weight: 400;
+}
+
+html[data-interface="ps4"] .tile-title .tt-name {
+  text-shadow: 0 0.2rem 1.2rem rgba(0, 18, 58, 0.85);
+}
+
+html[data-interface="ps4"] .tile-title .badge {
+  background: rgba(255, 255, 255, 0.92);
+  color: #07357f;
+}
+
+/* ------------------------------------------------------------------ */
+/* Content area under the chosen tile: logo/title, description,        */
+/* Play/Download and the rest, in the PS4's flatter style.             */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] .hub-main {
+  top: 39rem;
+}
+
+html[data-interface="ps4"] .hub-logo-wrap {
+  height: 13rem;
+  width: 58rem;
+}
+
+html[data-interface="ps4"] .hub-title {
+  font-size: 5.2rem;
+  font-weight: 400;
+}
+
+html[data-interface="ps4"] .hub-title.big {
+  font-size: 6rem;
+}
+
+html[data-interface="ps4"] .hub-desc {
+  margin-top: 1.8rem;
+  max-width: 78rem;
+  font-size: 2.35rem;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+html[data-interface="ps4"] .hub-actions {
+  top: 31rem;
+}
+
+html[data-interface="ps4"] .hub-stats {
+  top: 31.8rem;
+}
+
+html[data-interface="ps4"] .hub-btn {
+  height: 6.4rem;
+  padding: 0 3.6rem;
+  border-radius: 0.6rem;
+  font-size: 2.5rem;
+  background: rgba(4, 40, 110, 0.66);
+  box-shadow: inset 0 0 0 0.16rem rgba(255, 255, 255, 0.35);
+  backdrop-filter: none;
+}
+
+html[data-interface="ps4"] .hub-btn.primary {
+  min-width: 30rem;
+  background: linear-gradient(180deg, #1e8fe8, #0b63c8);
+  box-shadow: inset 0 0 0 0.16rem rgba(255, 255, 255, 0.45), 0 0.8rem 2.4rem rgba(0, 30, 90, 0.5);
+}
+
+html[data-interface="ps4"] .hub-btn.round {
+  width: 6.4rem;
+  padding: 0;
+}
+
+html[data-interface="ps4"] .hub-btn.focused {
+  background: linear-gradient(180deg, #ffffff, #dbeafe);
+  color: #07357f;
+  box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.9), 0 0 2.6rem rgba(140, 200, 255, 0.65);
+  transform: scale(1.03);
+}
+
+html[data-interface="ps4"] .pill {
+  border-radius: 0.6rem;
+  background: rgba(4, 40, 110, 0.66);
+  box-shadow: inset 0 0 0 0.14rem rgba(255, 255, 255, 0.28);
+  backdrop-filter: none;
+}
+
+/* Cards and Explore widgets: flatter, squarer, PS4 blue. */
+html[data-interface="ps4"] .hub-card,
+html[data-interface="ps4"] .ex-w {
+  border-radius: 0.7rem;
+  background: rgba(3, 36, 100, 0.78);
+  box-shadow: inset 0 0 0 0.14rem rgba(255, 255, 255, 0.22);
+  backdrop-filter: none;
+}
+
+html[data-interface="ps4"] .hub-card.focused,
+html[data-interface="ps4"] .ex-w.focused {
+  background: rgba(10, 74, 175, 0.88);
+  box-shadow: 0 0 0 0.3rem #fff, 0 0 2.6rem rgba(140, 200, 255, 0.6);
+}
+
+html[data-interface="ps4"] .explore {
+  top: 41rem;
+}
+
+/* The design band belongs to the PS5 interface's look; keep it out. */
+html[data-interface="ps4"] .home-banner {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Library: same blue, square covers with the PS4's white frame.       */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] .lib-view {
+  background:
+    radial-gradient(80% 70% at 82% -6%, rgba(64, 150, 240, 0.5), transparent 58%),
+    linear-gradient(180deg, rgba(9, 66, 168, 0.94), rgba(4, 34, 102, 0.97) 55%, rgba(2, 20, 66, 0.98));
+}
+
+html[data-interface="ps4"] .lib-badge {
+  border-radius: 0.7rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+html[data-interface="ps4"] .lib-tile {
+  border-radius: 0.5rem;
+  --fx-r: 0.5rem;
+}
+
+html[data-interface="ps4"] .lib-tile.focused .lt-art {
+  box-shadow: 0 0 0 0.34rem #fff, 0 0 3.2rem rgba(140, 200, 255, 0.65), 0 1.6rem 3.6rem rgba(0, 12, 44, 0.6);
+}
+
+html[data-interface="ps4"] .lib-tab.active,
+html[data-interface="ps4"] .lib-title {
+  text-shadow: 0 0.2rem 1rem rgba(0, 18, 58, 0.7);
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings: the PS4's blue list, focused row lit.                     */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] .settings-view {
+  background: linear-gradient(180deg, #0b4db4 0%, #073a94 48%, #04266e 100%);
+}
+
+html[data-interface="ps4"] .set-bg {
+  opacity: 0.22;
+}
+
+html[data-interface="ps4"] .set-root-item,
+html[data-interface="ps4"] .set-item,
+html[data-interface="ps4"] .set-nav-item {
+  border-radius: 0.5rem;
+}
+
+html[data-interface="ps4"] .set-root-item.focused,
+html[data-interface="ps4"] .set-item.focused,
+html[data-interface="ps4"] .set-nav-item.focused {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 0.22rem rgba(255, 255, 255, 0.85);
+}
+
+/* ------------------------------------------------------------------ */
+/* Quick menu (hold PS): the PS4's panel down the left side — a        */
+/* vertical list with labels, the cards beside it. Customizing the     */
+/* menu keeps its own layout.                                          */
+/* ------------------------------------------------------------------ */
+html[data-interface="ps4"] .qm-shade {
+  background: linear-gradient(90deg, rgba(2, 20, 66, 0.88) 0%, rgba(3, 30, 88, 0.55) 42%, rgba(3, 30, 88, 0.25) 100%);
+}
+
+html[data-interface="ps4"] .qm-art {
+  display: none;
+}
+
+html[data-interface="ps4"] .qm:not(.customizing) .qm-bar {
+  left: 0;
+  right: auto;
+  top: 0;
+  bottom: 0;
+  width: 36rem;
+  height: auto;
+  background: linear-gradient(90deg, rgba(3, 36, 104, 0.96), rgba(4, 46, 128, 0.9));
+  box-shadow: 1.2rem 0 4rem rgba(0, 14, 50, 0.55);
+  transform: translateX(-100%);
+}
+
+html[data-interface="ps4"] .qm.open:not(.customizing) .qm-bar {
+  transform: none;
+}
+
+html[data-interface="ps4"] .qm.closing:not(.customizing) .qm-bar {
+  transform: translateX(-100%);
+}
+
+html[data-interface="ps4"] .qm:not(.customizing) .qm-bar-row {
+  left: 3.4rem;
+  right: 2rem;
+  top: 13rem;
+  bottom: auto;
+  transform: none;
+  flex-direction: column;
+  gap: 0.6rem;
+  align-items: stretch;
+}
+
+html[data-interface="ps4"] .qm:not(.customizing) .qm-btn {
+  width: auto;
+  height: 6.2rem;
+  border-radius: 0.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2rem;
+  padding: 0 2rem;
+  font-size: 3rem;
+}
+
+html[data-interface="ps4"] .qm:not(.customizing) .qm-btn .qm-label {
+  position: static;
+  transform: none;
+  opacity: 1;
+  font-size: 2.5rem;
+}
+
+html[data-interface="ps4"] .qm:not(.customizing) .qm-btn.focused {
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 0.26rem #fff, 0 0 2.4rem rgba(140, 200, 255, 0.55);
+  transform: none;
+}
+
+html[data-interface="ps4"] .qm-cards {
+  left: 42rem;
+}
+
+html[data-interface="ps4"] .qm-card {
+  border-radius: 0.7rem;
+  background: rgba(4, 42, 112, 0.92);
+  box-shadow: inset 0 0 0 0.14rem rgba(255, 255, 255, 0.25);
+}
+
+html[data-interface="ps4"] .qm-card.focused {
+  background: rgba(11, 80, 190, 0.95);
+  box-shadow: 0 0 0 0.32rem #fff, 0 0 3rem rgba(140, 200, 255, 0.6);
+}
+
+html[data-interface="ps4"] .qm-panel {
+  border-radius: 0.8rem;
+  background: rgba(4, 42, 112, 0.97);
+}

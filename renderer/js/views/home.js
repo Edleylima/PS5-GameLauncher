@@ -20,7 +20,7 @@ import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
 import { exploreBackground } from '../ps5media.js';
-import { designArt, designBannerOn, gameThemeArt } from '../appearance.js';
+import { designArt, designBannerOn, gameThemeArt, interfaceMode } from '../appearance.js';
 import { storeFeatured, heroOf } from './store.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
@@ -98,9 +98,23 @@ export class HomeView {
       if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground' || k === 'themeQuality') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
+      if (k === null || k === 'interface') { this.syncInterface(); this.updateTitle(false); }
     });
     on('appearance-art', () => this.updateBanner());
     this.updateBanner();
+    this.syncInterface();
+  }
+
+  /** PS4 interface: its extra function icons join the top row's focus order. */
+  syncInterface() {
+    const ps4 = interfaceMode() === 'ps4';
+    this.topItems.forEach((el) => {
+      if (el.classList.contains('tb-ps4only')) el.classList.toggle('disabled', !ps4);
+    });
+    if (!ps4 && this.zone === 'top' && this.topNav.current?.classList.contains('tb-ps4only')) {
+      this.topNav.set(this.topItems.indexOf(this.searchBtn), { silent: true });
+    }
+    this.restoreFocusVisual();
   }
 
   /*
@@ -139,11 +153,21 @@ export class HomeView {
     const tab = (id, name) =>
       h('button', { class: 'tb-tab fx', dataset: { tab: id }, 'aria-label': name }, h('span', { class: 'tb-tab-name', text: name }), h('span', { class: 'tb-tab-name sel', text: name, 'aria-hidden': 'true' }));
     this.tabs = [tab('game', t('Games')), tab('apps', t('Apps')), tab('media', t('Media'))];
-    this.searchBtn = h('button', { class: 'tb-icon fx', html: icon('tbSearch'), title: 'Search' });
-    this.settingsBtn = h('button', { class: 'tb-icon fx', html: icon('tbSettings'), title: 'Settings' });
-    this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: 'Profile' });
+    // The PS4's function row (Store, Notifications, Friends, Library,
+    // Search, Settings, Profile, Power, clock); the PS5's top bar has only
+    // Search, Settings and Profile, so the rest stay hidden and out of the
+    // focus order there (.disabled, see syncInterface).
+    const fn = (cls, ic, title) => h('button', { class: `tb-icon fx ${cls}`, html: icon(ic), title: t(title) });
+    this.storeBtn = fn('tb-ps4only', 'bag', 'Steam Store');
+    this.notifBtn = fn('tb-ps4only', 'bell', 'Notifications');
+    this.friendsBtn = fn('tb-ps4only', 'friends', 'Friends');
+    this.libBtn = fn('tb-ps4only', 'psLibrary', 'Library');
+    this.searchBtn = fn('', 'tbSearch', 'Search');
+    this.settingsBtn = fn('', 'tbSettings', 'Settings');
+    this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: t('Profile') });
+    this.powerBtn = fn('tb-ps4only', 'power', 'Power');
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
-    this.topItems = [...this.tabs, this.searchBtn, this.settingsBtn, this.profileBtn];
+    this.topItems = [...this.tabs, this.storeBtn, this.notifBtn, this.friendsBtn, this.libBtn, this.searchBtn, this.settingsBtn, this.profileBtn, this.powerBtn];
     this.topNav = new FocusList(this.topItems);
     this.topNav.blur();
     this.topItems.forEach((el, i) => {
@@ -158,7 +182,7 @@ export class HomeView {
       'header',
       { class: 'topbar' },
       h('nav', { class: 'tb-tabs' }, ...this.tabs),
-      h('div', { class: 'tb-right' }, this.searchBtn, this.settingsBtn, this.profileBtn, this.clockEl)
+      h('div', { class: 'tb-right' }, this.storeBtn, this.notifBtn, this.friendsBtn, this.libBtn, this.searchBtn, this.settingsBtn, this.profileBtn, this.powerBtn, this.clockEl)
     );
 
     this.carousel = h('div', { class: 'carousel' });
@@ -308,7 +332,8 @@ export class HomeView {
     // The logos of the games on Home, decoded ahead (selecting one then doesn't wait for it).
     warmLogos(this.items.filter((i) => i.game).map((i) => artUrl(i.game, 'logo')));
     this.warmTiles();
-    this.profileBtn.innerHTML = `${avatarHtml('tb-avatar')}<i class="tb-online"></i>`;
+    this.profileBtn.innerHTML = `${avatarHtml('tb-avatar')}<i class="tb-online"></i><span class="tb-profile-name"></span>`;
+    this.profileBtn.querySelector('.tb-profile-name').textContent = state.settings.profileName || 'Player';
   }
 
   renderTiles() {
@@ -429,7 +454,7 @@ export class HomeView {
           ? it.game.name
           : it.type === 'nowplaying'
             ? appName(sys.media && sys.media.app)
-            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', epicstore: 'Epic Games Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
+            : t({ library: 'Game Library', explore: interfaceMode() === 'ps4' ? "What's New" : 'Explore', store: 'Steam Store', epicstore: 'Epic Games Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
     }
     if (animate) replayClass(this.titleEl, 'swap');
   }
@@ -687,9 +712,14 @@ export class HomeView {
     const el = this.topItems[i];
     if (el.dataset.tab) return this.switchTab(el.dataset.tab);
     sfx.select();
-    if (el === this.searchBtn) this.router.openSearch();
+    if (el === this.storeBtn) this.router.open('store');
+    else if (el === this.notifBtn) this.router.quick?.openTo('notifications');
+    else if (el === this.friendsBtn) this.router.quick?.openTo('party', 'friends');
+    else if (el === this.libBtn) this.router.open('library');
+    else if (el === this.searchBtn) this.router.openSearch();
     else if (el === this.settingsBtn) this.router.open('settings');
     else if (el === this.profileBtn) this.profileMenu();
+    else if (el === this.powerBtn) this.router.quick?.openTo('power');
   }
 
   /** The PS5's profile menu: under the avatar, its right edge at the clock's, the name on top. */

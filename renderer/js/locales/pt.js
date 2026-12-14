@@ -10,6 +10,8 @@ export default {
   "Original": "Original",
   "A moving effect over a game theme, like the dynamic themes of the PS3, PS4 and PS5. Automatic gives each game its own: snow, rain, petals, fireflies, pixels and more. It pauses while a game is running.": "Um efeito em movimento sobre o tema do jogo, como os temas dinâmicos do PS3, PS4 e PS5. O automático dá um efeito próprio para cada jogo: neve, chuva, pétalas, vaga-lumes, pixels e mais. Ele pausa enquanto um jogo está rodando.",
   "How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.": "O quanto a arte do fundo fica nítida. Alta usa a arte oficial de 3840 pixels e é o melhor equilíbrio. Original mantém todos os pixels e usa mais memória. Baixa e Média pesam menos no processador.",
+  "The whole system in the PS5’s style, or in the PS4’s: blue waves and particles, a row of square tiles with the chosen one larger and its name below, its content underneath, and the function icons with the clock at the top. Everything else — games, stores, themes and the quick menu — stays the same.": "O sistema inteiro no estilo do PS5, ou no do PS4: ondas azuis e partículas, uma fileira de blocos quadrados com o escolhido maior e o nome embaixo, o conteúdo dele logo abaixo, e os ícones de função com o relógio no topo. Todo o resto — jogos, lojas, temas e o menu rápido — continua igual.",
+  "What's New": "Novidades",
   "Add a Game Folder": "Adicionar pasta de jogos",
   "Allow Messages": "Permitir mensagens",
   "Allow Pop-Up Notifications": "Permitir notificações pop-up",

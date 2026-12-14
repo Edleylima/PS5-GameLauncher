@@ -54,6 +54,7 @@
   "padRateBt": 0,
   "font": "sst",
   "appearance": "ps5",
+  "interface": "ps5",
   "designFocus": false,
   "designBanner": true,
   "themeEffect": "auto",

@@ -39,6 +39,24 @@ export const APPEARANCES = [
   { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773', artHigh: 'https://minecraft.wiki/images/MC_key_art_2024.jpg?d8807', effect: 'pixels', effectColors: ['120,220,90','255,220,120','120,210,255','255,255,255'] },
 ];
 
+// The interface itself: the PS5's (the default, unchanged) or a recreation
+// of the PS4's home screen and system look (css/ps4.css, keyed off
+// html[data-interface="ps4"]). Designs/themes above still apply on top.
+export const INTERFACES = [
+  { value: 'ps5', label: 'PlayStation 5' },
+  { value: 'ps4', label: 'PlayStation 4' },
+];
+
+/** Only 'ps4' turns the PS4 interface on; anything else is the PS5's. */
+export function normalizeInterface(v) {
+  return v === 'ps4' ? 'ps4' : 'ps5';
+}
+
+/** The chosen interface ('ps5' or 'ps4'). */
+export function interfaceMode() {
+  return normalizeInterface(state.settings && state.settings.interface);
+}
+
 /** The chosen design's id (ps1-ps5, or a game theme). */
 export function appearance() {
   const v = state.settings && state.settings.appearance;
@@ -94,6 +112,8 @@ export function applyAppearance() {
   const root = document.documentElement;
   if (id === 'ps5') delete root.dataset.appearance;
   else root.dataset.appearance = id;
+  if (interfaceMode() === 'ps4') root.dataset.interface = 'ps4';
+  else delete root.dataset.interface;
   // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;

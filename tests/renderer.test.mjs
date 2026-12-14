@@ -266,6 +266,16 @@ test('favorites come first on Home, then recently played', async () => {
   assert.deepEqual(homeGames('game').map((g) => g.id), ['fav-new', 'fav-old', 'recent']);
 });
 
+test('interface setting: only ps4 turns the PS4 interface on', async () => {
+  const { normalizeInterface, INTERFACES } = await import('../renderer/js/appearance.js');
+  assert.deepEqual(INTERFACES.map((i) => i.value), ['ps5', 'ps4']);
+  assert.equal(normalizeInterface('ps4'), 'ps4');
+  assert.equal(normalizeInterface('ps5'), 'ps5');
+  assert.equal(normalizeInterface(undefined), 'ps5');
+  assert.equal(normalizeInterface('PS4'), 'ps5');
+  assert.equal(normalizeInterface('game-gta'), 'ps5');
+});
+
 test('close-unused-stores keeps the game store, local shortcuts keep Steam and EA', async () => {
   const { storesToKeepForGame, downloadProtectedStores } = await import('../renderer/js/ui/gameactions.js');
   assert.deepEqual(storesToKeepForGame({ source: 'steam' }), ['steam']);

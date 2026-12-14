@@ -12,7 +12,7 @@ import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
 import { withBuiltinPacks } from '../sound.js';
 import { exploreBackgroundList } from '../ps5media.js';
-import { APPEARANCES, appearance, designBannerOn } from '../appearance.js';
+import { APPEARANCES, INTERFACES, appearance, designBannerOn } from '../appearance.js';
 import { openGallery } from './gallery.js';
 import { emit, on } from '../state.js';
 import { LANGUAGES } from '../i18n.js';
@@ -1336,6 +1336,14 @@ export function buildSchema(router) {
           // As on the PS5 (System › Appearance), but the sounds stay separate: Sound › Sound Effects.
           label: 'Appearance',
           items: () => [
+            {
+              type: 'choice',
+              key: 'interface',
+              label: 'Interface',
+              icon: 'layout',
+              options: INTERFACES,
+              desc: 'The whole system in the PS5’s style, or in the PS4’s: blue waves and particles, a row of square tiles with the chosen one larger and its name below, its content underneath, and the function icons with the clock at the top. Everything else — games, stores, themes and the quick menu — stays the same.',
+            },
             {
               type: 'choice',
               key: 'appearance',
