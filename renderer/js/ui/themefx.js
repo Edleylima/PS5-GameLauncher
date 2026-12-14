@@ -65,7 +65,7 @@ function spawn(anywhere = false) {
     ph: Math.random() * Math.PI * 2,
     rot: Math.random() * Math.PI,
     vr: -1 + Math.random() * 2,
-    a: 0.25 + Math.random() * 0.65,
+    a: 0.5 + Math.random() * 0.5,
     g: Math.floor(Math.random() * 4),
     c: colors[Math.floor(Math.random() * colors.length)],
   };
@@ -89,8 +89,8 @@ function drawWaves(t) {
       if (x === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = `rgba(${colors[0]},${0.16 - band * 0.02})`;
-    ctx.lineWidth = Math.max(1, h * 0.004);
+    ctx.strokeStyle = `rgba(${colors[band % colors.length]},${0.34 - band * 0.045})`;
+    ctx.lineWidth = Math.max(1.5, h * 0.007);
     ctx.stroke();
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -99,54 +99,127 @@ function drawWaves(t) {
 function drawParticles(t, dt) {
   const w = canvas.width;
   const h = canvas.height;
-  const rising = ['ps4', 'ps5', 'fireflies', 'pixels', 'confetti'].includes(kind);
+  const rising = ['ps4', 'ps5', 'fireflies', 'pixels', 'dust'].includes(kind);
   const rain = kind === 'rain' || kind === 'neonrain';
-    ctx.globalCompositeOperation = ['ps5', 'fireflies', 'neonrain'].includes(kind) ? 'lighter' : 'source-over';
+  ctx.globalCompositeOperation = ['ps5', 'ps4', 'fireflies', 'neonrain', 'rain', 'snow', 'dust'].includes(kind) ? 'lighter' : 'source-over';
   for (const p of particles) {
     const sway = Math.sin(t * 1.4 + p.ph) * (rain ? 2 : 14);
     p.x += (p.vx + sway) * dt;
     p.y += (rising ? -p.vy : p.vy * (rain ? 5.2 : 1)) * dt;
     p.rot += p.vr * dt;
     if (p.y < -24 || p.y > h + 24 || p.x < -24 || p.x > w + 24) Object.assign(p, spawn(false), { y: rising ? h + 16 : -16 });
-    const tw = 0.55 + Math.sin(t * 2 + p.ph) * 0.45;
-    ctx.globalAlpha = p.a * tw;
+    const tw = rain ? 1 : 0.78 + Math.sin(t * 2 + p.ph) * 0.22;
+    ctx.globalAlpha = Math.min(1, p.a * tw);
     ctx.fillStyle = `rgb(${p.c})`;
     ctx.strokeStyle = `rgb(${p.c})`;
     if (rain) {
-      ctx.lineWidth = Math.max(1, p.r * 0.45);
+      // Elongated slanted streak with a droplet head at the bottom.
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.6, p.r * 0.75);
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x - 3, p.y + 18 + p.r * 5);
+      ctx.lineTo(p.x - 5, p.y + 28 + p.r * 8);
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x - 5, p.y + 28 + p.r * 8, Math.max(1.2, p.r * 0.55), 0, Math.PI * 2);
+      ctx.fill();
     } else if (kind === 'pixels' || kind === 'confetti') {
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(kind === 'confetti' ? p.rot : 0);
-      const s = p.r * (kind === 'pixels' ? 2.2 : 2.8);
-      ctx.fillRect(-s / 2, -s / 2, s, kind === 'confetti' ? s * 0.45 : s);
+      if (kind === 'confetti') {
+        // Paper rectangle tumbling as it falls.
+        ctx.rotate(p.rot);
+        ctx.scale(1, 0.35 + 0.65 * Math.abs(Math.cos(t * 3 + p.ph)));
+        const s = p.r * 3.4;
+        ctx.fillRect(-s / 2, -s * 0.22, s, s * 0.45);
+      } else {
+        // Blocky pixel with a darker edge and a light top, like a game block.
+        const s = p.r * 2.4;
+        ctx.fillRect(-s / 2, -s / 2, s, s);
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+        ctx.lineWidth = Math.max(0.8, p.r * 0.3);
+        ctx.strokeRect(-s / 2, -s / 2, s, s);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(-s / 2, -s / 2, s, s * 0.28);
+      }
       ctx.restore();
     } else if (kind === 'petals' || kind === 'leaves' || kind === 'goldleaves') {
+      // Real leaf/petal silhouette: pointed oval from two quadratic curves,
+      // fluttering as it falls, with a subtle darker central vein.
+      const petal = kind === 'petals';
+      const len = p.r * (petal ? 5.8 : 6.6);
+      const wid = p.r * (petal ? 1.9 : 1.45);
+      const bulge = petal ? len * 0.16 : 0; // petals rounder, leaves pointed
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
+      ctx.rotate(p.rot + Math.sin(t * 1.4 + p.ph) * 0.6);
+      ctx.scale(1, 0.55 + 0.45 * Math.abs(Math.cos(t * 2 + p.ph)));
       ctx.beginPath();
-      ctx.ellipse(0, 0, p.r * 2.4, p.r * 1.1, 0, 0, Math.PI * 2);
+      ctx.moveTo(len / 2, 0);
+      ctx.quadraticCurveTo(bulge, -wid, -len / 2, 0);
+      ctx.quadraticCurveTo(bulge, wid, len / 2, 0);
+      ctx.fill();
+      ctx.strokeStyle = petal ? 'rgba(90,0,40,0.16)' : 'rgba(0,40,0,0.24)';
+      ctx.lineWidth = Math.max(0.8, p.r * 0.26);
+      ctx.beginPath();
+      ctx.moveTo(-len / 2 + p.r * 0.5, 0);
+      ctx.lineTo(len / 2 - p.r * 0.5, 0);
+      ctx.stroke();
+      ctx.restore();
+    } else if (kind === 'snow') {
+      // Six-arm flake, slowly turning, instead of a plain dot.
+      const s = p.r * 2.3;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot * 0.5);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1, p.r * 0.42);
+      ctx.beginPath();
+      for (let arm = 0; arm < 6; arm++) {
+        const a = (arm * Math.PI) / 3;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * s, Math.sin(a) * s);
+        const bx = Math.cos(a) * s * 0.62;
+        const by = Math.sin(a) * s * 0.62;
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a + 0.7) * s * 0.34, by + Math.sin(a + 0.7) * s * 0.34);
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a - 0.7) * s * 0.34, by + Math.sin(a - 0.7) * s * 0.34);
+      }
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(0.9, p.r * 0.45), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    } else if (kind === 'dust') {
+      // Ember spark: short flickering streak rising, brighter at the head.
+      const flick = 0.65 + 0.35 * Math.sin(t * 9 + p.ph * 3);
+      ctx.globalAlpha = Math.min(1, p.a * flick);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.1, p.r * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y + p.r * 2.6);
+      ctx.lineTo(p.x + Math.sin(t * 3 + p.ph) * 2, p.y - p.r * 1.6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - p.r * 1.6, Math.max(0.9, p.r * 0.5), 0, Math.PI * 2);
+      ctx.fill();
     } else {
-      if (kind === 'ps5' || kind === 'fireflies') {
-        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 5);
-        g.addColorStop(0, `rgba(${p.c},0.85)`);
-        g.addColorStop(1, `rgba(${p.c},0)`);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r * 5, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // ps5/ps4 light particles and fireflies: glowing dot; fireflies pulse.
+      const pulse = kind === 'fireflies' ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.4 + p.ph)) : 1;
+      ctx.globalAlpha = Math.min(1, p.a * tw * pulse);
+      const glow = p.r * (kind === 'ps4' ? 4 : 5.5) * (kind === 'fireflies' ? 0.7 + 0.5 * pulse : 1);
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
+      g.addColorStop(0, `rgba(${p.c},0.95)`);
+      g.addColorStop(1, `rgba(${p.c},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, glow, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgb(${p.c})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.9, p.r * 0.55), 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   ctx.globalAlpha = 1;
