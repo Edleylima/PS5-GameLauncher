@@ -51,7 +51,10 @@ jobs:
 
       # Gate: on an automatic push, if this version is already
       # published there is nothing to do; skip the whole build.
-      # Manual runs always proceed (rebuild on purpose).
+      # Manual runs always proceed (rebuild on purpose). The steps
+      # below check proceed != 'false' on purpose: only an explicit
+      # "already published" stops the build, so a lost/empty output
+      # can never silently skip compiling a new version again.
       - name: Check if this version is already published
         id: gate
         shell: pwsh
@@ -69,31 +72,29 @@ jobs:
             $global:LASTEXITCODE = 0
             if ($exists) {
               Write-Host "Release $tag already exists; skipping automatic build."
-              "proceed=false" >> $env:GITHUB_OUTPUT
+              # Add-Content with explicit utf8: PowerShell ">>" can write
+              # UTF-16, which the runner cannot parse as an output, and
+              # every following step then sees an empty value and skips.
+              Add-Content -Path $env:GITHUB_OUTPUT -Value "proceed=false" -Encoding utf8
               exit 0
             }
           }
           Write-Host "Building and publishing $tag."
-          "proceed=true" >> $env:GITHUB_OUTPUT
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "proceed=true" -Encoding utf8
           exit 0
 
       - uses: actions/setup-node@v4
-        if: steps.gate.outputs.proceed == 'true'
+        if: steps.gate.outputs.proceed != 'false'
         with:
           node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.gate.outputs.proceed == 'true'
+        if: steps.gate.outputs.proceed != 'false'
         with:
           targets: x86_64-pc-windows-msvc
 
       - uses: actions/cache@v4
-        if: steps.gate.outputs.proceed == 'true'
+        if: steps.gate.outputs.proceed != 'false'
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
