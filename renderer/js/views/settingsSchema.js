@@ -278,6 +278,30 @@ function updateItems() {
             : 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the launcher closes, the new files replace the program files and it starts again. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.',
     },
   ];
+  if (s && s.installError) {
+    // A swap that failed says why here, in plain words, with the log path.
+    const e = s.installError;
+    const reason =
+      e.reason === 'locked'
+        ? 'A launcher file was still in use, so the new files could not replace it. Close the launcher and try again, or download the zip by hand.'
+        : e.reason === 'mismatch'
+          ? 'The new files did not arrive complete in the launcher folder. Try again, or download the zip by hand.'
+          : e.reason === 'backup'
+            ? 'The backup of the previous version could not be made, so nothing was changed.'
+            : null;
+    items.push({
+      type: 'action',
+      icon: 'info',
+      label: t('Update {v} didn’t install', { v: e.display || displayVersion(e.version) }),
+      value: t('The previous version was restored.'),
+      desc: reason,
+      run: () =>
+        infoDialog({
+          title: t('Update {v} didn’t install', { v: e.display || displayVersion(e.version) }),
+          html: `<p>${escapeHtml(reason ? t(reason) : t('Something went wrong while installing. The log is in {log}.', { log: e.log || '' }))}</p><p>${escapeHtml(t('The previous version was restored.'))}</p>`,
+        }),
+    });
+  }
   if (l && (s.status === 'available' || s.status === 'downloading' || s.status === 'error')) {
     items.push({
       type: 'action',

@@ -115,6 +115,116 @@ fn plain_notes(md: &str) -> String {
     s.trim().to_string()
 }
 
+
+fn update_dir() -> PathBuf {
+    std::env::temp_dir().join("PS5GameLauncher-update")
+}
+
+/// What the install script left behind last time (install-result.json next
+/// to install.log): a failed swap must say why on screen instead of the
+/// launcher silently coming back on the old version.
+fn install_error() -> Value {
+    let Ok(text) = std::fs::read_to_string(update_dir().join("install-result.json")) else { return Value::Null };
+    let Ok(r) = serde_json::from_str::<Value>(&text) else { return Value::Null };
+    let version = r["version"].as_str().unwrap_or("");
+    if r["ok"] != false || compare_versions(version, env!("CARGO_PKG_VERSION")) != std::cmp::Ordering::Greater {
+        return Value::Null;
+    }
+    json!({
+        "version": version,
+        "display": display_version(version),
+        "reason": r["reason"].as_str().unwrap_or("unknown"),
+        "log": r["log"].as_str().map(str::to_string).unwrap_or_else(|| update_dir().join("install.log").to_string_lossy().to_string()),
+    })
+}
+
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// The portable swap, as a PowerShell script. It waits for this launcher to
+/// exit, backs the current program files up (verified by hash), copies the
+/// new ones over (ps5assets/artwork/user folders excluded both ways),
+/// verifies the new exe and helper really arrived, and only then starts
+/// again. A copy relaunched in the middle (the shell bringing its home app
+/// back) is closed and the swap retried, instead of the locked exe making
+/// robocopy fail and the backup silently restoring the old version. Any
+/// failure restores the backup AND leaves install-result.json saying why.
+fn portable_script(src: &str, dst: &str, version: &str, args: &str) -> String {
+    let work = update_dir();
+    let template = r##"
+$src = __SRC__
+$dst = __DST__
+$backup = __BACKUP__
+$resultPath = __RESULT__
+$logPath = __LOG__
+$version = __VERSION__
+$exePath = Join-Path $dst 'PS5 Game Launcher.exe'
+function Write-Result($ok, $reason) {
+  @{ ok = [bool]$ok; version = $version; reason = $reason; log = $logPath; at = (Get-Date).ToString('o') } |
+    ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8
+}
+function File-Hash($path) {
+  if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+}
+function Stop-Targets {
+  $paths = @($exePath, (Join-Path $dst 'syshelper.exe'))
+  Get-Process -ErrorAction SilentlyContinue |
+    Where-Object { try { $paths -contains $_.Path } catch { $false } } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+}
+function Copy-Tree($from, $to) {
+  robocopy $from $to /E /IS /IT /R:1 /W:1 /NJH /NJS /NP /XD ps5assets artwork avatars soundpacks captures | Out-Host
+  return $LASTEXITCODE
+}
+function Start-Launcher {
+  Start-Process -FilePath $exePath -WorkingDirectory $dst__ARGS__
+}
+Wait-Process -Id __PID__ -Timeout 60 -ErrorAction SilentlyContinue
+$oldHash = File-Hash $exePath
+$newHash = File-Hash (Join-Path $src 'PS5 Game Launcher.exe')
+if (-not $newHash) { Write-Result $false 'mismatch'; Start-Launcher; return }
+if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
+Stop-Targets
+$code = Copy-Tree $dst $backup
+if ($code -ge 8 -or (File-Hash (Join-Path $backup 'PS5 Game Launcher.exe')) -ne $oldHash) {
+  Write-Result $false 'backup'; Start-Launcher; return
+}
+$done = $false
+for ($i = 0; $i -lt 12 -and -not $done; $i++) {
+  Stop-Targets
+  $code = Copy-Tree $src $dst
+  $done = $code -lt 8 -and (File-Hash $exePath) -eq $newHash -and
+    (File-Hash (Join-Path $dst 'syshelper.exe')) -eq (File-Hash (Join-Path $src 'syshelper.exe'))
+  if (-not $done) { Start-Sleep -Milliseconds 750 }
+}
+if (-not $done) {
+  $reason = if ($code -ge 8) { 'locked' } else { 'mismatch' }
+  for ($i = 0; $i -lt 12; $i++) {
+    Stop-Targets
+    $code = Copy-Tree $backup $dst
+    if ($code -lt 8 -and (File-Hash $exePath) -eq $oldHash) { break }
+    Start-Sleep -Milliseconds 750
+  }
+  Write-Result $false $reason
+  Start-Launcher
+  return
+}
+Remove-Item -LiteralPath (Join-Path $dst 'libVIIPER-licenses.txt'), (Join-Path $dst 'Concentus-license.txt'), (Join-Path $dst 'icon.ico') -ErrorAction SilentlyContinue
+Write-Result $true ''
+Start-Launcher
+"##;
+    template
+        .replace("__SRC__", &ps_quote(src))
+        .replace("__DST__", &ps_quote(dst))
+        .replace("__BACKUP__", &ps_quote(&work.join("backup").to_string_lossy()))
+        .replace("__RESULT__", &ps_quote(&work.join("install-result.json").to_string_lossy()))
+        .replace("__LOG__", &ps_quote(&work.join("install.log").to_string_lossy()))
+        .replace("__VERSION__", &ps_quote(version))
+        .replace("__PID__", &std::process::id().to_string())
+        .replace("__ARGS__", args)
+}
+
 pub struct Updater {
     state: Mutex<Value>,
     file: Mutex<Option<PathBuf>>,
@@ -135,6 +245,7 @@ impl Default for Updater {
                 "progress": 0,
                 "checked": 0,
                 "error": null,
+                "installError": install_error(),
             })),
             file: Mutex::new(None),
             busy: tokio::sync::Mutex::new(()),
@@ -206,6 +317,15 @@ fn set(app: &AppHandle, patch: Value) {
 /// Automatically is on (never while a game is running, never on a timer:
 /// the CPU belongs to the game). Manual checks live in Settings.
 pub fn start(app: &AppHandle) {
+    // A swap that failed last time says so, instead of silence.
+    let failed = public_state(app)["installError"].clone();
+    if !failed.is_null() {
+        let app2 = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            send(&app2, "notify", json!({ "title": "Update failed", "body": "PS5 Game Launcher could not be installed. See Settings \u{203a} System \u{203a} Software Update.", "icon": "download", "kind": "system", "template": "A" }));
+        });
+    }
     let gen = up(app).timer.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -461,43 +581,31 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
     }
     let file = up(app).file.lock().unwrap().clone().filter(|f| f.exists());
     let Some(file) = file.filter(|_| public_state(app)["status"] == "ready") else { return Err("Download the update first.".into()) };
-    set(app, json!({ "status": "installing" }));
-    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let mut script = vec![
-        format!("Wait-Process -Id {} -Timeout 60 -ErrorAction SilentlyContinue", std::process::id()),
-        "Wait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue".into(),
-        "Start-Sleep -Milliseconds 500".into(),
-    ];
-    if file.is_dir() {
-        // The new program files over this folder, with a way back: the
-        // current program files are copied to a backup first, ps5assets /
-        // artwork / user folders are excluded both ways (never touched),
-        // and if the copy fails the backup is restored before starting.
-        // (robocopy exit codes 0-7 are success; 8+ is failure.)
+    let version = public_state(app)["latest"]["version"].as_str().unwrap_or("").to_string();
+    set(app, json!({ "status": "installing", "installError": null }));
+    let _ = std::fs::create_dir_all(update_dir());
+    let _ = std::fs::remove_file(update_dir().join("install-result.json"));
+    let q = ps_quote;
+    let script = if file.is_dir() {
         let dir = exe_dir().ok_or("The launcher's folder isn't known.")?;
-        let d = dir.to_string_lossy().to_string();
-        let backup = std::env::temp_dir().join("PS5GameLauncher-update").join("backup");
-        let b = backup.to_string_lossy().to_string();
-        let keep = "/XD ps5assets artwork avatars soundpacks captures";
-        script.push(format!("if (Test-Path -LiteralPath {}) {{ Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue }}", q(&b), q(&b)));
-        script.push(format!("robocopy {} {} /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP {keep} | Out-Null", q(&d), q(&b)));
-        script.push(format!("robocopy {} {} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP {keep} | Out-Null", q(&file.to_string_lossy()), q(&d)));
-        script.push(format!("if ($LASTEXITCODE -ge 8 -or -not (Test-Path -LiteralPath {})) {{ robocopy {} {} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP {keep} | Out-Null }}", q(&dir.join(EXE).to_string_lossy()), q(&b), q(&d)));
-        script.push(format!("Remove-Item -LiteralPath {}, {}, {} -ErrorAction SilentlyContinue", q(&dir.join("libVIIPER-licenses.txt").to_string_lossy()), q(&dir.join("Concentus-license.txt").to_string_lossy()), q(&dir.join("icon.ico").to_string_lossy())));
-        // Started as it was (e.g. with --user-data-dir). Start-Process doesn't
-        // quote arguments itself.
+        // Started as it was (e.g. with --user-data-dir). Start-Process
+        // doesn't quote arguments itself.
         let args: Vec<String> = std::env::args().skip(1).map(|a| q(&if a.contains(' ') { format!("\"{a}\"") } else { a })).collect();
         let with = if args.is_empty() { String::new() } else { format!(" -ArgumentList {}", args.join(",")) };
-        script.push(format!("Start-Process -FilePath {} -WorkingDirectory {}{with}", q(&dir.join(EXE).to_string_lossy()), q(&d)));
+        portable_script(&file.to_string_lossy(), &dir.to_string_lossy(), &version, &with)
     } else {
-        script.push(format!("Start-Process -FilePath {} -ArgumentList '/S','--updated','--force-run'", q(&file.to_string_lossy())));
-    }
+        format!(
+            "Wait-Process -Id {} -Timeout 60 -ErrorAction SilentlyContinue\r\nWait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue\r\nStart-Sleep -Milliseconds 500\r\nStart-Process -FilePath {} -ArgumentList '/S','--updated','--force-run'",
+            std::process::id(),
+            q(&file.to_string_lossy())
+        )
+    };
     // As a script file next to the download, with a log of its run
     // (install.log there) for when an update doesn't come through.
-    let work = std::env::temp_dir().join("PS5GameLauncher-update");
+    let work = update_dir();
     let ps1 = work.join("install.ps1");
     let log = work.join("install.log");
-    let body = format!("Start-Transcript -Path {} -Force | Out-Null\r\n{}\r\nStop-Transcript | Out-Null\r\n", q(&log.to_string_lossy()), script.join("\r\n"));
+    let body = format!("Start-Transcript -Path {} -Force | Out-Null\r\ntry {{\r\n{}\r\n}} finally {{ Stop-Transcript | Out-Null }}\r\n", q(&log.to_string_lossy()), script);
     // (UTF-8 with a BOM, so Windows PowerShell reads non-English folder names right.)
     std::fs::write(&ps1, [b"\xEF\xBB\xBF".as_slice(), body.as_bytes()].concat()).map_err(|e| e.to_string())?;
     let ps = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
@@ -531,7 +639,7 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
 
 #[cfg(test)]
 mod display_tests {
-    use super::{display_version, generic_notes, plain_notes, yml_release_notes};
+    use super::{display_version, generic_notes, plain_notes, portable_script, yml_release_notes};
 
     #[test]
     fn our_numbering_is_shown() {
@@ -545,6 +653,16 @@ mod display_tests {
         assert!(generic_notes(""));
         assert!(generic_notes("Versão V26 do nosso launcher."));
         assert!(!generic_notes("Novidades da V27\n• Notas de verdade"));
+    }
+
+    #[test]
+    fn portable_swap_is_verified_and_reports_failure() {
+        let script = portable_script("C:\\Temp\\portable", "C:\\Games\\PS5 Game Launcher", "2.28.0", "");
+        assert!(script.contains("Get-FileHash"));
+        assert!(script.contains("install-result.json"));
+        assert!(script.contains("Write-Result $false 'locked'") || script.contains("'locked'"));
+        assert!(script.contains("Stop-Targets"));
+        assert!(script.contains("/XD ps5assets artwork"));
     }
 
     #[test]

@@ -1183,6 +1183,13 @@ export default {
   "Download and Install {v}": "Baixar e instalar {v}",
   "Download {v} from GitHub": "Baixar {v} do GitHub",
   "Restart and Install": "Reiniciar e instalar",
+  "Update {v} didn’t install": "A atualização {v} não instalou",
+  "The previous version was restored.": "A versão anterior foi restaurada.",
+  "A launcher file was still in use, so the new files could not replace it. Close the launcher and try again, or download the zip by hand.": "Um arquivo do launcher ainda estava em uso, então os arquivos novos não conseguiram entrar. Feche o launcher e tente de novo, ou baixe o zip na mão.",
+  "The new files did not arrive complete in the launcher folder. Try again, or download the zip by hand.": "Os arquivos novos não chegaram completos na pasta do launcher. Tente de novo, ou baixe o zip na mão.",
+  "The backup of the previous version could not be made, so nothing was changed.": "Não deu pra fazer a cópia de segurança da versão anterior, então nada foi mexido.",
+  "Something went wrong while installing. The log is in {log}.": "Algo deu errado ao instalar. O registro fica em {log}.",
+  "PS5 Game Launcher could not be installed. See Settings › System › Software Update.": "Não deu pra instalar a atualização do PS5 Game Launcher. Veja em Configurações › Sistema › Atualização de software.",
   "Install {v}?": "Instalar {v}?",
   "What’s New in {v}": "Novidades da {v}",
   "Check for Updates Automatically": "Procurar atualizações automaticamente",
@@ -2001,4 +2008,8 @@ export default {
   "Apps Open Like Apps": "Aplicativo abre como aplicativo",
   "Opening a tool from the Apps tab — DS4Windows, MSI Afterburner, a shortcut — no longer goes through the game path: no launch screen and no “Can’t switch to the game window” error when it is already running in the background or the tray. It just opens, or brings its window forward if it has one.": "Abrir uma ferramenta da aba Apps, como DS4Windows, MSI Afterburner ou um atalho, não passa mais pelo caminho de jogo: sem tela de abertura e sem o erro “Não foi possível mudar para a janela do jogo” quando ela já está rodando em segundo plano ou na bandeja. Ela só abre, ou traz a janela pra frente se tiver uma.",
 
+  "Installs Are Checked": "A instalação é conferida",
+  "Updating now waits for the launcher and its helper to really close, replaces the program files, and checks the new files are in place before starting again. If another copy opens in the middle, it is closed and the swap tries again.": "Ao atualizar, ele agora espera o launcher e o ajudante fecharem de verdade, troca os arquivos do programa e confere se os arquivos novos entraram antes de abrir de novo. Se outra cópia abrir no meio, ela é fechada e a troca tenta de novo.",
+  "Failures Say Why": "Se falhar, ele diz o motivo",
+  "If an update cannot install, the previous version still comes back — but now the launcher says why in plain words in Software Update, instead of silently returning to the old version.": "Se uma atualização não conseguir instalar, a versão anterior continua voltando, mas agora o launcher diz o motivo em palavras simples na Atualização de software, em vez de voltar calado pra versão antiga.",
 };

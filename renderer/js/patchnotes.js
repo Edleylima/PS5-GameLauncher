@@ -4,6 +4,20 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.28.0': {
+    from: '2.27.0',
+    sections: [
+      {
+        id: 'update',
+        icon: 'download',
+        title: 'Software Update',
+        items: [
+          ['Installs Are Checked', 'Updating now waits for the launcher and its helper to really close, replaces the program files, and checks the new files are in place before starting again. If another copy opens in the middle, it is closed and the swap tries again.'],
+          ['Failures Say Why', 'If an update cannot install, the previous version still comes back — but now the launcher says why in plain words in Software Update, instead of silently returning to the old version.'],
+        ],
+      },
+    ],
+  },
   '2.27.0': {
     from: '2.26.0',
     sections: [

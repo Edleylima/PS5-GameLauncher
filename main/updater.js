@@ -78,6 +78,95 @@ function displayVersion(v) {
   return m ? 'V' + Number(m[1]) : String(v || '');
 }
 
+
+function psQuote(s) {
+  return `'${String(s).replace(/'/g, "''")}'`;
+}
+
+/** What the install script left behind: a failed swap says why on screen. */
+function readInstallError(current) {
+  try {
+    const dir = path.join(app.getPath('temp'), 'PS5GameLauncher-update');
+    const r = JSON.parse(fs.readFileSync(path.join(dir, 'install-result.json'), 'utf8'));
+    if (r.ok !== false || compareVersions(r.version, current) <= 0) return null;
+    return { version: r.version, display: displayVersion(r.version), reason: r.reason || 'unknown', log: r.log || path.join(dir, 'install.log') };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The portable swap (mirror of src-tauri/src/updater.rs): wait for the
+ * launcher to exit, back up verified by hash, copy the new files over
+ * (user folders excluded), verify the new exe/helper arrived, retry while
+ * closing any copy relaunched in the middle, restore + leave
+ * install-result.json with the reason on failure. Never silent.
+ */
+function portableScript({ src, dst, version, pid, work }) {
+  const q = psQuote;
+  return `
+$src = ${q(src)}
+$dst = ${q(dst)}
+$backup = ${q(path.join(work, 'backup'))}
+$resultPath = ${q(path.join(work, 'install-result.json'))}
+$logPath = ${q(path.join(work, 'install.log'))}
+$version = ${q(version)}
+$exePath = Join-Path $dst 'PS5 Game Launcher.exe'
+function Write-Result($ok, $reason) {
+  @{ ok = [bool]$ok; version = $version; reason = $reason; log = $logPath; at = (Get-Date).ToString('o') } |
+    ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8
+}
+function File-Hash($path) {
+  if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+}
+function Stop-Targets {
+  $paths = @($exePath, (Join-Path $dst 'syshelper.exe'))
+  Get-Process -ErrorAction SilentlyContinue |
+    Where-Object { try { $paths -contains $_.Path } catch { $false } } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+}
+function Copy-Tree($from, $to) {
+  robocopy $from $to /E /IS /IT /R:1 /W:1 /NJH /NJS /NP /XD ps5assets artwork avatars soundpacks captures | Out-Host
+  return $LASTEXITCODE
+}
+function Start-Launcher {
+  Start-Process -FilePath $exePath -WorkingDirectory $dst
+}
+Wait-Process -Id ${pid} -Timeout 60 -ErrorAction SilentlyContinue
+$oldHash = File-Hash $exePath
+$newHash = File-Hash (Join-Path $src 'PS5 Game Launcher.exe')
+if (-not $newHash) { Write-Result $false 'mismatch'; Start-Launcher; return }
+if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
+Stop-Targets
+$code = Copy-Tree $dst $backup
+if ($code -ge 8 -or (File-Hash (Join-Path $backup 'PS5 Game Launcher.exe')) -ne $oldHash) {
+  Write-Result $false 'backup'; Start-Launcher; return
+}
+$done = $false
+for ($i = 0; $i -lt 12 -and -not $done; $i++) {
+  Stop-Targets
+  $code = Copy-Tree $src $dst
+  $done = $code -lt 8 -and (File-Hash $exePath) -eq $newHash -and
+    (File-Hash (Join-Path $dst 'syshelper.exe')) -eq (File-Hash (Join-Path $src 'syshelper.exe'))
+  if (-not $done) { Start-Sleep -Milliseconds 750 }
+}
+if (-not $done) {
+  $reason = if ($code -ge 8) { 'locked' } else { 'mismatch' }
+  for ($i = 0; $i -lt 12; $i++) {
+    Stop-Targets
+    $code = Copy-Tree $backup $dst
+    if ($code -lt 8 -and (File-Hash $exePath) -eq $oldHash) { break }
+    Start-Sleep -Milliseconds 750
+  }
+  Write-Result $false $reason
+  Start-Launcher
+  return
+}
+Write-Result $true ''
+Start-Launcher
+`;
+}
+
 class Updater {
   constructor({ send, settings, isPlaying }) {
     this.send = send;
@@ -94,6 +183,7 @@ class Updater {
       progress: 0,
       checked: 0,
       error: null,
+      installError: readInstallError(app.getVersion()),
     };
   }
 
@@ -123,6 +213,9 @@ class Updater {
 
   /** One light check shortly after startup when enabled (never in a game, never on a timer). */
   start() {
+    if (this.state.installError) {
+      setTimeout(() => this.send('notify', { title: 'Update failed', body: 'PS5 Game Launcher could not be installed. See Settings › System › Software Update.', icon: 'download', kind: 'system', template: 'A' }), 2500);
+    }
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
       if (this.settings.data.autoUpdateCheck !== false && !this.isPlaying() && this.state.status !== 'downloading' && this.state.status !== 'ready') {
@@ -295,32 +388,29 @@ class Updater {
   install(quit) {
     if (this.isPlaying()) throw new Error('Close the game first: updates never run while a game is running.');
     if (this.state.status !== 'ready' || !this.file || !fs.existsSync(this.file)) throw new Error('Download the update first.');
-    this.set({ status: 'installing' });
-    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const lines = [
-      `Wait-Process -Id ${process.pid} -Timeout 60 -ErrorAction SilentlyContinue`,
-      `Wait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue`,
-      `Start-Sleep -Milliseconds 500`,
-    ];
-    if (fs.statSync(this.file).isDirectory()) {
-      const dir = path.dirname(process.execPath);
-      const backup = path.join(app.getPath('temp'), 'PS5GameLauncher-update', 'backup');
-      const keep = '/XD ps5assets artwork avatars soundpacks captures';
-      lines.push(`if (Test-Path -LiteralPath ${q(backup)}) { Remove-Item -LiteralPath ${q(backup)} -Recurse -Force -ErrorAction SilentlyContinue }`);
-      lines.push(`robocopy ${q(dir)} ${q(backup)} /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP ${keep} | Out-Null`);
-      lines.push(`robocopy ${q(this.file)} ${q(dir)} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP ${keep} | Out-Null`);
-      lines.push(`if ($LASTEXITCODE -ge 8 -or -not (Test-Path -LiteralPath ${q(path.join(dir, 'PS5 Game Launcher.exe'))})) { robocopy ${q(backup)} ${q(dir)} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP ${keep} | Out-Null }`);
-      lines.push(`Start-Process -FilePath ${q(path.join(dir, 'PS5 Game Launcher.exe'))} -WorkingDirectory ${q(dir)}`);
-    } else {
-      lines.push(`Start-Process -FilePath ${q(this.file)} -ArgumentList '/S','--updated','--force-run'`);
-    }
-    const script = lines.join('; ');
+    const version = (this.state.latest && this.state.latest.version) || '';
+    this.set({ status: 'installing', installError: null });
+    const work = path.join(app.getPath('temp'), 'PS5GameLauncher-update');
+    fs.mkdirSync(work, { recursive: true });
+    fs.rmSync(path.join(work, 'install-result.json'), { force: true });
+    const script = fs.statSync(this.file).isDirectory()
+      ? portableScript({ src: this.file, dst: path.dirname(process.execPath), version, pid: process.pid, work })
+      : [
+          `Wait-Process -Id ${process.pid} -Timeout 60 -ErrorAction SilentlyContinue`,
+          `Wait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue`,
+          `Start-Sleep -Milliseconds 500`,
+          `Start-Process -FilePath ${psQuote(this.file)} -ArgumentList '/S','--updated','--force-run'`,
+        ].join('\r\n');
+    const ps1 = path.join(work, 'install.ps1');
+    const log = path.join(work, 'install.log');
+    const body = `Start-Transcript -Path ${psQuote(log)} -Force | Out-Null\r\ntry {\r\n${script}\r\n} finally { Stop-Transcript | Out-Null }\r\n`;
+    fs.writeFileSync(ps1, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]));
     const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const child = spawn(ps, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1], { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
     setTimeout(quit, 300);
     return true;
   }
 }
 
-module.exports = { Updater, compareVersions, parseVersion, displayVersion, genericNotes, ymlReleaseNotes, plainNotes };
+module.exports = { Updater, compareVersions, parseVersion, displayVersion, genericNotes, ymlReleaseNotes, plainNotes, portableScript };
