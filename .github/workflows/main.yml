@@ -1,11 +1,26 @@
 name: Build and publish custom Windows portable
 
-# Manual only: builds Edley's custom version (V25, V26, ...) and publishes
-# it as a public GitHub Release on this fork, so the launcher can update
-# itself from Settings > System > Software Update. The release carries the
-# portable zip, the setup (when NSIS is available) and latest.yml with the
-# SHA-512 checksums the in-app updater requires.
+# Builds Edley's custom version (V25, V26, ...) and publishes it as a
+# public GitHub Release on this fork, so the launcher can update itself
+# from Settings > System > Software Update. The release carries the
+# portable zip, the setup (when NSIS is available) and latest.yml with
+# the SHA-512 checksums the in-app updater requires.
+#
+# Automatic: a push to main that changes a version file (every new
+# version bumps package.json / Cargo.toml / tauri.conf.json together
+# with its code in one push) compiles and publishes by itself, so
+# nobody has to press Run workflow. Pushes that do not touch a version
+# file do not compile. If the release for that version already exists,
+# the automatic run stops before building, so nothing is republished
+# by accident. The manual button stays as a backup and may rebuild /
+# republish the same version on purpose.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/tauri.conf.json"
   workflow_dispatch:
     inputs:
       notes:
@@ -15,6 +30,12 @@ on:
 
 permissions:
   contents: write
+
+# One publish at a time: a second push waits instead of racing the
+# first one to create the same release.
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -28,15 +49,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Gate: on an automatic push, if this version is already
+      # published there is nothing to do; skip the whole build.
+      # Manual runs always proceed (rebuild on purpose).
+      - name: Check if this version is already published
+        id: gate
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+          if ("${{ github.event_name }}" -eq "push") {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "Release $tag already exists; skipping automatic build."
+              "proceed=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+          }
+          Write-Host "Building and publishing $tag."
+          "proceed=true" >> $env:GITHUB_OUTPUT
+
       - uses: actions/setup-node@v4
+        if: steps.gate.outputs.proceed == 'true'
         with:
           node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.gate.outputs.proceed == 'true'
         with:
           targets: x86_64-pc-windows-msvc
 
       - uses: actions/cache@v4
+        if: steps.gate.outputs.proceed == 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -47,48 +91,10 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Renderer tests
+        if: steps.gate.outputs.proceed == 'true'
         run: node --test tests/renderer.test.mjs
 
       - name: Install NSIS (setup + latest.yml)
+        if: steps.gate.outputs.proceed == 'true'
         shell: pwsh
         run: choco install nsis -y --no-progress
-
-      - name: Build portable zip and setup
-        run: npm run dist:rust
-
-      - name: Publish release (V25, V26, ...)
-        shell: pwsh
-        env:
-          NOTES: ${{ inputs.notes }}
-        run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $minor = ($version -split '\.')[1]
-          $label = "V$minor"
-          $tag = "v$version"
-          $assets = @(Get-ChildItem dist/rust/*.zip, dist/rust/*Setup*.exe, dist/rust/latest.yml -ErrorAction SilentlyContinue | ForEach-Object FullName)
-          if (-not $assets) { throw "No release assets in dist/rust" }
-          # The notes come from the version itself (build-rust.js generates
-          # release-notes.md from patchnotes.js); the optional field only
-          # complements them, never replaces them with generic text.
-          $notesFile = "dist/rust/release-notes.md"
-          if (-not (Test-Path $notesFile)) { throw "No release-notes.md in dist/rust" }
-          if ($env:NOTES) {
-            Add-Content -Path $notesFile -Value "`n$env:NOTES" -Encoding utf8
-          }
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag @assets --clobber
-            gh release edit $tag --title $label --notes-file $notesFile
-          } else {
-            gh release create $tag @assets --title $label --notes-file $notesFile
-          }
-
-      - name: Upload build artifact (backup copy)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ps5-game-launcher-custom-windows
-          if-no-files-found: error
-          path: |
-            dist/rust/*.zip
-            dist/rust/*Setup*.exe
-            dist/rust/latest.yml
