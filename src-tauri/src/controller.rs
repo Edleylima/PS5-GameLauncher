@@ -211,7 +211,7 @@ pub fn apply_hotkey(app: &AppHandle) {
 /// passthrough is off meanwhile.
 fn real_controller_game(app: &AppHandle) -> Option<Value> {
     let list = launcher(app).monitor.list();
-    list.as_array()?.iter().filter_map(|r| r["id"].as_str()).filter_map(|id| library::find(app, id)).find(|g| g["controllerMode"] == "real")
+    list.as_array()?.iter().filter(|r| r["app"] != true).filter_map(|r| r["id"].as_str()).filter_map(|id| library::find(app, id)).find(|g| g["controllerMode"] == "real")
 }
 
 /// What the virtual controller is: the running game's own choice (Options ›
@@ -221,7 +221,7 @@ pub fn emulation_for(app: &AppHandle) -> String {
     let own = |g: &Value| g["padEmulation"].as_str().filter(|m| ["dualsense", "dualshock4", "xbox360"].contains(m)).map(str::to_string);
     let fallback = || setting(app, "passthroughEmulation").as_str().filter(|s| !s.is_empty()).unwrap_or("dualsense").to_string();
     let l = launcher(app);
-    let mut running: Vec<(String, i64)> = l.monitor.list().as_array().map(|a| a.iter().map(|r| (r["id"].as_str().unwrap_or("").to_string(), r["since"].as_i64().unwrap_or(0))).collect()).unwrap_or_default();
+    let mut running: Vec<(String, i64)> = l.monitor.list().as_array().map(|a| a.iter().filter(|r| r["app"] != true).map(|r| (r["id"].as_str().unwrap_or("").to_string(), r["since"].as_i64().unwrap_or(0))).collect()).unwrap_or_default();
     running.sort_by_key(|(_, since)| -since);
     for (id, _) in running {
         if let Some(g) = library::find(app, &id) {

@@ -1452,6 +1452,8 @@ export function buildSchema(router) {
             onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.'),
             onOff('showDate', 'Show Date', 'Show the date beside the clock at the top, like “Mon, Dec 14”.'),
             onOff('exploreNews', 'What’s New Card', 'The What’s New card in Explore, with a featured game from the launcher’s own Steam Store.'),
+            onOff('exploreGameNews', 'Game News Card', 'The Game News card in Explore: real news about games in general, including ones you do not own. L1 / R1 walks through it.'),
+            onOff('gameTrailers', 'Game Trailers', 'A Watch Video button on a game’s page. The trailer only loads and plays when you press it.'),
             onOff('exploreMostPlayed', 'Most Played Card', 'The big Most Played card in Explore, with L1 / R1 to walk through your games by play time.'),
             onOff('explorePc', 'This PC Card', 'The This PC card in Explore, with your processor, graphics card, memory and system.'),
             onOff('reduceMotion', 'Reduce Motion'),

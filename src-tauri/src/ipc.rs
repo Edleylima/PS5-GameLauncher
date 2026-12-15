@@ -1137,6 +1137,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "store:search" => crate::steamstore::search(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "store:tags" => crate::steamstore::tags(&s_or_empty(&arg(&args, 0))).await,
         "store:app" => crate::steamstore::app(&crate::util::js_str(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "store:gameNews" => crate::steamstore::game_news(&s_or_empty(&arg(&args, 0))).await,
         "epicstore:query" => crate::epicstore::query(&arg(&args, 0)).await,
         "epicstore:app" => crate::epicstore::app(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "cache:size" => Ok(json!(library::cache_size(&app).await)),

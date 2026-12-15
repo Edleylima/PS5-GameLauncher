@@ -586,7 +586,7 @@ class ObsBridge extends EventEmitter {
     if (list.some((e) => e.id === want)) return want;
     const codec = s.captureCodec || 'h264';
     const family = { amd: 'amf', nvenc: 'nvenc', qsv: 'qsv', x264: 'x264' }[want];
-    const forCodec = list.filter((e) => e.codec === codec);
+    const forCodec = list.filter((r) => !r.app).filter((e) => e.codec === codec);
     const pick =
       (family && forCodec.find((e) => e.family === family)) ||
       forCodec.find((e) => e.hw) ||
@@ -823,7 +823,7 @@ class ObsBridge extends EventEmitter {
 
   /** The running games changed (game monitor). */
   async onRunning(list, findGame) {
-    const cur = [...list].sort((a, b) => b.since - a.since)[0];
+    const cur = [...list].filter((r) => !r.app).sort((a, b) => b.since - a.since)[0];
     const next = cur ? { id: cur.id, pid: cur.pid, name: (findGame(cur.id) || {}).name || 'Game' } : null;
     const changed = (next && next.pid) !== (this.game && this.game.pid);
     this.game = next;

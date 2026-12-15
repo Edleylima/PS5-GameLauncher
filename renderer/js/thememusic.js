@@ -6,8 +6,8 @@
 // the "Starting…" screen until the game's window is actually on screen;
 // the menu music waits while it plays.
 
-import { api, state, on, emit } from './state.js';
-import { playTheme, stopTheme, pauseTheme, setThemeVolume, setThemeLostHandler } from './sound.js';
+import { api, state, on, emit, isAppEntry } from './state.js';
+import { playTheme, stopTheme, pauseTheme, setThemeVolume, setThemeLostHandler, setThemeFailedHandler, themeIsPlaying } from './sound.js';
 
 const SETTLE = 600; // ms a game stays selected before its music is even looked up (scrolling past costs nothing)
 const LINGER = 1500; // ms the menu music keeps waiting after theme music stops (the next game's may follow)
@@ -26,6 +26,9 @@ let paused = 0; // a game's options menu is open (counts nested ones)
 let resume = null; // { req, key, offset }: where the paused theme was
 let active = false;
 let activeTimer = null;
+let failures = 0; // consecutive load/play failures for failureKey (bounded retry)
+let failureKey = null;
+let noneKey = null; // request key known to have no theme: don't look it up again
 
 const volume = () => ((state.settings.themeMusicVolume ?? 50) / 100) * 0.8;
 
@@ -93,24 +96,34 @@ function clearUrls() {
   urls.clear();
 }
 
-/** The track's audio: { key, url } or null. */
+/** The track's audio: { key, url }, { none: true } (no theme exists), or { error: true } (worth a bounded retry). */
 async function load(req) {
   try {
     const info = req.track || (await api.themeFind(req.id));
-    if (!info) return null;
+    if (!info) return { none: true };
     let url = urls.get(info.key);
     if (url) {
       urls.delete(info.key); // most recent last
       urls.set(info.key, url);
     } else {
       const bytes = req.track ? await api.themeTrackAudio(req.track) : await api.themeAudio(req.id);
-      if (!bytes) return null;
+      if (!bytes) return { error: true };
       url = keepUrl(info.key, bytes);
     }
     return { key: info.key, url };
   } catch {
-    return null;
+    return { error: true };
   }
+}
+
+const RETRY_DELAYS = [1500, 4000, 10000];
+function noteFailure(key) {
+  if (failureKey !== key) {
+    failureKey = key;
+    failures = 0;
+  }
+  failures++;
+  return failures <= RETRY_DELAYS.length ? RETRY_DELAYS[failures - 1] : null;
 }
 
 /** Theme music is (about to be) playing: the menu music waits. */
@@ -126,7 +139,14 @@ function setActive(on) {
 function update(delay = SETTLE) {
   const req = allowed() ? request() : null;
   const key = req && req.key;
-  if (key && (key === playing || key === pending)) return;
+  if (key && key !== failureKey) {
+    failureKey = key;
+    failures = 0;
+  }
+  if (key && key === pending) return;
+  if (key && key === noneKey) return;
+  if (key && key === playing && themeIsPlaying()) return;
+  if (key && key === playing) playing = playingKey = null; // believed playing, actually silent: start it again
   // Whatever was starting is out of date now, even if its download is still running.
   const my = ++job;
   clearTimeout(timer);
@@ -159,32 +179,58 @@ function update(delay = SETTLE) {
   // Look it up only once the selection has settled, so holding a direction
   // through the row doesn't search, download and decode every game passed.
   pending = key;
-  timer = setTimeout(async () => {
+  const attempt = async () => {
     const a = await load(req);
     if (my !== job) return;
+    if (a && a.error && allowed()) {
+      // A download/read hiccup used to silence this game until the selection
+      // changed. Retry a few times with backoff, then give up quietly.
+      const wait = noteFailure(key);
+      if (wait !== null) {
+        timer = setTimeout(attempt, wait);
+        return;
+      }
+    }
     pending = null;
-    if (!a || !allowed()) {
+    if (a && a.none) noneKey = key;
+    if (!a || a.none || a.error || !allowed()) {
       if (!playing && !paused && !resume) setActive(false);
       return;
     }
+    failures = 0;
     setActive(true);
     playTheme(a.key, a.url, volume(), back && back.key === a.key ? { offset: back.offset, fadeIn: 0.5 } : {});
     playing = key;
     playingKey = a.key;
-  }, back ? 120 : delay);
+  };
+  timer = setTimeout(attempt, back ? 120 : delay);
 }
 
 /** The game selected on Home or in a game hub (null: none). */
 export function themeFocus(game) {
-  const id = game ? game.id : null;
-  if (id === wanted) return;
+  const id = game && !isAppEntry(game) ? game.id : null;
+  if (id === wanted) {
+    // Reselecting the same game after a failure is a fresh chance; a game
+    // known to have no theme stays quiet without another lookup.
+    if (!playing && !pending && failures > 0) {
+      failures = 0;
+      update(0);
+    }
+    return;
+  }
   wanted = id;
+  failures = 0;
+  failureKey = null;
+  noneKey = null;
   update();
 }
 
 /** Try a track from Options › Theme Music (null: back to the selected game's). */
 export function themePreview(track) {
   preview = track || null;
+  failures = 0;
+  failureKey = null;
+  noneKey = null;
   update(preview ? 600 : SETTLE);
 }
 
@@ -198,6 +244,9 @@ export function themeChanged(id) {
   }
   if (resume && resume.req === `g:${id}`) resume = null;
   pending = null;
+  failures = 0;
+  failureKey = null;
+  noneKey = null;
   job++;
   update(300);
 }
@@ -266,3 +315,22 @@ setThemeLostHandler(() => {
   if (!allowed()) setActive(false);
   update(0);
 });
+// The element refused/died: retry the same selection with backoff instead of
+// staying silent until the user moves away and back.
+setThemeFailedHandler(() => {
+  const key = playing;
+  playing = playingKey = null;
+  if (!key || !allowed()) {
+    if (!paused && !resume) setActive(false);
+    return;
+  }
+  const wait = noteFailure(key);
+  if (wait === null) {
+    setActive(false);
+    return;
+  }
+  update(wait);
+});
+// Focus returning without a window-state event (alt-tab quirks) still recovers.
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && update(0));
+window.addEventListener('focus', () => update(0));

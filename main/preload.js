@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('api', {
   storeSearch: invoke('store:search'),
   storeTags: invoke('store:tags'),
   storeApp: invoke('store:app'),
+  storeGameNews: invoke('store:gameNews'),
 
   updateState: invoke('update:state'),
   updateCheck: invoke('update:check'),

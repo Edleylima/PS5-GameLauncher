@@ -145,14 +145,32 @@ class OverlayManager {
     this.win.showInactive();
     this.win.setAlwaysOnTop(true, 'screen-saver');
     this.win.moveTop();
-    this.system.setPadForward(true);
+    // Buttons forwarding before the menu counts as open (bounded wait).
+    await Promise.race([Promise.resolve(this.system.setPadForward(true)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
+    if (!this.visible) return;
     this.onVisibility(true);
     // Take focus so the game stops reacting to input while the menu is open
     // (games read the controller only while they are the foreground window).
     // Fullscreen games sometimes take it straight back, so keep claiming it.
     const hwnd = this.hwndOf(this.win);
-    const ok = await this.system.focusWindow(hwnd);
-    if (!ok) this.win.focus();
+    let focused = false;
+    for (let i = 0; i < 7 && this.visible; i++) {
+      if (await this.system.focusWindow(hwnd)) { focused = true; break; }
+      this.win.focus();
+      this.win.moveTop();
+      await new Promise((r) => setTimeout(r, 160));
+      const now = await this.system.foreground().catch(() => null);
+      if (now && Number(now.hwnd) === Number(hwnd)) { focused = true; break; }
+    }
+    if (!this.visible) return;
+    if (!focused) {
+      const now = await this.system.foreground().catch(() => null);
+      if (!now || Number(now.hwnd) !== Number(hwnd)) {
+        // Never leave a menu up that can't be navigated.
+        await this.hideNow({ restoreFocus: true });
+        return;
+      }
+    }
     clearInterval(this.focusTimer);
     this.focusTimer = setInterval(async () => {
       if (!this.visible || !this.win) return clearInterval(this.focusTimer);
@@ -193,7 +211,7 @@ class OverlayManager {
       this.awake(false);
     }
     // Resume a paused game before it gets focus back.
-    await this.onVisibility(false);
+    await this.onVisibility(false, restoreFocus);
     if (restoreFocus && this.prevForeground) await this.system.focusWindow(this.prevForeground);
     this.prevForeground = null;
   }

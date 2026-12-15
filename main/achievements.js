@@ -263,7 +263,7 @@ class SteamAchievements {
         if (!known) error = err.message;
       }
     }
-    const unlocked = list.filter((a) => a.achieved).length;
+    const unlocked = list.filter((r) => !r.app).filter((a) => a.achieved).length;
     return {
       appId,
       total: list.length,
@@ -286,6 +286,7 @@ class SteamAchievements {
   onRunning(list) {
     const now = new Map();
     for (const r of list || []) {
+      if (r.app) continue;
       const g = this.library.find(r.id);
       if (g && g.steamAppId && /^\d+$/.test(String(g.steamAppId))) now.set(String(g.steamAppId), g);
     }
@@ -309,7 +310,7 @@ class SteamAchievements {
     if (!first || !first.total) {
       // No achievements here (or not readable yet): only the file is watched, in case it appears.
       w.have = new Set();
-    } else w.have = new Set(first.list.filter((a) => a.achieved).map((a) => a.id));
+    } else w.have = new Set(first.list.filter((r) => !r.app).filter((a) => a.achieved).map((a) => a.id));
     w.mtime = await this.statsTime(appId);
     if (this.watches.get(appId) !== w) return;
     w.timer = setInterval(async () => {
@@ -339,7 +340,7 @@ class SteamAchievements {
     try {
       const now = await this.read(appId, this.lang, web);
       if (!now.total || !now.known) return;
-      const fresh = now.list.filter((a) => a.achieved && !w.have.has(a.id));
+      const fresh = now.list.filter((r) => !r.app).filter((a) => a.achieved && !w.have.has(a.id));
       fresh.forEach((a) => w.have.add(a.id));
       this.cache.set(`${appId}|${this.lang}`, now);
       if (!fresh.length) return;

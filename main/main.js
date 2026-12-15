@@ -67,6 +67,8 @@ const DEFAULT_SETTINGS = {
   themeMusic: null, // null: on when yt-dlp is installed (see YtDlp)
   themeMusicVolume: 50,
   themeMusicNewGames: true,
+  exploreGameNews: true,
+  gameTrailers: true,
   // Screen
   hardwareAcceleration: true,
   fullscreen: true,
@@ -358,9 +360,11 @@ function start() {
   const obs = new ObsBridge({ dataDir, settings, send, system, defaultDir: () => path.join(app.getPath('videos'), 'PS5 Game Launcher') });
   overlay = new OverlayManager({
     system,
-    onVisibility: (visible) => {
+    onVisibility: (visible, restoreFocus) => {
       updatePassthroughMute();
-      updateSleep();
+      // Closing back onto the game refreezes at once (minimize + sleep);
+      // opening, or leaving to the launcher, uses the normal path.
+      updateSleep(!visible && restoreFocus);
       return visible ? schedulePause() : updatePause();
     },
     onBeforeShow: () => setSleep(false),
@@ -377,10 +381,15 @@ function start() {
   let asleep = false;
   let sleepTimer = null;
   const launcherInFront = () => !!(win && win.isVisible() && !win.isMinimized() && win.isFocused());
-  function updateSleep() {
+  function updateSleep(immediate = false) {
     clearTimeout(sleepTimer);
-    const idle = monitor.list().length > 0 && !launcherInFront() && !overlay.visible && !overlay.toastShown;
+    const idle = monitor.hasGame() && !launcherInFront() && !overlay.visible && !overlay.toastShown;
     if (!idle) return setSleep(false);
+    if (immediate) {
+      // Menu closed back onto the game: minimize and freeze now, no grace.
+      if (win && win.isVisible() && !win.isMinimized()) win.minimize();
+      return setSleep(true);
+    }
     // Give the game a moment to take over (and the launcher to minimize) first.
     sleepTimer = setTimeout(() => setSleep(true), 5000);
   }
@@ -409,7 +418,7 @@ function start() {
     pauseTimer = setTimeout(updatePause, 120);
   }
   async function updatePause() {
-    const cur = monitor.list().sort((a, b) => b.since - a.since)[0];
+    const cur = monitor.current();
     const launcherFront = !!(win && win.isVisible() && !win.isMinimized() && win.isFocused());
     const age = cur ? Date.now() - cur.since : 0;
     const settled = cur && age > 15000; // never pause a game that is still starting
@@ -471,7 +480,11 @@ function start() {
       // A Steam game's achievements are watched while it runs (their pop-ups).
       achievements.onRunning(list);
     },
-    onEnded: (id, minutes) => {
+    onEnded: (id, minutes, isApp) => {
+      if (isApp) {
+        send('game:exited', { id, minutes, app: true, shortLived: minutes < 1 });
+        return;
+      }
       if (launchingPad?.id === id) launchingPad = null;
       // It quit while still starting: stop keeping the launcher on top for it. The
       // watch itself goes on for a moment, in case a launcher process handed over.
@@ -514,7 +527,7 @@ function start() {
       },
       // Steam's install dialog is answered: back to the launcher (if it was the one in use).
       focus: () => {
-        if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !monitor.list().length) system.focusWindow(overlay.hwndOf(win)).catch(() => {});
+        if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !monitor.hasGame()) system.focusWindow(overlay.hwndOf(win)).catch(() => {});
       },
       // A game finished installing: the library picks it up as installed.
       installed: () => library.scan({ silent: true }).catch(() => {}),
@@ -567,7 +580,7 @@ function start() {
       if (overlay.mode === 'capture') overlay.requestClose();
       return;
     }
-    if (!monitor.list().length) return; // only games are captured
+    if (!monitor.hasGame()) return; // only games are captured
     overlay.show({ mode: 'capture', running: monitor.list(), capture: obs.publicState() });
   }
   system.on('share', () => {
@@ -624,6 +637,7 @@ function start() {
   /** A running game set to use the real controller (DualSense features): passthrough is off meanwhile. */
   function realControllerGame() {
     for (const r of monitor.list()) {
+      if (r.app) continue;
       const g = library.find(r.id);
       if (g && g.controllerMode === 'real') return g;
     }
@@ -635,7 +649,7 @@ function start() {
   let launchingPad = null; // { id, until }
   function emulationFor() {
     const own = (g) => (g && ['dualsense', 'dualshock4', 'xbox360'].includes(g.padEmulation) ? g.padEmulation : null);
-    for (const r of monitor.list().sort((a, b) => b.since - a.since)) {
+    for (const r of monitor.list().filter((x) => !x.app).sort((a, b) => b.since - a.since)) {
       const g = library.find(r.id);
       if (g) return own(g) || settings.data.passthroughEmulation || 'dualsense';
     }
@@ -1239,14 +1253,17 @@ function start() {
     if (!g) throw new Error('Game not found');
     // Already running: bring it back instead of starting a second copy.
     if (monitor.get(id)) return continueGame(id);
+    const isApp = monitor.isApp(id);
     monitor.noteLaunch(id);
-    launchingPad = { id, until: Date.now() + 90000 };
-    applyEmulation();
+    if (!isApp) {
+      launchingPad = { id, until: Date.now() + 90000 };
+      applyEmulation();
+    }
     if (g.source === 'emulator' && emulators.PLATFORMS.includes(g.platform)) {
       const note = await applySwitchPlayers(g).catch((err) => (console.warn('[switch players]', err), 'The emulator’s players couldn’t be set up.'));
       if (note) send('notify', { title: g.name, body: note, icon: 'gamepad', kind: 'game', gameId: g.id });
     }
-    setTimeout(applyEmulation, 91000); // it never showed up: back to the usual controller
+    if (!isApp) setTimeout(applyEmulation, 91000); // it never showed up: back to the usual controller
     const s = settings.data;
     // Play time, "running" state and returning to the launcher are handled by
     // the game monitor, which also sees games started through Steam / Epic.
@@ -1266,6 +1283,10 @@ function start() {
       library.save();
     }
     monitor.poke(300);
+    if (isApp) {
+      send('game:started', { id, app: true });
+      return result;
+    }
     whenGameShows(id, () => {
       send('game:started', { id });
       if (!win) return;
@@ -1491,6 +1512,10 @@ function start() {
   async function continueGame(id) {
     const r = monitor.get(id);
     if (!r) return { continued: false };
+    if (monitor.isApp(id)) {
+      const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
+      return { continued: !!ok };
+    }
     await resumeNow();
     if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
     const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
@@ -1501,6 +1526,7 @@ function start() {
 
   ipcMain.handle('game:close', async (e, id) => {
     const fromOverlay = !!(overlay.win && e.sender === overlay.win.webContents);
+    if (monitor.isApp(id)) return monitor.close(id);
     const r = monitor.get(id);
     closingPid = r ? r.pid : null;
     try {
@@ -1615,6 +1641,7 @@ function start() {
   ipcMain.handle('store:search', (_e, term, lang) => steamStore.search(term, lang));
   ipcMain.handle('store:tags', (_e, lang) => steamStore.tags(lang));
   ipcMain.handle('store:app', (_e, appid, lang) => steamStore.app(appid, lang));
+  ipcMain.handle('store:gameNews', (_e, lang) => steamStore.gameNews(lang));
 
   ipcMain.handle('cache:size', () => library.cacheSize());
   ipcMain.handle('app:dataDir', () => dataDir);

@@ -255,7 +255,8 @@ fn hold_for_toasts(app: &AppHandle) {
             let _ = win.set_ignore_cursor_events(false);
         }
         if !visible(&app) {
-            games::update_sleep(&app);
+            // Toast gone over a running game: freeze again at once.
+            games::refreeze_after_menu(&app);
         }
     });
 }
@@ -369,9 +370,12 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     winapi::show_topmost_at(hwnd, rect);
     winapi::move_top(hwnd);
-    {
-        let sys = l.system.clone();
-        tauri::async_runtime::spawn(async move { sys.set_pad_forward(true).await });
+    // Buttons must be forwarding before the menu is considered open: a menu
+    // that shows before the helper flips this on looks frozen on the pad.
+    // Bounded, so a slow helper never holds the menu hostage.
+    let _ = tokio::time::timeout(Duration::from_millis(800), l.system.set_pad_forward(true)).await;
+    if !current() {
+        return;
     }
     on_visibility(app, true).await;
     // Ready to take the game's picture (Home's wave starts from it): the
@@ -387,18 +391,40 @@ pub async fn show(app: &AppHandle, info: Value) {
     // Take focus so the game stops reacting to input while the menu is open
     // (games read the controller only while they are the foreground window).
     // Fullscreen games sometimes take it straight back, so keep claiming it.
-    let focused = l.system.focus_window(hwnd).await;
-    if !current() {
-        return;
-    }
-    if !focused {
-        let _ = win.set_focus();
-    }
-    crate::webview2::focus_page(&win);
     if exclusive {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { keep_game_down(&app, token).await });
     }
+    // Claim focus and verify it actually landed (fullscreen games and
+    // foreground-lock quirks can refuse the first tries). A menu that never
+    // gets focus would sit over the game swallowing nothing and navigating
+    // nowhere, so after a bounded retry it closes and hands focus back.
+    let mut focused = false;
+    for _ in 0..(if exclusive { 12 } else { 7 }) {
+        if !current() {
+            return;
+        }
+        if l.system.focus_window(hwnd).await || winapi::foreground_hwnd() == hwnd {
+            focused = true;
+            break;
+        }
+        let _ = win.set_focus();
+        winapi::move_top(hwnd);
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        if winapi::foreground_hwnd() == hwnd {
+            focused = true;
+            break;
+        }
+    }
+    if !current() {
+        return;
+    }
+    if !focused && winapi::foreground_hwnd() != hwnd {
+        crate::debug::note("overlay", serde_json::json!({ "focusFailed": true }));
+        hide_now(app, true).await;
+        return;
+    }
+    crate::webview2::focus_page(&win);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -620,6 +646,7 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
             winapi::hide_window(games::hwnd_of(&win));
             awake(app, false);
         }
+        games::refreeze_after_menu(app);
         return;
     }
     // Whatever is still open in the page goes too (it opened the launcher, or
@@ -644,6 +671,8 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
         if let Some(h) = prev {
             l.system.focus_window(h as isize).await;
         }
+        // Back on the game: freeze the launcher completely again, now.
+        games::refreeze_after_menu(app);
     }
 }
 

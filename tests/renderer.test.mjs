@@ -526,3 +526,47 @@ test('controller battery summary never invents a level for Xbox emulation', asyn
   assert.equal(showControllerBattery(), true);
   state.settings = {};
 });
+
+test('Apps-tab tools run beside games without counting as games', async () => {
+  const { state, setRunning, currentGame, playtimeOf, isRunningEntry } = await import('../renderer/js/state.js');
+  const ds4 = { id: 'ds4', name: 'DS4Windows', category: 'app', appTab: true, playtime: 999, lastPlayed: 50 };
+  const msi = { id: 'msi', name: 'MSI Afterburner', source: 'folder', launch: { type: 'exe', target: 'C:\\MSI\\MSIAfterburner.exe' }, appTab: true, playtime: 500 };
+  const game = { id: 'fc26', name: 'EA SPORTS FC 26', category: 'game', playtime: 120 };
+  state.games = [ds4, msi, game];
+  // Backend marks apps; even without the mark the library entry classifies.
+  setRunning([
+    { id: 'ds4', since: 300, app: true },
+    { id: 'msi', since: 200 },
+    { id: 'fc26', since: 100, app: false },
+  ]);
+  assert.deepEqual([...state.running], ['fc26']);
+  assert.deepEqual([...state.runningApps].sort(), ['ds4', 'msi']);
+  assert.equal(currentGame().id, 'fc26');
+  assert.equal(isRunningEntry(ds4), true);
+  assert.equal(playtimeOf(ds4), 0);
+  assert.equal(playtimeOf(msi), 0);
+  assert.equal(playtimeOf(game), 120);
+  // Only tools running: no game, so theme music / sleep / pause stay off.
+  setRunning([{ id: 'ds4', since: 300, app: true }]);
+  assert.equal(state.running.size, 0);
+  assert.equal(currentGame(), null);
+  setRunning([]);
+});
+
+test('trailers are https-only and highlight first', async () => {
+  const { playableMovies } = await import('../renderer/js/ui/gamevideo.js');
+  const movies = playableMovies([
+    { name: 'Gameplay', mp4: 'https://cdn.example/480.mp4' },
+    { name: 'Launch Trailer', highlight: true, webm: 'https://cdn.example/max.webm', thumbnail: 'https://cdn.example/t.jpg' },
+    { name: 'Bad', mp4: 'javascript:alert(1)' },
+    { name: 'Empty' },
+  ]);
+  assert.deepEqual(movies.map((m) => m.name), ['Launch Trailer', 'Gameplay']);
+});
+
+test('V23 defaults: game news and trailers on', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
+  assert.equal(defaults.exploreGameNews, true);
+  assert.equal(defaults.gameTrailers, true);
+});

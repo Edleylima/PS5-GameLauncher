@@ -164,6 +164,7 @@
     storeSearch: 'store:search',
     storeTags: 'store:tags',
     storeApp: 'store:app',
+    storeGameNews: 'store:gameNews',
     epicStoreQuery: 'epicstore:query',
     epicStoreApp: 'epicstore:app',
 

@@ -1067,6 +1067,9 @@ pub fn on_running(app: &AppHandle, list: &Value) {
     let mut now: HashMap<String, Value> = HashMap::new();
     if crate::setting(app, "emulatorAchievements") != Value::Bool(false) {
         for r in list.as_array().cloned().unwrap_or_default() {
+            if r["app"] == true {
+                continue;
+            }
             let Some(id) = r["id"].as_str() else { continue };
             let Some(g) = library::find(app, id) else { continue };
             if supports_game(&g) {

@@ -3,7 +3,7 @@
 
 import { h, escapeHtml, fmtPlaytime, timeAgo, fmtDate, fmtBytes } from '../util.js';
 import { icon } from '../icons.js';
-import { api, artUrl, state, on, playtimeOf, lastActive, sourceName, gamesIn, sortGames, findGame, downloadFor, isInstalled } from '../state.js';
+import { api, artUrl, state, on, playtimeOf, lastActive, sourceName, gamesIn, sortGames, findGame, downloadFor, isInstalled, isAppEntry } from '../state.js';
 import { FocusList } from './overlay.js';
 import { mouseActive } from '../input.js';
 import { launchGame, gameOptions, isRunning } from './gameactions.js';
@@ -17,6 +17,7 @@ import { t, language } from '../i18n.js';
 import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, startUpdate, startInstall, pulsing } from './downloads.js';
 import { ExploreHub } from './explore.js';
 import { hasAchievements, cachedAchievements, achievementsFor, trophyBoxHtml, trophyCardHtml, openAchievements } from './achievements.js';
+import { openGameVideo, trailersEnabled } from './gamevideo.js';
 
 /*
  * Game logos are decoded before they go on screen. A picture the page shows
@@ -224,7 +225,7 @@ export class HubPanel {
       h(
         'div',
         { class: 'hub-stats' },
-        running ? h('div', { class: 'pill running', html: `<i class="dot"></i>Running` }) : null,
+        running ? h('div', { class: 'pill running', html: `<i class="dot"></i>${escapeHtml(t('Running'))}` }) : null,
         isInstalled(g) ? null : h('div', { class: 'pill', html: `${icon('download')}<span>${escapeHtml(t('Not installed'))}</span>` }),
         pt ? h('div', { class: 'pill hub-pt', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )
@@ -248,16 +249,30 @@ export class HubPanel {
           ? { label: dl.status === 'paused' ? 'Resume' : 'View Download', icon: 'download', primary: true, run: () => (dl.status === 'paused' ? startUpdate(findGame(g.id) || g) : this.host.openView('downloads')) }
           : this.dlMode === 'download'
             ? { label: 'Download', icon: 'download', primary: true, run: () => startInstall(findGame(g.id) || g) }
-            : { label: 'Play', icon: 'play', primary: true, run: (el) => launchGame(findGame(g.id) || g, { from: el }) };
-    this.actionDefs = [primary, { icon: 'more', round: true, label: 'Options', run: (el) => gameOptions(findGame(g.id) || g, el) }];
+            : { label: isAppEntry(g) ? 'Open' : 'Play', icon: 'play', primary: true, run: (el) => launchGame(findGame(g.id) || g, { from: el }) };
+    this.actionDefs = [primary];
+    if (!isAppEntry(g) && trailersEnabled()) {
+      this.actionDefs.push({ label: 'Watch Video', icon: 'play', withIcon: true, run: () => openGameVideo(findGame(g.id) || g) });
+    }
+    this.actionDefs.push({ icon: 'more', round: true, label: 'Options', run: (el) => gameOptions(findGame(g.id) || g, el) });
     if (this.dlMode === 'active' && dl.status === 'paused' && isInstalled(g)) this.actionDefs.splice(1, 0, { label: 'Play', icon: 'play', run: (el) => launchGame(findGame(g.id) || g, { from: el }) });
 
     const shots = g.screenshots || [];
     const m = g.meta || {};
+    const app = isAppEntry(g);
     this.cardDefs = [
       {
         cls: 'card-progress',
-        html: `
+        html: app
+          ? `
+          <div class="card-head">${icon('bag')}<span>${t('App')}</span></div>
+          <div class="stats3 app-stats">
+            <div><b>${escapeHtml(t(running ? 'Running' : 'Not running'))}</b><span>${t('Status')}</span></div>
+            <div><b>${lastActive(g) ? escapeHtml(shortAgo(lastActive(g))) : '—'}</b><span>${t('Last opened')}</span></div>
+            <div><b>${g.launchCount || 0}</b><span>${t('Launches')}</span></div>
+          </div>
+          <div class="card-foot">${escapeHtml(t('Added {date}', { date: fmtDate(g.addedAt) }))}</div>`
+          : `
           <div class="card-head">${icon('clock')}<span>${t('Your Activity')}</span></div>
           <div class="stats3">
             <div><b>${pt ? fmtPlaytime(pt) : '—'}</b><span>${t('Play time')}</span></div>
@@ -276,6 +291,16 @@ export class HubPanel {
           <div class="card-foot">${escapeHtml([m.developer, m.released ? new Date(m.released).getFullYear() : ''].filter(Boolean).join(' · '))}</div>`,
         run: () => this.showDetails(g),
       },
+      !app && trailersEnabled()
+        ? {
+            cls: 'card-video',
+            html: `
+          <div class="card-head">${icon('play')}<span>${t('Watch Video')}</span></div>
+          <div class="about-text">${escapeHtml(t('The official trailer. It only loads and plays when you press it.'))}</div>
+          <div class="card-foot">${escapeHtml(g.steamAppId ? t('Trailer from Steam') : t('No Steam trailer linked'))}</div>`,
+            run: () => openGameVideo(findGame(g.id) || g),
+          }
+        : null,
     ].filter(Boolean);
     if (hasAchievements(g)) this.loadTrophies(g);
     if (shots.length) {
@@ -293,7 +318,7 @@ export class HubPanel {
     this.cardDefs.push({
       cls: 'card-details',
       html: `
-        <div class="card-head">${icon('folder')}<span>${t('Game Details')}</span></div>
+        <div class="card-head">${icon('folder')}<span>${t(app ? 'App Details' : 'Game Details')}</span></div>
         <dl class="kv">
           <dt>${t('Source')}</dt><dd>${escapeHtml(sourceName(g))}</dd>
           ${m.publisher ? `<dt>${t('Publisher')}</dt><dd>${escapeHtml(m.publisher)}</dd>` : ''}

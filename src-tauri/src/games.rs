@@ -321,6 +321,30 @@ pub fn update_sleep(app: &AppHandle) {
     });
 }
 
+/// The quick menu just closed back onto a running game: freeze again at
+/// once, not after update_sleep's 5 s grace. The main window minimizes, the
+/// page is told it is occluded/asleep (effects, music, polling and CSS
+/// animations all stop on that signal), and set_sleep drops the renderer/GPU
+/// helpers into efficiency mode with trimmed memory. Focus has already been
+/// handed back to the game by the caller.
+pub fn refreeze_after_menu(app: &AppHandle) {
+    let l = launcher(app);
+    if l.monitor.is_empty() || overlay::visible(app) || overlay::toast_shown(app) || launcher_in_front(app) {
+        return;
+    }
+    if let Some(w) = main_window(app) {
+        let h = hwnd_of(&w);
+        if winapi::is_visible(h) && !winapi::is_iconic(h) {
+            let _ = w.minimize();
+        }
+    }
+    set_occluded(app, true);
+    // Cancel any pending grace timer and sleep now.
+    l.games.sleep_gen.fetch_add(1, Ordering::SeqCst);
+    set_sleep(app, true);
+    crate::debug::note("sleep", serde_json::json!({ "refreezeAfterMenu": true }));
+}
+
 pub fn set_sleep(app: &AppHandle, on: bool) {
     let l = launcher(app);
     if !on {
@@ -525,9 +549,15 @@ pub fn on_change(app: &AppHandle, list: Value) {
     tauri::async_runtime::spawn(async move { crate::obs::on_running(&app, list).await });
 }
 
-/// Monitor hook: a game ended after `minutes`.
-pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
-    crate::debug::note("gameEnded", serde_json::json!({ "game": id, "minutes": minutes }));
+/// Monitor hook: a game (or Apps-tab tool) ended after `minutes`.
+pub fn on_ended(app: &AppHandle, id: &str, minutes: i64, is_app: bool) {
+    crate::debug::note("gameEnded", serde_json::json!({ "game": id, "minutes": minutes, "app": is_app }));
+    if is_app {
+        // A background tool closing changes nothing for the game in front:
+        // no play time, no overlay hide, no return-to-launcher.
+        send(app, "game:exited", json!({ "id": id, "minutes": minutes, "app": true, "shortLived": minutes < 1 }));
+        return;
+    }
     let l = launcher(app);
     // It quit while still starting: stop keeping the launcher on top for it.
     // The watch itself goes on for a moment, in case a launcher process handed over.
@@ -586,7 +616,7 @@ pub async fn frame(app: &AppHandle, id: &str) -> Value {
 pub async fn menu_frame(app: &AppHandle, front: Option<i64>) -> Option<String> {
     let l = launcher(app);
     let list = l.monitor.list();
-    let pids: Vec<u64> = list.as_array().map(|a| a.iter().filter_map(|r| r["pid"].as_u64()).collect()).unwrap_or_default();
+    let pids: Vec<u64> = list.as_array().map(|a| a.iter().filter(|r| r["app"] != true).filter_map(|r| r["pid"].as_u64()).collect()).unwrap_or_default();
     let req = match front.filter(|h| pids.contains(&(winapi::window_pid(*h as isize) as u64))) {
         Some(h) => ("captureWindow", json!({ "hwnd": h, "width": 1920 })),
         None => {
@@ -601,6 +631,11 @@ pub async fn menu_frame(app: &AppHandle, front: Option<i64>) -> Option<String> {
 pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     let l = launcher(app);
     let Some(r) = l.monitor.get(id) else { return json!({ "continued": false }) };
+    if l.monitor.is_app(id) {
+        // Bring the tool forward only: never resume/hide/minimize around it.
+        let ok = l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v));
+        return json!({ "continued": ok });
+    }
     resume_now(app).await;
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
@@ -632,9 +667,12 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     if l.monitor.get(id).is_some() {
         return Ok(continue_game(app, id).await);
     }
+    let is_app = crate::monitor::is_app_entry(&g);
     l.monitor.note_launch(id);
-    controller::note_launching(app, id);
-    controller::apply_emulation(app);
+    if !is_app {
+        controller::note_launching(app, id);
+        controller::apply_emulation(app);
+    }
     if g["source"] == "emulator" && emulators::PLATFORMS.contains(&g["platform"].as_str().unwrap_or("")) {
         let note = match controller::apply_switch_players(app, &g).await {
             Ok(n) => n,
@@ -660,7 +698,7 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
             send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game", "gameId": g["id"] }));
         }
     }
-    {
+    if !is_app {
         // It never showed up: back to the usual controller.
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -682,6 +720,12 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     // Only a successful handoff counts as a play. This also saves a newly found direct target.
     library::note_launch(app, id);
     monitor::poke(app, 300);
+    if is_app {
+        // No cover, no minimize/close-the-launcher, no game window watch:
+        // a tool opens beside whatever is running and the launcher stays.
+        send(app, "game:started", json!({ "id": id, "app": true }));
+        return Ok(result);
+    }
     let app2 = app.clone();
     let id2 = id.to_string();
     when_game_shows(app, id, move || {
@@ -859,6 +903,9 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
 
 pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
     let l = launcher(app);
+    if l.monitor.is_app(id) {
+        return monitor::close(app, id).await;
+    }
     *l.games.closing_pid.lock().unwrap() = l.monitor.get(id).map(|r| r.pid);
     if l.games.paused_pid.lock().unwrap().is_some() {
         resume_now(app).await;

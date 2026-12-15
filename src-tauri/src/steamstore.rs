@@ -436,6 +436,38 @@ pub fn html_text(html: &str) -> String {
     lines.join("\n")
 }
 
+fn https_url(v: &Value) -> Option<String> {
+    v.as_str().filter(|u| u.starts_with("https://") && u.len() < 2048).map(str::to_string)
+}
+
+/// Official trailers from appdetails, light first: the 480p file is plenty on
+/// a TV and cheap to decode; nothing is fetched until the user presses play.
+fn movies_of(d: &Value) -> Vec<Value> {
+    let mut out: Vec<Value> = d["movies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let mp4 = https_url(&m["mp4"]["480"]).or_else(|| https_url(&m["mp4"]["max"]));
+            let webm = https_url(&m["webm"]["480"]).or_else(|| https_url(&m["webm"]["max"]));
+            if mp4.is_none() && webm.is_none() {
+                return None;
+            }
+            Some(json!({
+                "id": m["id"],
+                "name": m["name"].as_str().unwrap_or("Trailer"),
+                "thumbnail": https_url(&m["thumbnail"]),
+                "highlight": m["highlight"] == true,
+                "mp4": mp4,
+                "webm": webm,
+            }))
+        })
+        .take(8)
+        .collect();
+    out.sort_by_key(|m| if m["highlight"] == true { 0 } else { 1 });
+    out
+}
+
 /// Everything the game's page shows: the item (art, price, rating), the
 /// editions with their prices, about, details, requirements, add-ons.
 pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
@@ -498,8 +530,134 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
         "editions": editions,
         "requiredAge": d["required_age"],
         "achievements": d["achievements"]["total"],
+        "movies": movies_of(&d),
         "price": d["price_overview"].clone(),
     }))
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Game news (Explore): real announcements, games owned or not         */
+/* ------------------------------------------------------------------ */
+
+/// Big, known games to ask news about: Steam's top sellers (already
+/// adult-filtered by slim), reviewed enough to be real releases.
+fn news_candidates(items: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for it in items {
+        let appid = it["appid"].as_str().unwrap_or("");
+        if appid.is_empty() || out.iter().any(|x: &Value| x["appid"].as_str() == Some(appid)) {
+            continue;
+        }
+        if it["type"].as_i64().unwrap_or(0) != 0 {
+            continue;
+        }
+        let reviews = it["review"]["count"].as_i64().unwrap_or(0);
+        if reviews > 0 && reviews < 5000 {
+            continue;
+        }
+        out.push(it.clone());
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
+}
+
+/// Steam announcement markup as plain text: clan-image tokens and BBCode
+/// dropped, HTML through html_text, bounded for a card/dialog summary.
+fn clean_news_text(raw: &str) -> String {
+    let mut text = raw.to_string();
+    for token in ["{STEAM_CLAN_LOC_IMAGE}", "{STEAM_CLAN_IMAGE}", "{STEAM_CLAN_LOC_VIDEO}"] {
+        while let Some(i) = text.find(token) {
+            let rest = &text[i + token.len()..];
+            let end = rest.find(|c: char| c.is_whitespace() || c == '[' || c == '<').unwrap_or(rest.len());
+            text.replace_range(i..i + token.len() + end, " ");
+        }
+    }
+    // BBCode tags ([b], [url=...], [img]...[/img] content included for img).
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..i]);
+        let Some(e) = rest[i..].find(']') else {
+            out.push_str(&rest[i..]);
+            rest = "";
+            break;
+        };
+        let tag = rest[i + 1..i + e].to_lowercase();
+        rest = &rest[i + e + 1..];
+        if tag == "img" || tag == "video" {
+            let close = format!("[/{tag}]");
+            if let Some(c) = rest.to_lowercase().find(&close) {
+                rest = &rest[c + close.len()..];
+            }
+        } else if tag == "br" || tag == "p" || tag == "/p" {
+            out.push('\n');
+        }
+    }
+    out.push_str(rest);
+    let cleaned = html_text(&out);
+    let mut summary: String = cleaned.chars().take(900).collect();
+    if cleaned.chars().count() > 900 {
+        summary.push('…');
+    }
+    summary
+}
+
+/// Real news about games in general (ISteamNews, no key): announcements for
+/// current top sellers, newest first. Cached; a dozen small requests at most,
+/// and only when Explore asks.
+pub async fn game_news(l: &str) -> Result<Value, String> {
+    let top = query(&json!({ "start": 0, "count": 40, "sort": 10 }), l).await?;
+    let candidates = news_candidates(top["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
+    let mut tasks = Vec::new();
+    for game in candidates {
+        let appid = game["appid"].as_str().unwrap_or("").to_string();
+        tasks.push(tokio::spawn(async move {
+            let url = format!(
+                "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={appid}&count=2&maxlength=900&feeds=steam_community_announcements&format=json"
+            );
+            let news = get(&url, Duration::from_secs(1800)).await.ok();
+            (game, news)
+        }));
+    }
+    let mut items: Vec<Value> = Vec::new();
+    for task in tasks {
+        let Ok((game, news)) = task.await else { continue };
+        let Some(news) = news else { continue };
+        for n in news["appnews"]["newsitems"].as_array().into_iter().flatten() {
+            let title = n["title"].as_str().unwrap_or("").trim();
+            let date = n["date"].as_i64().unwrap_or(0);
+            if title.is_empty() || date <= 0 || adult_title(title) {
+                continue;
+            }
+            items.push(json!({
+                "id": n["gid"].as_str().unwrap_or(""),
+                "appid": game["appid"],
+                "game": game["name"],
+                "art": game["art"],
+                "title": title,
+                "summary": clean_news_text(n["contents"].as_str().unwrap_or("")),
+                "date": date * 1000,
+                "url": https_url(&n["url"]),
+                "author": n["author"].as_str().unwrap_or(""),
+            }));
+        }
+    }
+    items.sort_by_key(|n| -n["date"].as_i64().unwrap_or(0));
+    let mut seen: Vec<String> = Vec::new();
+    items.retain(|n| {
+        let key = format!("{}|{}", n["appid"].as_str().unwrap_or(""), n["title"].as_str().unwrap_or(""));
+        if seen.contains(&key) {
+            false
+        } else {
+            seen.push(key);
+            true
+        }
+    });
+    items.truncate(20);
+    Ok(json!({ "items": items }))
 }
 
 #[cfg(test)]
@@ -520,6 +678,34 @@ mod tests {
         assert!(!adult_item(&json!({ "name": "Granblue Fantasy Versus: Rising", "tagids": [12095, 6650] })));
         assert!(slim(&json!({ "appid": 1, "success": 1, "name": "Game", "content_descriptorids": [3] })).is_none());
         assert!(slim(&json!({ "appid": 3240220, "success": 1, "name": "Grand Theft Auto V Enhanced", "content_descriptorids": [1, 2, 5], "tagids": [12095, 6650] })).is_some());
+    }
+
+    #[test]
+    fn trailers_are_sanitised_and_highlight_first() {
+        let d = json!({ "movies": [
+            { "id": 2, "name": "Gameplay", "highlight": false, "mp4": { "480": "https://cdn.example/480.mp4", "max": "https://cdn.example/max.mp4" } },
+            { "id": 1, "name": "Launch Trailer", "highlight": true, "thumbnail": "https://cdn.example/t.jpg", "webm": { "max": "https://cdn.example/max.webm" } },
+            { "id": 3, "name": "Bad", "mp4": { "max": "javascript:alert(1)" } },
+        ]});
+        let movies = movies_of(&d);
+        assert_eq!(movies.len(), 2);
+        assert_eq!(movies[0]["name"], json!("Launch Trailer"));
+        assert_eq!(movies[1]["mp4"], json!("https://cdn.example/480.mp4"));
+    }
+
+    #[test]
+    fn game_news_candidates_and_text() {
+        let items = vec![
+            json!({ "appid": "1", "name": "Big", "type": 0, "review": { "count": 90000 } }),
+            json!({ "appid": "1", "name": "Big again", "type": 0, "review": { "count": 90000 } }),
+            json!({ "appid": "2", "name": "Tiny", "type": 0, "review": { "count": 12 } }),
+            json!({ "appid": "3", "name": "DLC", "type": 4, "review": { "count": 90000 } }),
+            json!({ "appid": "4", "name": "New", "type": 0 }),
+        ];
+        let picked: Vec<&str> = news_candidates(&items).iter().filter_map(|i| i["appid"].as_str()).collect();
+        assert_eq!(picked, vec!["1", "4"]);
+        let text = clean_news_text("{STEAM_CLAN_LOC_IMAGE}/abc/def.jpg [b]Update[/b] is live!<br>[img]https://x/y.jpg[/img] See [url=https://example.com]notes[/url].");
+        assert_eq!(text, "Update is live!\nSee notes.");
     }
 
     #[test]

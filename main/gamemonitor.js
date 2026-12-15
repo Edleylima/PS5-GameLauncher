@@ -41,13 +41,23 @@ function titleScore(title, name) {
   return hit / words.length;
 }
 
+/** Apps-tab tool (mirrors renderer isAppEntry): tracked, never a game. */
+function isAppEntry(g) {
+  if (!g) return false;
+  if (g.appTab === true || g.category === 'app') return true;
+  if (g.appTab === false || g.category === 'media') return false;
+  if (g.source !== 'folder' && g.source !== 'manual') return false;
+  const target = String((g.launch && g.launch.target) || g.path || g.exe || '').trim();
+  return /\.(bat|cmd)$/i.test(target);
+}
+
 class GameMonitor {
   /**
    * @param {object} o
    * @param {import('./library').Library} o.library
    * @param {import('./system').SystemBridge} o.system
-   * @param {(running: {id:string, pid:number, since:number}[]) => void} o.onChange
-   * @param {(gameId: string, minutes: number) => void} o.onEnded
+   * @param {(running: {id:string, pid:number, since:number, app:boolean}[]) => void} o.onChange
+   * @param {(gameId: string, minutes: number, app: boolean) => void} o.onEnded
    */
   constructor({ library, system, onChange, onEnded }) {
     this.library = library;
@@ -75,7 +85,20 @@ class GameMonitor {
   }
 
   list() {
-    return [...this.running.entries()].map(([id, r]) => ({ id, pid: r.pid, since: r.since }));
+    return [...this.running.entries()].map(([id, r]) => ({ id, pid: r.pid, since: r.since, app: isAppEntry(this.library.find(id)) }));
+  }
+
+  /** Most recently started running game (apps never count), or null. */
+  current() {
+    return this.list().filter((r) => !r.app).sort((a, b) => b.since - a.since)[0] || null;
+  }
+
+  hasGame() {
+    return !!this.current();
+  }
+
+  isApp(id) {
+    return isAppEntry(this.library.find(id));
   }
 
   get(id) {
@@ -273,7 +296,7 @@ class GameMonitor {
         if (!found.has(id)) {
           changed = true;
           const minutes = Math.round((Date.now() - r.since) / 60000);
-          this.onEnded(id, minutes);
+          this.onEnded(id, minutes, isAppEntry(this.library.find(id)));
         }
       }
       for (const id of found.keys()) if (!this.running.has(id)) changed = true;
@@ -317,4 +340,4 @@ class GameMonitor {
   }
 }
 
-module.exports = { GameMonitor, titleScore };
+module.exports = { GameMonitor, titleScore, isAppEntry };

@@ -74,8 +74,15 @@ const apiUrl = (method, input) => `https://api.steampowered.com/${method}/v1/?in
 const str = (v) => (typeof v === 'string' && v ? v : null);
 
 /** An item as the page uses it: name, art (Steam CDN URLs), price, rating. */
+const adultTitle = (name) => /hentai|porn|nsfw|xxx|adult only/i.test(String(name || ''));
+function adultItem(item) {
+  const desc = [...(item.content_descriptorids || []), ...((item.content_descriptors && item.content_descriptors.ids) || [])];
+  return desc.some((id) => id === 3 || id === 4) || (item.tagids || []).includes(9130) || adultTitle(item.name);
+}
+
 function slim(item) {
   if (!item || typeof item.appid !== 'number' || (item.success != null && item.success !== 1)) return null;
+  if (adultItem(item)) return null;
   const name = str(item.name);
   if (!name) return null;
   const appid = item.appid;
@@ -253,6 +260,20 @@ function htmlText(html) {
  * Everything the game's page shows: the item (art, price, rating), the
  * editions with their prices, about, details, requirements, add-ons.
  */
+const httpsUrl = (u) => (typeof u === 'string' && u.startsWith('https://') && u.length < 2048 ? u : null);
+function moviesOf(d) {
+  return (Array.isArray(d && d.movies) ? d.movies : [])
+    .map((m) => {
+      const mp4 = httpsUrl(m && m.mp4 && (m.mp4['480'] || m.mp4.max));
+      const webm = httpsUrl(m && m.webm && (m.webm['480'] || m.webm.max));
+      if (!mp4 && !webm) return null;
+      return { id: m.id, name: m.name || 'Trailer', thumbnail: httpsUrl(m.thumbnail), highlight: m.highlight === true, mp4, webm };
+    })
+    .filter(Boolean)
+    .slice(0, 8)
+    .sort((a, b) => Number(b.highlight) - Number(a.highlight));
+}
+
 async function app(appid, l) {
   appid = String(appid || '');
   if (!/^\d+$/.test(appid)) throw new Error('Not a Steam app id.');
@@ -304,8 +325,68 @@ async function app(appid, l) {
     editions,
     requiredAge: D.required_age,
     achievements: D.achievements && D.achievements.total,
+    movies: moviesOf(D),
     price: D.price_overview || null,
   };
 }
 
-module.exports = { query, items, featured, search, tags, app, htmlText };
+
+function newsCandidates(items) {
+  const out = [];
+  for (const it of items || []) {
+    if (!it || !it.appid || out.some((x) => x.appid === it.appid)) continue;
+    if ((it.type || 0) !== 0) continue;
+    const reviews = (it.review && it.review.count) || 0;
+    if (reviews > 0 && reviews < 5000) continue;
+    out.push(it);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+function cleanNewsText(raw) {
+  let text = String(raw || '');
+  for (const token of ['{STEAM_CLAN_LOC_IMAGE}', '{STEAM_CLAN_IMAGE}', '{STEAM_CLAN_LOC_VIDEO}']) {
+    text = text.split(token).map((part, i) => (i === 0 ? part : part.replace(/^\S+/, ' '))).join('');
+  }
+  text = text.replace(/\[(img|video)\][\s\S]*?\[\/\1\]/gi, ' ').replace(/\[(br|p|\/p)\]/gi, '\n').replace(/\[[^\]]*\]/g, '');
+  const cleaned = htmlText(text);
+  return cleaned.length > 900 ? cleaned.slice(0, 900) + '…' : cleaned;
+}
+
+/** Real news about games in general (ISteamNews, no key), newest first. */
+async function gameNews(l) {
+  const top = await query({ start: 0, count: 40, sort: 10 }, l);
+  const candidates = newsCandidates(top.items);
+  const perGame = await Promise.all(candidates.map(async (game) => {
+    const url = `https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${game.appid}&count=2&maxlength=900&feeds=steam_community_announcements&format=json`;
+    const news = await get(url, 30 * 60 * 1000).catch(() => null);
+    return ((news && news.appnews && news.appnews.newsitems) || [])
+      .filter((n) => n && n.title && n.date > 0 && !adultTitle(n.title))
+      .map((n) => ({
+        id: n.gid || '',
+        appid: game.appid,
+        game: game.name,
+        art: game.art,
+        title: String(n.title).trim(),
+        summary: cleanNewsText(n.contents),
+        date: n.date * 1000,
+        url: httpsUrl(n.url),
+        author: n.author || '',
+      }));
+  }));
+  const seen = new Set();
+  return {
+    items: perGame.flat()
+      .sort((a, b) => b.date - a.date)
+      .filter((n) => {
+        const key = `${n.appid}|${n.title}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 20),
+  };
+}
+
+module.exports = { query, items, featured, search, tags, app, htmlText, moviesOf, gameNews, newsCandidates, cleanNewsText };

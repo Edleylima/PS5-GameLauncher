@@ -411,6 +411,9 @@ pub fn on_running(app: &AppHandle, list: &Value) {
     crate::emu_achievements::on_running(app, list);
     let mut now: HashMap<String, Value> = HashMap::new();
     for r in list.as_array().cloned().unwrap_or_default() {
+        if r["app"] == true {
+            continue;
+        }
         let Some(g) = r["id"].as_str().and_then(|id| library::find(app, id)) else { continue };
         let sid = crate::util::js_str(&g["steamAppId"]);
         if !sid.is_empty() && sid.chars().all(|c| c.is_ascii_digit()) {

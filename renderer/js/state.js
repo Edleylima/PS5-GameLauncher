@@ -9,8 +9,10 @@ export const state = {
   settings: {},
   games: [],
   info: {},
-  running: new Set(),
+  running: new Set(), // games only: Apps-tab tools never count as a running game
   runningSince: {}, // gameId -> timestamp the session started
+  runningApps: new Set(),
+  runningAppsSince: {}, // appId -> timestamp the tool started
   notifications: [],
   scan: { active: false },
   downloads: { items: [] }, // Steam updates (main/steamdownloads.js)
@@ -45,7 +47,10 @@ export async function loadState() {
 
   api.on('library:changed', (games) => {
     state.games = games;
+    // Moving an entry to/from Apps reclassifies it at once, even while it runs.
+    setRunning(state.runningList || []);
     emit('games');
+    emit('running');
   });
   api.on('settings:changed', (settings) => {
     state.settings = settings;
@@ -93,10 +98,26 @@ export async function loadState() {
   });
 }
 
-function setRunning(list) {
+export function setRunning(list) {
   const items = (list || []).map((x) => (typeof x === 'string' ? { id: x, since: Date.now() } : x));
-  state.running = new Set(items.map((x) => x.id));
-  state.runningSince = Object.fromEntries(items.map((x) => [x.id, x.since]));
+  state.runningList = items;
+  const games = [];
+  const apps = [];
+  for (const item of items) {
+    const entry = state.games.find((g) => g.id === item.id);
+    // The backend marks Apps explicitly; the library entry is the fallback
+    // (older backends, previews), so a background tool can never pose as a game.
+    const app = typeof item.app === 'boolean' ? item.app : isAppEntry(entry);
+    (app ? apps : games).push(item);
+  }
+  state.running = new Set(games.map((x) => x.id));
+  state.runningSince = Object.fromEntries(games.map((x) => [x.id, x.since]));
+  state.runningApps = new Set(apps.map((x) => x.id));
+  state.runningAppsSince = Object.fromEntries(apps.map((x) => [x.id, x.since]));
+}
+
+export function isRunningEntry(game) {
+  return !!game && (state.running.has(game.id) || state.runningApps.has(game.id));
 }
 
 /** The game that is running now (most recently started), or null. */
@@ -179,6 +200,9 @@ export function lastActive(g) {
 }
 
 export function playtimeOf(g) {
+  // Background tools (MSI Afterburner, DS4Windows…) earn no play time, even
+  // if an older build recorded some before Apps were separated from games.
+  if (!g || isAppEntry(g)) return 0;
   return Math.max(g.steamPlaytime || 0, g.playtime || 0);
 }
 

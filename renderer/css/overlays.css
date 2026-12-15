@@ -2941,3 +2941,64 @@ html.font-sst .pom-profile .pom-item {
 .web-login .dlg-hints {
   margin-top: 2rem;
 }
+
+/* Game trailer (ui/gamevideo.js): only ever on screen after Watch Video. */
+.game-video-overlay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  padding: 5rem 9rem;
+  background: rgba(4, 6, 12, 0.88);
+}
+.gv-head { width: min(150rem, 100%); text-align: left; }
+.gv-game { font-size: 4.2rem; font-weight: 700; line-height: 1.1; }
+.gv-title { margin-top: 0.6rem; font-size: 2.4rem; color: var(--text-2); }
+.gv-body { width: min(150rem, 100%); display: flex; flex-direction: column; gap: 1.6rem; }
+.gv-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 62vh;
+  margin: 0 auto;
+  border-radius: 1.6rem;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 2.4rem 6rem rgba(0, 0, 0, 0.55), 0 0 0 0.15rem rgba(255, 255, 255, 0.14);
+}
+.gv-video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.gv-progress { height: 0.7rem; border-radius: 99rem; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.gv-progress i { display: block; height: 100%; width: 0; border-radius: inherit; background: #fff; }
+.gv-time { font-size: 2rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.gv-controls { display: flex; flex-wrap: wrap; gap: 1.4rem; }
+.gv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 6.4rem;
+  padding: 0 3rem;
+  border-radius: 99rem;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 2.3rem;
+  font-weight: 600;
+}
+.gv-btn .ic { width: 2.6rem; height: 2.6rem; }
+.gv-btn.focused { background: #fff; color: #111; }
+.gv-loading, .gv-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.6rem;
+  min-height: 34rem;
+  border-radius: 1.6rem;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 2.5rem;
+  color: var(--text-2);
+  text-align: center;
+  padding: 4rem;
+}
+.gv-empty { flex-direction: column; }
+.gv-empty .ic { width: 6rem; height: 6rem; opacity: 0.75; }
+.gv-empty p { max-width: 90rem; line-height: 1.45; }

@@ -25,6 +25,7 @@ import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.j
 import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 import { showControllerBattery } from '../dualsense.js';
+import { infoDialog } from './dialogs.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
@@ -126,6 +127,13 @@ export class ExploreHub {
     this.newsDone = false;
     this.newsLoading = false;
     this.newsLang = 'english';
+    this.gameNewsItems = []; // real announcements (Steam News), owned or not
+    this.gameNewsItem = null;
+    this.gameNewsIndex = 0;
+    this.gameNewsDir = 0;
+    this.gameNewsAt = 0;
+    this.gameNewsLoading = false;
+    this.gameNewsFailed = false;
     this.wantRow = 0;
     this.mostIndex = 0;
     this.mostGame = null;
@@ -146,6 +154,7 @@ export class ExploreHub {
     // repacks the rest with no holes. Nothing else is removed or shrunk.
     this.widgets = [
       { id: 'news', rs: 2, setting: 'exploreNews', build: () => this.buildNews(), run: () => this.openNews() },
+      { id: 'gamenews', rs: 2, setting: 'exploreGameNews', build: () => this.buildGameNews(), run: () => this.openGameNews() },
       { id: 'activity', rs: 2, setting: 'exploreMostPlayed', build: () => this.buildActivity(), run: () => this.openMostPlayed() },
       { id: 'pc', rs: 3, setting: 'explorePc', build: () => this.buildPc(), run: () => host.openView('settings', { category: 'system' }) },
       { id: 'friends', rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
@@ -188,12 +197,13 @@ export class ExploreHub {
     on('settings', (k) => {
       if (k === null || k === 'profileName') this.paintWelcome();
       if (k === 'showControllerBattery') this.paint('pad');
-      if (k === null || ['exploreNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
+      if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
         this.layout();
         this.render();
         this.refocus();
         this.scrollTo(this.current);
         this.loadPc(); // the PC card may just have been turned back on
+        this.loadGameNews();
       }
     });
     on('device', () => visible() && this.paint('storage'));
@@ -270,6 +280,7 @@ export class ExploreHub {
     // What's New is the first card now, peeking even collapsed: fetch the
     // first page of deals once (cached half an hour) so the cover shows.
     this.loadNews();
+    this.loadGameNews();
     this.render();
   }
 
@@ -364,6 +375,66 @@ export class ExploreHub {
   openNews() {
     if (this.newsItem && !this.updateWaiting()) this.host.openView('storeapp', { appid: String(this.newsItem.appid), item: this.newsItem });
     else this.host.openView('settings', { category: 'system', section: 'System Software' });
+  }
+
+  /** Game News: real Steam announcements about big games in general,
+   *  including ones not owned (backend: ISteamNews over top sellers,
+   *  adult-filtered, cached half an hour, never polled). No network keeps
+   *  a discreet card; Confirm on it retries. */
+  async loadGameNews(force = false) {
+    const now = Date.now();
+    if (state.settings.exploreGameNews === false || this.gameNewsLoading || !api.storeGameNews) return;
+    if (!force && now - this.gameNewsAt < 30 * 60 * 1000) return;
+    this.gameNewsAt = now;
+    this.gameNewsLoading = true;
+    this.gameNewsFailed = false;
+    this.paint('gamenews');
+    try {
+      const lang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
+      const r = await api.storeGameNews(lang);
+      this.gameNewsItems = ((r && r.items) || []).filter((n) => n && n.title && n.game);
+      this.gameNewsIndex = clamp(this.gameNewsIndex, 0, Math.max(0, this.gameNewsItems.length - 1));
+      this.gameNewsItem = this.gameNewsItems[this.gameNewsIndex] || null;
+      this.gameNewsFailed = !this.gameNewsItems.length;
+      if (this.gameNewsFailed) this.gameNewsAt = 0;
+    } catch {
+      this.gameNewsFailed = true;
+      this.gameNewsAt = 0;
+    } finally {
+      this.gameNewsLoading = false;
+      this.paint('gamenews');
+    }
+  }
+
+  switchGameNews(d) {
+    if (this.gameNewsItems.length < 2) {
+      sfx.bump();
+      return;
+    }
+    sfx.move();
+    this.gameNewsDir = d;
+    this.gameNewsIndex = (this.gameNewsIndex + d + this.gameNewsItems.length) % this.gameNewsItems.length;
+    this.gameNewsItem = this.gameNewsItems[this.gameNewsIndex];
+    this.paint('gamenews');
+  }
+
+  openGameNews() {
+    const n = this.gameNewsItem;
+    if (!n) {
+      this.loadGameNews(true);
+      return;
+    }
+    const date = n.date ? new Date(n.date).toLocaleDateString(language() === 'pt' ? 'pt-BR' : language(), { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    const paras = String(n.summary || '')
+      .split(/\n{2,}/)
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x) => `<p>${escapeHtml(x).replace(/\n/g, '<br>')}</p>`)
+      .join('');
+    infoDialog({
+      title: n.title,
+      html: `<p><b>${escapeHtml(n.game)}</b>${date ? ` · ${escapeHtml(date)}` : ''}</p>${paras || `<p>${escapeHtml(t('No summary for this news.'))}</p>`}`,
+    });
   }
 
   /** This PC: the full specs once (then at most once a minute), and the
@@ -548,10 +619,10 @@ export class ExploreHub {
   }
 
   buildActivity() {
-    const games = state.games.filter((g) => g.category !== 'media' && !g.hidden);
+    const games = gamesIn('game').filter((g) => !g.hidden);
     // Play time counts hidden games as well, like the ranking below, so a
     // hidden game's share of the total stays honest.
-    const total = state.games.filter((g) => g.category !== 'media').reduce((n, g) => n + playtimeOf(g), 0);
+    const total = gamesIn('game').reduce((n, g) => n + playtimeOf(g), 0);
     const ranked = this.rankedMostPlayed();
     // Keep showing the same game if the library changes under the carousel.
     const kept = this.mostGame ? ranked.findIndex((g) => g.id === this.mostGame.id) : -1;
@@ -742,7 +813,7 @@ export class ExploreHub {
   }
 
   buildRecent() {
-    const g = state.games.filter((x) => lastActive(x) && !x.hidden).sort((a, b) => lastActive(b) - lastActive(a))[0] || null;
+    const g = gamesIn('game').filter((x) => lastActive(x) && !x.hidden).sort((a, b) => lastActive(b) - lastActive(a))[0] || null;
     this.recentGame = g;
     if (!g) return `<span class="ex-head">${icon('clock')}<span>${escapeHtml(t('Recently Played'))}</span></span><span class="ex-dim">${escapeHtml(t('Games you play show up here.'))}</span>`;
     return `<span class="ex-recent-text"><span class="ex-head">${icon('clock')}<span>${escapeHtml(t('Recently Played'))}</span></span>
@@ -801,6 +872,43 @@ export class ExploreHub {
       <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
       <span class="ex-news-sub">${escapeHtml(waiting ? t('Version {v} is available', { v: latest }) : t('PS5 Game Launcher {v}', { v }))}</span>
       <span class="ex-news-more">${escapeHtml(t(waiting ? 'Get the update' : 'See what changed'))}${icon('chevronRight')}</span>`;
+  }
+
+  buildGameNews() {
+    this.gameNewsIndex = clamp(this.gameNewsIndex, 0, Math.max(0, this.gameNewsItems.length - 1));
+    const n = this.gameNewsItems[this.gameNewsIndex] || null;
+    this.gameNewsItem = n;
+    if (!n) {
+      return `<span class="ex-news-glow"></span>
+        <span class="ex-title">${escapeHtml(t('Game News'))}</span>
+        <span class="ex-news-sub">${escapeHtml(t(this.gameNewsLoading ? 'Loading news…' : 'No news right now'))}</span>
+        <span class="ex-news-more">${escapeHtml(t(this.gameNewsLoading ? 'One moment' : 'Press to try again'))}${icon('chevronRight')}</span>`;
+    }
+    const a = n.art || {};
+    const art = a.main || a.hero || a.header || a.background || '';
+    const date = n.date ? new Date(n.date).toLocaleDateString(language() === 'pt' ? 'pt-BR' : language(), { day: 'numeric', month: 'short' }) : '';
+    const total = this.gameNewsItems.length;
+    const dotCount = Math.min(9, total);
+    const activeDot = total > 1 ? Math.round((this.gameNewsIndex / (total - 1)) * (dotCount - 1)) : 0;
+    const dots = Array.from({ length: dotCount }, (_, i) => `<i class="${i === activeDot ? 'on' : ''}"></i>`).join('');
+    const dirClass = this.gameNewsDir < 0 ? ' from-left' : this.gameNewsDir > 0 ? ' from-right' : '';
+    const pager = total > 1
+      ? `<span class="ex-news-pager">
+          ${glyph('l1')}<span class="ex-news-arrow">${icon('chevronLeft')}</span>
+          <span class="ex-dots">${dots}</span>
+          <span class="ex-news-count">${escapeHtml(t('{n} of {total}', { n: this.gameNewsIndex + 1, total }))}</span>
+          <span class="ex-news-arrow">${icon('chevronRight')}</span>${glyph('r1')}
+        </span>`
+      : '';
+    return `${art ? `<img class="ex-news-art" src="${escapeHtml(art)}" alt="" loading="lazy" decoding="async" draggable="false">` : '<span class="ex-news-glow"></span>'}
+      <span class="ex-news-shade"></span>
+      <span class="ex-news-main${dirClass}">
+        <span class="ex-title">${escapeHtml(t('Game News'))}</span>
+        <span class="ex-news-tag">${escapeHtml([n.game, date].filter(Boolean).join(' · '))}</span>
+        <span class="ex-gamenews-title">${escapeHtml(n.title)}</span>
+        <span class="ex-news-more">${escapeHtml(t('Read the news'))}${icon('chevronRight')}</span>
+      </span>
+      ${pager}`;
   }
 
   buildDownloads() {
@@ -1012,6 +1120,10 @@ export class ExploreHub {
   shoulder(d) {
     if (this.current.id === 'news') {
       this.switchNews(d);
+      return true;
+    }
+    if (this.current.id === 'gamenews') {
+      this.switchGameNews(d);
       return true;
     }
     if (this.current.id === 'activity') {

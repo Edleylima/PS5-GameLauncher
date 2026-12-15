@@ -1236,7 +1236,7 @@ async fn ensure(app: &AppHandle) {
 /// The running games changed (game monitor).
 pub async fn on_running(app: &AppHandle, list: Value) {
     ensure_loaded(app);
-    let mut running: Vec<Value> = list.as_array().cloned().unwrap_or_default();
+    let mut running: Vec<Value> = list.as_array().cloned().unwrap_or_default().into_iter().filter(|r| r["app"] != true).collect();
     running.sort_by_key(|r| -r["since"].as_i64().unwrap_or(0));
     let next = running.first().map(|cur| {
         let id = cur["id"].as_str().unwrap_or("");

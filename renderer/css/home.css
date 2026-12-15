@@ -2707,3 +2707,36 @@ html[data-appearance^="game-"][data-theme-icons] .tb-avatar { box-shadow: 0 0 0 
 .ex-pc-row .ex-bar {
   margin-top: 0.35rem;
 }
+
+/* Game News: same card family as What's New, its own deep-blue tint. */
+.ex-gamenews {
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: linear-gradient(155deg, #274b8f 0%, #162f63 48%, #0a1a3d 100%);
+}
+.ex-gamenews.focused {
+  background: linear-gradient(155deg, #315daa 0%, #1c3a76 48%, #0d2149 100%);
+}
+.ex-gamenews > :not(.ex-news-glow):not(.ex-news-art):not(.ex-news-shade) {
+  position: relative;
+}
+.ex-gamenews .ex-title,
+.ex-gamenews-title {
+  text-shadow: 0 0.2rem 0.9rem rgba(0, 0, 0, 0.75);
+}
+.ex-gamenews-title {
+  margin-top: 0.3rem;
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1.18;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ex-gamenews.focused .ex-news-pager { opacity: 1; }
+
+/* App status values are words, not numbers: smaller so they fit the card. */
+.stats3.app-stats b { font-size: 2.5rem; white-space: nowrap; }
+.stats3.app-stats span { white-space: nowrap; }

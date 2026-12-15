@@ -69,6 +69,9 @@ struct Entry {
     exe: Option<String>,
     sig: String,
     anti_cheat: bool,
+    /// An Apps-tab tool (MSI Afterburner, DS4Windows…): tracked so its tile
+    /// can say "Running", but never a game for pause/sleep/play-time purposes.
+    app: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -105,7 +108,7 @@ impl Default for State {
 }
 
 type OnChange = Box<dyn Fn(&AppHandle, Value) + Send + Sync>;
-type OnEnded = Box<dyn Fn(&AppHandle, &str, i64) + Send + Sync>;
+type OnEnded = Box<dyn Fn(&AppHandle, &str, i64, bool) + Send + Sync>;
 
 /// Callbacks into main: running list changed / a game ended (id, minutes).
 pub struct Hooks {
@@ -179,6 +182,22 @@ fn with_sep(p: &str) -> String {
     }
 }
 
+/// The renderer's isAppEntry rule, mirrored: explicit Apps placement wins,
+/// then .bat/.cmd shortcuts from a folder/manual entry are apps by default.
+pub fn is_app_entry(g: &Value) -> bool {
+    if g["appTab"] == true || g["category"] == "app" {
+        return true;
+    }
+    if g["appTab"] == false || g["category"] == "media" {
+        return false;
+    }
+    if g["source"] != "folder" && g["source"] != "manual" {
+        return false;
+    }
+    let target = g["launch"]["target"].as_str().or_else(|| g["path"].as_str()).or_else(|| g["exe"].as_str()).unwrap_or("").trim().to_lowercase();
+    target.ends_with(".bat") || target.ends_with(".cmd")
+}
+
 fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
     let launch = &g["launch"];
     let exe = g["exe"]
@@ -190,7 +209,8 @@ fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
     // that start through a small launcher exe in the same folder).
     let dir = g["installDir"].as_str().filter(|d| !d.is_empty()).map(str::to_string).or_else(|| exe.as_deref().map(dirname));
     let alt: Vec<String> = g["altDirs"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).map(with_sep).collect()).unwrap_or_default();
-    let sig = format!("{}|{}|{}", exe.as_deref().unwrap_or("null"), dir.as_deref().unwrap_or("null"), alt.join("|"));
+    let app = is_app_entry(g);
+    let sig = format!("{}|{}|{}|{}", exe.as_deref().unwrap_or("null"), dir.as_deref().unwrap_or("null"), alt.join("|"), app);
     if let Some(c) = cached.filter(|c| c.sig == sig) {
         return c.clone();
     }
@@ -211,6 +231,7 @@ fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
         exe: exe.as_deref().map(|e| normalize(e).to_lowercase()),
         sig,
         anti_cheat,
+        app,
     }
 }
 
@@ -239,7 +260,7 @@ fn handoff_target(st: &State, pid: u32, image: &str, procs: &[(u32, u32, String)
         if let Some(i) = st.running.iter().position(|(_, r)| r.pid == parent) {
             let id = &st.running[i].0;
             let entry = st.index.get(id)?;
-            if !entry.names.contains(&name) || !matches(entry, image) {
+            if entry.app || !entry.names.contains(&name) || !matches(entry, image) {
                 return None;
             }
             if st.index.iter().any(|(other, e)| other != id && e.exe.as_deref() == Some(image)) {
@@ -259,7 +280,7 @@ pub async fn follow_window(app: &AppHandle, hwnd: isize) -> bool {
     let m = monitor(app);
     {
         let st = m.state.lock().unwrap();
-        if pid == 0 || st.running.is_empty() || st.running.iter().any(|(_, r)| r.pid == pid) {
+        if pid == 0 || !st.running.iter().any(|(id, _)| st.index.get(id).is_some_and(|e| !e.app)) || st.running.iter().any(|(_, r)| r.pid == pid) {
             return false;
         }
     }
@@ -293,7 +314,7 @@ mod tests {
             names: vec!["longshot".into(), "longshot-game".into()],
             dir: Some("c:\\games\\version\\".into()),
             exe: Some(r"c:\games\version\longshot.exe".into()),
-            alt: vec![], sig: String::new(), anti_cheat: false,
+            alt: vec![], sig: String::new(), anti_cheat: false, app: false,
         });
         st.running.push(("oot".into(), Running { pid: 10, since: 123 }));
         let procs = [(10, 1, "Longshot.exe".into()), (11, 10, "builder.exe".into()), (12, 11, "longshot-game.exe".into())];
@@ -308,6 +329,30 @@ mod tests {
         st.index.remove("other");
         st.running.push(("other".into(), Running { pid: 12, since: 456 }));
         assert_eq!(handoff_target(&st, 12, child, &procs), None);
+    }
+
+    #[test]
+    fn apps_are_not_games() {
+        assert!(is_app_entry(&json!({ "appTab": true, "source": "folder", "launch": { "target": "C:\\Tools\\DS4Windows.exe" } })));
+        assert!(is_app_entry(&json!({ "category": "app" })));
+        assert!(is_app_entry(&json!({ "source": "folder", "launch": { "target": "C:\\Atalhos\\Fechar Lojas.bat" } })));
+        assert!(!is_app_entry(&json!({ "appTab": false, "source": "folder", "launch": { "target": "C:\\Atalhos\\Jogo.bat" } })));
+        assert!(!is_app_entry(&json!({ "source": "steam", "launch": { "target": "steam://run/1" } })));
+        let m = GameMonitor::new(Hooks { on_change: Box::new(|_, _| {}), on_ended: Box::new(|_, _, _, _| {}) });
+        {
+            let mut st = m.state.lock().unwrap();
+            let entry = |app| Entry { names: vec![], dir: None, alt: vec![], exe: None, sig: String::new(), anti_cheat: false, app };
+            st.index.insert("ds4".into(), entry(true));
+            st.index.insert("game".into(), entry(false));
+            st.running.push(("game".into(), Running { pid: 1, since: 100 }));
+            st.running.push(("ds4".into(), Running { pid: 2, since: 200 }));
+        }
+        assert_eq!(m.current().map(|(id, _)| id), Some("game".to_string()));
+        assert!(m.has_game());
+        m.state.lock().unwrap().running.retain(|(id, _)| id == "ds4");
+        assert!(m.current().is_none());
+        assert!(m.is_empty());
+        assert_eq!(m.list()[0]["app"], json!(true));
     }
 }
 
@@ -327,8 +372,19 @@ impl GameMonitor {
         });
     }
 
+    /// No game running (Apps-tab tools don't count): the launcher may
+    /// sleep/pause/update only around a real game.
     pub fn is_empty(&self) -> bool {
-        self.state.lock().unwrap().running.is_empty()
+        let st = self.state.lock().unwrap();
+        !st.running.iter().any(|(id, _)| st.index.get(id).is_some_and(|e| !e.app))
+    }
+
+    pub fn has_game(&self) -> bool {
+        !self.is_empty()
+    }
+
+    pub fn is_app(&self, id: &str) -> bool {
+        self.state.lock().unwrap().index.get(id).is_some_and(|e| e.app)
     }
 
     /// Is a program with this name (lower case, no .exe) running? From the last tick.
@@ -338,7 +394,7 @@ impl GameMonitor {
 
     pub fn list(&self) -> Value {
         let st = self.state.lock().unwrap();
-        Value::Array(st.running.iter().map(|(id, r)| json!({ "id": id, "pid": r.pid, "since": r.since })).collect())
+        Value::Array(st.running.iter().map(|(id, r)| json!({ "id": id, "pid": r.pid, "since": r.since, "app": st.index.get(id).is_some_and(|e| e.app) })).collect())
     }
 
     pub fn get(&self, id: &str) -> Option<Running> {
@@ -347,7 +403,8 @@ impl GameMonitor {
 
     /// Most recently started running game.
     pub fn current(&self) -> Option<(String, Running)> {
-        self.state.lock().unwrap().running.iter().max_by_key(|(_, r)| r.since).cloned()
+        let st = self.state.lock().unwrap();
+        st.running.iter().filter(|(id, _)| st.index.get(id).is_some_and(|e| !e.app)).max_by_key(|(_, r)| r.since).cloned()
     }
 
     /// The launcher is starting this game: it wins any "which game is it?" question.
@@ -582,18 +639,18 @@ async fn tick_locked(app: &AppHandle) {
 
     let (ended, changed) = {
         let mut st = m.state.lock().unwrap();
-        let ended: Vec<(String, i64)> = st
+        let ended: Vec<(String, i64, bool)> = st
             .running
             .iter()
             .filter(|(id, _)| !found.iter().any(|(f, _)| f == id))
-            .map(|(id, r)| (id.clone(), ((now_ms() - r.since) as f64 / 60000.0).round() as i64))
+            .map(|(id, r)| (id.clone(), ((now_ms() - r.since) as f64 / 60000.0).round() as i64, st.index.get(id).is_some_and(|e| e.app)))
             .collect();
         let added = found.iter().any(|(id, _)| !st.running.iter().any(|(r, _)| r == id));
         st.running = found;
         (ended.clone(), !ended.is_empty() || added)
     };
-    for (id, minutes) in ended {
-        (m.hooks.on_ended)(app, &id, minutes);
+    for (id, minutes, is_app) in ended {
+        (m.hooks.on_ended)(app, &id, minutes, is_app);
     }
     if changed {
         (m.hooks.on_change)(app, m.list());

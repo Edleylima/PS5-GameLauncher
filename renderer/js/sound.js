@@ -875,6 +875,7 @@ const THEME_LOOP_FADE = 2.5; // the song crossfades into its own start where it 
 const THEME_MAX = 120; // s of a song played before it goes round again
 let theme = null; // { key, url, out, timer, voices: [{ el, src, g }] }
 let onThemeLost = null;
+let onThemeFailed = null;
 
 /**
  * Fade a theme in (and keep it looping); whatever played before fades out.
@@ -882,8 +883,10 @@ let onThemeLost = null;
  */
 export function playTheme(key, url, vol, { offset = 0, fadeIn = THEME_FADE_IN } = {}) {
   const c = ensure();
-  if (theme && theme.key === key) {
+  if (theme && theme.key === key && theme.voices.length) {
     theme.out.gain.setTargetAtTime(vol, c.currentTime, 0.3);
+    // A voice the browser left paused (autoplay/output hiccup) gets another go.
+    for (const v of theme.voices) if (v.el.paused && !v.el.ended) v.el.play().catch(() => {});
     return;
   }
   stopTheme();
@@ -905,7 +908,12 @@ function themeVoice(th, offset, fadeIn) {
   src.connect(g).connect(th.out);
   const v = { el, src, g, th };
   th.voices.push(v);
-  el.addEventListener('error', () => dropVoice(v), { once: true });
+  el.addEventListener('error', () => failVoice(v), { once: true });
+  el.addEventListener('ended', () => {
+    // The loop crossfade should have taken over before the end; an early
+    // end means this voice died and the theme needs a fresh start.
+    if (theme === th && th.voices.length === 1) failVoice(v);
+  }, { once: true });
   el.addEventListener(
     'loadedmetadata',
     () => {
@@ -913,7 +921,17 @@ function themeVoice(th, offset, fadeIn) {
       const end = Math.min(el.duration || THEME_MAX, THEME_MAX);
       const from = offset % end;
       if (from) el.currentTime = from;
-      el.play().catch(() => {});
+      const attempt = (left) => {
+        const p = el.play();
+        if (p && p.catch) p.catch(() => {
+          if (theme !== th || ctx !== c) return;
+          if (left > 0) {
+            // Suspended graph / autoplay gate: resume, then try once more.
+            Promise.resolve(c.resume && c.resume()).catch(() => {}).finally(() => setTimeout(() => theme === th && attempt(left - 1), 350));
+          } else failVoice(v);
+        });
+      };
+      attempt(2);
       const t = c.currentTime;
       g.gain.setValueAtTime(0, t);
       g.gain.linearRampToValueAtTime(1, t + Math.min(fadeIn, (end - from) / 4));
@@ -927,6 +945,23 @@ function themeVoice(th, offset, fadeIn) {
     },
     { once: true }
   );
+}
+
+/** A voice died (bad blob, output lost, play refused): tell thememusic so it can retry instead of believing it plays. */
+function failVoice(v) {
+  const th = v.th;
+  const wasCurrent = th && theme === th;
+  dropVoice(v);
+  if (wasCurrent && th.voices.length === 0) {
+    clearTimeout(th.timer);
+    theme = null;
+    try { th.out.disconnect(); } catch {}
+    if (onThemeFailed) setTimeout(onThemeFailed, 0);
+  }
+}
+
+export function themeIsPlaying() {
+  return !!theme && theme.voices.some((v) => !v.el.ended && (!v.el.paused || v.el.readyState < 2));
 }
 
 function fadeVoice(v, secs) {
@@ -990,6 +1025,10 @@ export function setThemeVolume(vol) {
 /** Called when resetAudio() cut a theme off, so it can start again. */
 export function setThemeLostHandler(fn) {
   onThemeLost = fn;
+}
+
+export function setThemeFailedHandler(fn) {
+  onThemeFailed = fn;
 }
 
 /**

@@ -106,6 +106,8 @@
   "debugTrace": false,
   "showDate": true,
   "exploreNews": true,
+  "exploreGameNews": true,
+  "gameTrailers": true,
   "explorePc": true,
   "exploreMostPlayed": true,
   "themeEffectColor": "auto"

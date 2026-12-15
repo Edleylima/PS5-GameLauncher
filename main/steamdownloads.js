@@ -696,7 +696,7 @@ class SteamDownloads {
     const run = async () => {
       await this.refreshManifests().catch(() => {});
       const a = this.apps.get(appid);
-      if (!a || !(a.flags & S.installed) || this.monitor.list().length) return false;
+      if (!a || !(a.flags & S.installed) || this.monitor.hasGame()) return false;
       if ((a.flags & S.updateRunning) !== 0) return true; // already going
       const steamRunning = await this.steamProcess();
       if (steamRunning && a.onDisk < QUICK_UPDATE_MIN) return false;
@@ -771,7 +771,7 @@ class SteamDownloads {
       size: (details && details.size) || 0,
       download: (details && details.download) || 0,
       steamRunning: await this.steamProcess(),
-      gameRunning: this.monitor.list().length > 0,
+      gameRunning: this.monitor.hasGame(),
     };
   }
 
@@ -783,7 +783,7 @@ class SteamDownloads {
   async installTo(appid, library, { name = '', gameId = null } = {}) {
     appid = String(appid);
     if (!this.steamPath || !/^\d+$/.test(appid)) throw new Error('Steam was not found.');
-    if (this.monitor.list().length) throw new Error('Close the game first: Steam restarts in the background to start the download.');
+    if (this.monitor.hasGame()) throw new Error('Close the game first: Steam restarts in the background to start the download.');
     await this.findLibraries();
     const lib = this.libs.find((d) => path.dirname(d).toLowerCase() === String(library || '').toLowerCase());
     if (!lib) throw new Error('That Steam library folder is gone.');
@@ -895,7 +895,7 @@ class SteamDownloads {
     if (!this.steamPath) throw new Error('Steam was not found.');
     appids = [...new Set((appids || []).map(String))].filter((a) => /^\d+$/.test(a));
     if (!appids.length) return [];
-    if (this.monitor.list().length) throw new Error('Close the game first: Steam restarts in the background to remove games.');
+    if (this.monitor.hasGame()) throw new Error('Close the game first: Steam restarts in the background to remove games.');
     await this.findLibraries();
     const targets = [];
     for (const appid of appids) {
@@ -1096,7 +1096,7 @@ class SteamDownloads {
 
   /** Settings › Library › Update Steam Games Right Away: don't wait for Steam's schedule. */
   autoUpdate() {
-    if (!this.settings.data.steamAutoUpdate || this.monitor.list().length || !this.steamRunning()) return;
+    if (!this.settings.data.steamAutoUpdate || this.monitor.hasGame() || !this.steamRunning()) return;
     for (const i of this.items()) {
       if (i.status !== 'available' || !i.gameId) continue;
       const a = this.apps.get(i.appid);

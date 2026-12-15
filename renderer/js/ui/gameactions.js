@@ -1,7 +1,7 @@
 // Launching games and the per-game options ("…") menu.
 
 import { h, sleep } from '../util.js';
-import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled, isAppEntry } from '../state.js';
+import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled, isAppEntry, isRunningEntry } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
@@ -375,17 +375,23 @@ function arriveUnder(app, wait) {
   Promise.resolve(wait).then(go, go);
 }
 
-/** Close a running game (asks first). Resolves true once it has closed. */
+/** Close a running game or app (asks first). Resolves true once it has closed. */
 export async function closeRunningGame(game, { ask = true } = {}) {
   if (!game) return false;
+  const app = isAppEntry(game);
   if (ask) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: game.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
+    const ok = await confirmDialog({
+      title: t('Close {name}?', { name: game.name }),
+      message: app ? 'The app will close.' : 'You’ll lose any unsaved progress.',
+      confirmLabel: app ? 'Close App' : 'Close Game',
+      danger: true,
+    });
     if (!ok) return false;
   }
   try {
     await api.closeGame(game.id);
   } catch {}
-  return !state.running.has(game.id) || !(await api.gamesRunning()).some((r) => r.id === game.id);
+  return !isRunningEntry(game) || !(await api.gamesRunning()).some((r) => r.id === game.id);
 }
 
 /**
@@ -424,9 +430,11 @@ export async function launchGame(game, { from = null } = {}) {
   if (!game || launching || continuing) return;
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
-  if (state.running.has(game.id)) return continueGame(game, { from });
-  // Only one game at a time: offer to close the one that is running.
-  const other = [...state.running].map((id) => findGame(id)).find(Boolean);
+  if (isRunningEntry(game)) return continueGame(game, { from });
+  // Only one game at a time: offer to close the game that is running.
+  // Apps-tab tools are background helpers: they never block a game, and
+  // starting one never asks to close the game either.
+  const other = isAppEntry(game) ? null : [...state.running].map((id) => findGame(id)).find((g) => g && !isAppEntry(g));
   if (other) {
     const ok = await confirmDialog({
       title: t('Close {name}?', { name: other.name }),
@@ -502,7 +510,7 @@ ${t('You’ll lose any unsaved progress.')}`,
     // Optional, off by default: once the game is starting, close the other
     // store apps in the background (never awaited, so launching never waits
     // on it and nothing polls afterwards).
-    if (state.settings.closeUnusedStoresOnLaunch === true && !(result && typeof result.continued === 'boolean')) {
+    if (!isAppEntry(game) && state.settings.closeUnusedStoresOnLaunch === true && !(result && typeof result.continued === 'boolean')) {
       api.closeUnusedStores(storesToKeepForGame(game), downloadProtectedStores(state.downloads.items)).catch(() => {});
     }
     // The monitor can find an already-running game during the ripple. In
@@ -519,8 +527,8 @@ ${t('You’ll lose any unsaved progress.')}`,
       // The game is on screen now: the music fades out and stays held
       // until the launcher is back in front with no game running
       // (thememusic.js releases the hold then).
-      shownGame = true;
-      themeHold(true);
+      shownGame = !isAppEntry(game);
+      if (shownGame) themeHold(true);
     } else api.launchCancel().catch(() => {});
   } catch (err) {
     sfx.error();
@@ -630,13 +638,13 @@ export async function gameOptions(game, anchor, opts) {
 
 async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   const id = game.id;
-  const running = state.running.has(id);
+  const running = isRunningEntry(game);
   const dl = downloadFor(game);
   if (!isInstalled(game)) return notInstalledOptions(game, anchor, dl);
   // As the PS5's: Close Game first while it runs; no Play (the tile's own button).
   const items = [
     ...extra,
-    running ? { label: 'Close Game', icon: 'close', danger: true, run: () => closeRunningGame(findGame(id) || game) } : null,
+    running ? { label: isAppEntry(game) ? 'Close App' : 'Close Game', icon: 'close', danger: true, run: () => closeRunningGame(findGame(id) || game) } : null,
     // A Steam update waiting (or one that stopped): start it from here too.
     dl && (dl.status === 'available' || dl.status === 'error' || dl.status === 'paused')
       ? { label: dl.status === 'paused' ? 'Resume Update' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
@@ -647,7 +655,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
       run: () => api.updateGame(id, { favorite: !game.favorite }),
     },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
-    { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
+    isAppEntry(game) ? null : { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
   ];
   const PAUSE_MODES = [
     { value: 'auto', label: 'Automatic', hint: 'Only while the game is offline' },
@@ -655,7 +663,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     { value: 'never', label: 'Never' },
   ];
   const pauseMode = game.pauseMode || 'auto';
-  items.push({
+  if (!isAppEntry(game)) items.push({
     label: 'Pause in Menus',
     icon: 'pause',
     hint: (PAUSE_MODES.find((m) => m.value === pauseMode) || PAUSE_MODES[0]).label,
@@ -674,7 +682,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   // are paused while a menu is open instead. With the virtual one, each game
   // can have its own kind of controller (an Xbox one for a game that only
   // knows Xbox buttons, say).
-  if (state.settings.controllerPassthrough) {
+  if (!isAppEntry(game) && state.settings.controllerPassthrough) {
     items.push({ label: 'Controller', icon: 'gamepad', submenu: true, run: () => pickControllerMode(game, anchor) });
   }
   // Store games can start through their store (kept hidden) or straight from
@@ -817,7 +825,11 @@ async function manageGame(game, anchor) {
 }
 
 export function isRunning(game) {
-  return state.running.has(game.id);
+  return isRunningEntry(game);
+}
+
+export function isRunningGame(game) {
+  return !!game && state.running.has(game.id) && !isAppEntry(game);
 }
 
 /* Controller passthrough, per game ---------------------------------- */
