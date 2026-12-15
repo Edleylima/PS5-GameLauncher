@@ -4,6 +4,27 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.30.0': {
+    from: '2.29.0',
+    sections: [
+      {
+        id: 'startup',
+        icon: 'power',
+        title: 'Start-Up',
+        items: [
+          ['Only the PS Button', 'The “Press the PS button on your controller” screen now answers to that button only — the Guide/Home button, including a PS4 controller through DS4Windows. Every other controller button does nothing there, just like a real console. With no controller connected, Enter or a click still gets through.'],
+        ],
+      },
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Power Menu',
+        items: [
+          ['Restart the Launcher', 'The Power menu now has Restart Launcher: it closes and opens again right away, same folder and version, without restarting the PC or leaving Xbox mode.'],
+        ],
+      },
+    ],
+  },
   '2.29.0': {
     from: '2.28.0',
     sections: [

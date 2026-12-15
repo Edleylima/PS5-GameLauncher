@@ -703,3 +703,33 @@ test('V29 update swaps by renaming aside, never closing first (AnyFSE/Xbox mode)
   const settings = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
   assert.match(settings, /without leaving Xbox mode/);
 });
+
+test('V30 press-PS screen answers to the PS/Guide button only', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  const notes = releaseNotes('2.30.0');
+  assert.match(notes, /Novidades da V30/);
+  assert.match(notes, /Só o botão PS/);
+  assert.match(notes, /Reiniciar o launcher/);
+  for (const v of ['2.25.0', '2.26.0', '2.27.0', '2.28.0', '2.29.0', '2.30.0']) assert.ok(releaseNotes(v), v);
+  const boot = await readFile(new URL('../renderer/js/views/boot.js', import.meta.url), 'utf8');
+  // Guide advances; controller confirm does not; keyboard Enter stays as
+  // the no-controller way through.
+  assert.match(boot, /action === 'guide' \|\| \(action === 'confirm' && info && info\.source === 'keyboard'\)/);
+  assert.doesNotMatch(boot, /action === 'guide' \|\| action === 'confirm'/);
+  assert.ok((boot.match(/if \(pressAccepted\(action, info\)\) resolve\(\);/g) || []).length >= 3);
+});
+
+test('V30 power menu can restart the launcher itself', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const power = await readFile(new URL('../renderer/js/power.js', import.meta.url), 'utf8');
+  assert.match(power, /id: 'restart-launcher'/);
+  assert.match(power, /label: 'Restart Launcher'/);
+  assert.match(power, /windowAction\('restart'\)/);
+  const ipc = await readFile(new URL('../src-tauri/src/ipc.rs', import.meta.url), 'utf8');
+  assert.match(ipc, /"restart" => restart_launcher\(&app\)/);
+  assert.match(ipc, /Wait-Process -Id/);
+  assert.match(ipc, /current_exe/);
+  const legacy = await readFile(new URL('../main/main.js', import.meta.url), 'utf8');
+  assert.match(legacy, /app\.relaunch\(\); app\.exit\(0\)/);
+});

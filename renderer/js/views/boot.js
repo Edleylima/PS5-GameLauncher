@@ -20,6 +20,17 @@ import { powerOptions } from '../power.js';
 const STEP = 35.2; // rem between avatar centres
 
 /**
+ * The "Press the PS button" screen answers to that button only: Guide/Home
+ * on the controller (a PS4 pad through DS4Windows sends it as the Xbox
+ * Guide, button 16 or the native helper). Every other controller button
+ * does nothing there. Enter on a keyboard and a click stay as the way
+ * through with no controller connected, so the screen is never a dead end.
+ */
+function pressAccepted(action, info) {
+  return action === 'guide' || (action === 'confirm' && info && info.source === 'keyboard');
+}
+
+/**
  * @param {{ welcome: boolean, setHandler: Function, intro: (stage: BootStage) => Promise<void>, setup?: (stage: BootStage) => Promise<void>, quiet?: boolean }} o
  *   intro plays the home screen's build-in; it resolves once the home screen
  *   can take input. setup: the first-time setup, run over the stage (which
@@ -252,8 +263,8 @@ class ColdBoot {
     // screen; the phases and their lengths are otherwise untouched.
     const hurry = new Promise((resolve) => {
       setTimeout(() => {
-        this.setHandler((action) => {
-          if (action === 'guide' || action === 'confirm' || action === 'back') resolve();
+        this.setHandler((action, info) => {
+          if (pressAccepted(action, info)) resolve();
         });
         this.el.addEventListener('click', resolve, { once: true });
       }, 700);
@@ -267,8 +278,8 @@ class ColdBoot {
     this.el.classList.remove('logo', 'bloom');
     this.el.classList.add('press');
     const pressed = new Promise((resolve) => {
-      this.setHandler((action) => {
-        if (action === 'guide' || action === 'confirm') resolve();
+      this.setHandler((action, info) => {
+        if (pressAccepted(action, info)) resolve();
       });
       this.el.addEventListener('click', resolve, { once: true });
     });
@@ -313,8 +324,8 @@ class ColdBoot {
     this.offDevice = on('device', () => this.text());
     this.el.classList.add('ask');
     const pressed = new Promise((resolve) => {
-      this.setHandler((action) => {
-        if (action === 'guide' || action === 'confirm') resolve();
+      this.setHandler((action, info) => {
+        if (pressAccepted(action, info)) resolve();
       });
       this.el.addEventListener('click', resolve, { once: true });
     });

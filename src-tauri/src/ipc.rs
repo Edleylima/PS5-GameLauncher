@@ -1206,6 +1206,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                     let _ = w.minimize();
                 }
                 "close" => games::quit(&app),
+                "restart" => restart_launcher(&app),
                 "toggleMaximize" => {
                     if w.is_maximized().unwrap_or(false) {
                         let _ = w.unmaximize();
@@ -1261,6 +1262,42 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             eprintln!("[ipc] unknown channel: {channel}");
             Err(format!("Unknown request {channel}"))
         }
+    }
+}
+
+/// Restart the launcher itself: a hidden PowerShell waits for this process
+/// to really exit (the single-instance guard would turn a copy started
+/// sooner away), then starts the same exe with the same arguments, from
+/// the same folder. The PC and Xbox mode (AnyFSE) are untouched; if the
+/// shell relaunches the home app meanwhile, the guard keeps one copy.
+fn restart_launcher(app: &AppHandle) {
+    use std::os::windows::process::CommandExt;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let args: Vec<String> = std::env::args().skip(1).map(|a| q(&if a.contains(' ') { format!("\"{a}\"") } else { a })).collect();
+    let with = if args.is_empty() { String::new() } else { format!(" -ArgumentList {}", args.join(",")) };
+    let script = format!(
+        "Wait-Process -Id {} -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300; Start-Process -FilePath {}{}",
+        std::process::id(),
+        q(&exe.to_string_lossy()),
+        with
+    );
+    let ps = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))
+        .join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+    const NO_WINDOW: u32 = 0x0800_0000;
+    const NEW_GROUP: u32 = 0x0000_0200;
+    const BREAKAWAY: u32 = 0x0100_0000;
+    let start = |flags: u32| {
+        std::process::Command::new(&ps)
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(flags)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    };
+    if start(NO_WINDOW | NEW_GROUP | BREAKAWAY).or_else(|_| start(NO_WINDOW | NEW_GROUP)).is_ok() {
+        games::quit(app);
     }
 }
 

@@ -43,6 +43,15 @@ export function watchWake(fn) {
 /** Asks first, as both Exit Launcher entries do. */
 export const askExit = ask('Exit the launcher?', '', 'Exit', exitLauncher, true);
 
+/** Restarting the launcher itself: same folder, same version, PC untouched. */
+export async function restartLauncher() {
+  sfx.logOut();
+  await new Promise((r) => setTimeout(r, 1500));
+  await api.windowAction('restart');
+}
+
+export const askRestartLauncher = ask('Restart the launcher?', 'It closes and opens again right away. The PC and Xbox mode stay as they are.', 'Restart', restartLauncher, true);
+
 /** The options: { id, label, desc, icon, run }. `close` runs first for the quick menu's own close. */
 export function powerOptions({ close = () => {} } = {}) {
   return [
@@ -73,6 +82,13 @@ export function powerOptions({ close = () => {} } = {}) {
       label: 'Exit Launcher',
       desc: 'Close the launcher and go back to the Windows desktop.',
       run: askExit,
+    },
+    {
+      id: 'restart-launcher',
+      icon: 'restart',
+      label: 'Restart Launcher',
+      desc: 'Close the launcher and open it again, without restarting the PC or leaving Xbox mode.',
+      run: askRestartLauncher,
     },
     {
       id: 'minimize',

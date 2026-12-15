@@ -1741,6 +1741,7 @@ function start() {
     if (!win) return;
     if (action === 'minimize') win.minimize();
     else if (action === 'close') app.quit();
+    else if (action === 'restart') { app.relaunch(); app.exit(0); }
     else if (action === 'toggleFullscreen') {
       const fs = !win.isFullScreen();
       win.setFullScreen(fs);
