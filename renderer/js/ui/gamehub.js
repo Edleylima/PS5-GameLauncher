@@ -17,7 +17,7 @@ import { t, language } from '../i18n.js';
 import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, startUpdate, startInstall, pulsing } from './downloads.js';
 import { ExploreHub } from './explore.js';
 import { hasAchievements, cachedAchievements, achievementsFor, trophyBoxHtml, trophyCardHtml, openAchievements } from './achievements.js';
-import { openGameVideo, trailersEnabled } from './gamevideo.js';
+import { openGameVideo, trailersEnabled, localizedDetails } from './gamevideo.js';
 
 /*
  * Game logos are decoded before they go on screen. A picture the page shows
@@ -215,7 +215,8 @@ export class HubPanel {
 
   buildGame(g) {
     const logo = artUrl(g, 'logo');
-    const desc = (g.meta && g.meta.description) || '';
+    const local = this.localized && this.localized.id === g.id ? this.localized : null;
+    const desc = (local && (local.short || local.about)) || (g.meta && g.meta.description) || '';
     const running = isRunning(g);
     const titleEl = logo ? logoImage(logo, g.name) : h('div', { class: 'hub-title', text: g.name });
     const pt = playtimeOf(g);
@@ -230,6 +231,24 @@ export class HubPanel {
         pt ? h('div', { class: 'pill hub-pt', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )
     );
+    // Description in the user's language, fuller than the saved one-liner:
+    // fetched once per game (cached), after the selection settles so moving
+    // through the row never spams Steam. Falls back to the saved text.
+    clearTimeout(this.descTimer);
+    if (!isAppEntry(g) && !local) {
+      this.descTimer = setTimeout(() => {
+        localizedDetails(findGame(g.id) || g).then((d) => {
+          if (!d || !(d.about || d.short)) return;
+          this.localized = { id: g.id, about: d.about || '', short: d.short || '', details: d };
+          const cur = this.item && this.item.type === 'game' ? this.item.game : null;
+          if (!cur || cur.id !== g.id) return;
+          const descEl = this.main.querySelector('.hub-desc');
+          if (descEl) { descEl.textContent = d.short || d.about; descEl.classList.remove('dim'); }
+          const aboutEl = this.cardsTrack.querySelector('.card-about .about-text');
+          if (aboutEl) aboutEl.textContent = d.about || d.short;
+        }).catch(() => {});
+      }, 450);
+    }
     // Its Steam achievements: the PS5's trophy box. A game with trophies shows
     // that, one without its play time: one or the other.
     const trophies = hasAchievements(g) ? cachedAchievements(g) : null;
@@ -287,7 +306,7 @@ export class HubPanel {
         cls: 'card-about',
         html: `
           <div class="card-head">${icon('info')}<span>${t('About')}</span></div>
-          <div class="about-text">${escapeHtml(m.description || 'No description available yet. Use Options › Change Artwork › Find on Steam to match this game.')}</div>
+          <div class="about-text">${escapeHtml((local && (local.about || local.short)) || m.description || 'No description available yet. Use Options › Change Artwork › Find on Steam to match this game.')}</div>
           <div class="card-foot">${escapeHtml([m.developer, m.released ? new Date(m.released).getFullYear() : ''].filter(Boolean).join(' · '))}</div>`,
         run: () => this.showDetails(g),
       },
@@ -297,7 +316,7 @@ export class HubPanel {
             html: `
           <div class="card-head">${icon('play')}<span>${t('Watch Video')}</span></div>
           <div class="about-text">${escapeHtml(t('The official trailer. It only loads and plays when you press it.'))}</div>
-          <div class="card-foot">${escapeHtml(g.steamAppId ? t('Trailer from Steam') : t('No Steam trailer linked'))}</div>`,
+          <div class="card-foot">${escapeHtml(t('Official trailer from Steam'))}</div>`,
             run: () => openGameVideo(findGame(g.id) || g),
           }
         : null,
@@ -597,11 +616,15 @@ export class HubPanel {
 
   showDetails(g) {
     const m = g.meta || {};
+    const local = this.localized && this.localized.id === g.id ? this.localized : null;
+    const d = (local && local.details) || {};
     const rows = [
-      ['Developer', m.developer],
-      ['Publisher', m.publisher],
+      ['Developer', (d.developers || []).join(', ') || m.developer],
+      ['Publisher', (d.publishers || []).join(', ') || m.publisher],
       ['Franchise', m.franchise],
-      ['Released', m.released ? fmtDate(m.released) : ''],
+      ['Genre', d.genres],
+      ['Features', d.features],
+      ['Released', d.released || (m.released ? fmtDate(m.released) : '')],
       ['Source', sourceName(g)],
       ['Steam App ID', g.steamAppId],
       ['Title ID', g.titleId],
@@ -611,7 +634,7 @@ export class HubPanel {
     ].filter(([, v]) => v);
     infoDialog({
       title: g.name,
-      html: `${m.description ? `<p>${escapeHtml(m.description)}</p>` : ''}<dl class="kv big">${rows.map(([k, v]) => `<dt>${escapeHtml(t(k))}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>`,
+      html: `${(local && (local.about || local.short)) || m.description ? `<p>${escapeHtml((local && (local.about || local.short)) || m.description).replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br>')}</p>` : ''}<dl class="kv big">${rows.map(([k, v]) => `<dt>${escapeHtml(t(k))}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>`,
     });
   }
 }

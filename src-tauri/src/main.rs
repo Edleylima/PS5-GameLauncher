@@ -40,6 +40,7 @@ mod store;
 mod stores;
 mod system;
 mod thememusic;
+mod trailers;
 mod updater;
 mod util;
 mod vdf;
@@ -297,7 +298,13 @@ fn main() {
         )
         .register_asynchronous_uri_scheme_protocol("app", move |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(protocol::handle(&app, &request)));
+            // Steam trailer manifests/chunks are proxied (no CORS on Steam's
+            // CDN); everything else is a local file, answered blocking.
+            if request.uri().path().starts_with("/trailer/") {
+                tauri::async_runtime::spawn(async move { responder.respond(protocol::handle_trailer(&request).await) });
+            } else {
+                tauri::async_runtime::spawn_blocking(move || responder.respond(protocol::handle(&app, &request)));
+            }
         })
         .manage(Launcher {
             settings,

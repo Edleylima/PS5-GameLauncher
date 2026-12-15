@@ -110,5 +110,6 @@
   "gameTrailers": true,
   "explorePc": true,
   "exploreMostPlayed": true,
+  "exploreOrder": [],
   "themeEffectColor": "auto"
 }

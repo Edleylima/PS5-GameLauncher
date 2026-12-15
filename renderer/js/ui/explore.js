@@ -13,7 +13,7 @@
 
 import { h, escapeHtml, fmtPlaytime, timeAgo, clamp, scrollXToReveal } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl, gamesIn, sourceName, isAppEntry } from '../state.js';
+import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl, gamesIn, sourceName, isAppEntry, setSetting } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { glyph } from './glyphs.js';
@@ -25,7 +25,7 @@ import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.j
 import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 import { showControllerBattery } from '../dualsense.js';
-import { infoDialog } from './dialogs.js';
+import { infoDialog, optionsMenu, confirmDialog } from './dialogs.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
@@ -100,6 +100,30 @@ export function matchingShortcut(game, games) {
   return cands.length ? cands[0].g : null;
 }
 
+/** Explore's factory order. Recently Played sits before the controller card
+ *  (Edley's V24 swap); a saved order replaces this wholesale. */
+export const EXPLORE_DEFAULT_ORDER = ['news', 'gamenews', 'activity', 'pc', 'friends', 'downloads', 'storage', 'recent', 'pad', 'captures'];
+
+/** Widgets in the saved order; ids the order does not know keep factory
+ *  order after the known ones, so a new card never vanishes. */
+export function applyExploreOrder(widgets, order) {
+  const rank = new Map((Array.isArray(order) ? order : []).map((id, i) => [id, i]));
+  const factory = new Map(EXPLORE_DEFAULT_ORDER.map((id, i) => [id, i]));
+  return [...widgets].sort((a, b) =>
+    (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) ||
+    (factory.get(a.id) ?? Infinity) - (factory.get(b.id) ?? Infinity));
+}
+
+/** Swap the widget at index with its neighbour in the order; null at an end. */
+export function moveExploreWidget(widgets, index, dir) {
+  const other = widgets[index + dir];
+  if (!widgets[index] || !other) return null;
+  const next = [...widgets];
+  next[index] = other;
+  next[index + dir] = widgets[index];
+  return next;
+}
+
 export class ExploreHub {
   /**
    * @param {{ openView(name: string, params?: object): void, focusGame(id: string): void, onFocusRequest(i: number, how: string): void }} host
@@ -135,6 +159,8 @@ export class ExploreHub {
     this.gameNewsLoading = false;
     this.gameNewsFailed = false;
     this.wantRow = 0;
+    this.customizing = false;
+    this.savingOrder = false;
     this.mostIndex = 0;
     this.mostGame = null;
     this.mostDir = 0;
@@ -142,7 +168,10 @@ export class ExploreHub {
     this.focusedEl = null;
     this.welcome = h('div', { class: 'ex-welcome' });
     this.grid = h('div', { class: 'ex-grid' });
-    this.el = h('div', { class: 'explore' }, this.welcome, h('div', { class: 'ex-viewport' }, this.grid));
+    this.customizeBar = h('div', { class: 'ex-customize-bar', hidden: true },
+      h('strong', { text: t('Customize Explore') }),
+      h('span', { text: t('Use the arrows or L1 / R1 to move this card. Confirm or Back finishes.') }));
+    this.el = h('div', { class: 'explore' }, this.welcome, h('div', { class: 'ex-viewport' }, this.grid), this.customizeBar);
     // Front to back, packed into columns by layout(): What's New first
     // (visible without scrolling, and the first widget Down lands on),
     // then the big Most Played carousel, This PC, friends, recent and
@@ -160,21 +189,22 @@ export class ExploreHub {
       { id: 'friends', rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
       { id: 'downloads', rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
       { id: 'storage', rs: 1, build: () => this.buildStorage(), run: () => host.openView('settings', { category: 'storage' }) },
-      { id: 'pad', rs: 1, build: () => this.buildPad(), run: () => host.openView('settings', { category: 'accessories' }) },
       { id: 'recent', rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
+      { id: 'pad', rs: 1, build: () => this.buildPad(), run: () => host.openView('settings', { category: 'accessories' }) },
       { id: 'captures', rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
     ];
+    this.widgets = applyExploreOrder(this.widgets, state.settings.exploreOrder);
     for (const w of this.widgets) { w.col = 0; w.row = 0; w.cs = 1; }
-    this.widgets.forEach((w, i) => {
+    this.widgets.forEach((w) => {
       w.el = h('button', {
         class: `ex-w ex-${w.id} fx`,
-        onmouseenter: () => mouseActive() && host.onFocusRequest(i, 'hover'),
+        onmouseenter: () => mouseActive() && host.onFocusRequest(this.widgets.indexOf(w), 'hover'),
         onclick: () => {
           // Collapsed (only the first row peeking at the bottom): the click
           // expands the widgets, it doesn't also open the one clicked.
           const expanded = !!this.el.closest('.home-view.explore-deep');
-          host.onFocusRequest(i, 'click');
-          if (expanded) this.activate();
+          host.onFocusRequest(this.widgets.indexOf(w), 'click');
+          if (expanded && !this.customizing) this.activate();
         },
       });
       this.grid.append(w.el);
@@ -195,6 +225,16 @@ export class ExploreHub {
     when('downloads', ['downloads']);
     when('update', ['news']);
     on('settings', (k) => {
+      if (k === 'exploreOrder' && !this.savingOrder) {
+        const id = this.current && this.current.id;
+        this.widgets = applyExploreOrder(this.widgets, state.settings.exploreOrder);
+        for (const w of this.widgets) this.grid.append(w.el);
+        this.index = Math.max(0, this.widgets.findIndex((w) => w.id === id));
+        this.layout();
+        this.render();
+        this.refocus();
+        this.scrollTo(this.current);
+      }
       if (k === null || k === 'profileName') this.paintWelcome();
       if (k === 'showControllerBattery') this.paint('pad');
       if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
@@ -1048,6 +1088,7 @@ export class ExploreHub {
   }
 
   blur() {
+    if (this.customizing) this.exitCustomize();
     for (const w of this.widgets) w.el.classList.remove('focused');
     this.el.classList.remove('has-focus');
   }
@@ -1106,7 +1147,81 @@ export class ExploreHub {
     this.grid.style.transform = '';
   }
 
+
+  /** Options on a card: rearrange Explore, or put the factory order back. */
+  options() {
+    if (this.customizing) return this.exitCustomize();
+    const custom = Array.isArray(state.settings.exploreOrder) && state.settings.exploreOrder.length > 0;
+    return optionsMenu({
+      title: 'Explore',
+      anchor: this.current && this.current.el,
+      items: [
+        { label: 'Customize Explore', icon: 'sliders', run: () => this.enterCustomize() },
+        custom ? { label: 'Restore Explore Order', icon: 'restart', run: () => this.restoreOrder() } : null,
+      ].filter(Boolean),
+    });
+  }
+
+  enterCustomize() {
+    this.customizing = true;
+    this.el.classList.add('customizing');
+    this.customizeBar.hidden = false;
+    this.refocus();
+    sfx.select();
+  }
+
+  exitCustomize() {
+    if (!this.customizing) return;
+    this.customizing = false;
+    this.el.classList.remove('customizing');
+    this.customizeBar.hidden = true;
+    this.refocus();
+    sfx.back();
+  }
+
+  async restoreOrder() {
+    const ok = await confirmDialog({
+      title: 'Restore Explore Order?',
+      message: 'Explore goes back to the standard card order.',
+      confirmLabel: 'Restore',
+    });
+    if (!ok) return;
+    const id = this.current && this.current.id;
+    this.widgets = applyExploreOrder(this.widgets, EXPLORE_DEFAULT_ORDER);
+    for (const w of this.widgets) this.grid.append(w.el);
+    this.index = Math.max(0, this.widgets.findIndex((w) => w.id === id));
+    this.layout();
+    this.render();
+    this.refocus();
+    this.scrollTo(this.current);
+    this.savingOrder = true;
+    try { await setSetting('exploreOrder', []); } finally { this.savingOrder = false; }
+  }
+
+  /** Move the selected card one place in the order and save at once, so the
+   *  arrangement survives closing the launcher mid-customize. */
+  moveCustom(dir) {
+    const next = moveExploreWidget(this.widgets, this.index, dir);
+    if (!next) {
+      sfx.bump();
+      return false;
+    }
+    this.widgets = next;
+    this.index += dir;
+    for (const w of this.widgets) this.grid.append(w.el);
+    this.layout();
+    this.refocus();
+    this.scrollTo(this.current);
+    sfx.move();
+    this.savingOrder = true;
+    Promise.resolve(setSetting('exploreOrder', this.widgets.map((w) => w.id)))
+      .catch(() => {})
+      .finally(() => { this.savingOrder = false; });
+    return true;
+  }
+
   activate() {
+    if (this.customizing) return this.exitCustomize();
     const w = this.current;
     if (!w) return;
     sfx.select();
@@ -1118,6 +1233,7 @@ export class ExploreHub {
    *  fight. On any other card they just bump (Home keeps them in the
    *  widgets zone, they don't switch tabs from here). */
   shoulder(d) {
+    if (this.customizing) return this.moveCustom(d), true;
     if (this.current.id === 'news') {
       this.switchNews(d);
       return true;

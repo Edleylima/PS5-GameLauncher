@@ -2518,3 +2518,9 @@ html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--
   padding: 0 6rem;
   line-height: 1.35;
 }
+
+.qm-card.close-game .qc-img {
+  background: linear-gradient(160deg, rgba(190, 40, 45, 0.5), rgba(70, 12, 18, 0.92));
+  color: #fff;
+}
+.qm-card.close-game .qc-cap { color: #ffb3b8; font-weight: 700; }

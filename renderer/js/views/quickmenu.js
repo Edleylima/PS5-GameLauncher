@@ -2,7 +2,7 @@
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, pushNotification } from '../state.js';
+import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, isAppEntry, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
@@ -487,6 +487,18 @@ export class QuickMenu {
         panel: true,
         run: () => this.openPanelById('game'),
       });
+      // Close the running game straight from the cards (V24): currentGame
+      // is games only — background apps (MSI Afterburner, DS4Windows) live
+      // in runningApps and never get this card.
+      if (!isAppEntry(playing)) {
+        cards.push({
+          icon: 'close',
+          cap: 'Close Game',
+          title: playing.name,
+          closeGame: playing.id,
+          run: () => this.closeGame(playing),
+        });
+      }
     }
     // A clip / screenshot just saved: its card opens the Media Gallery (as on the PS5).
     const shot = state.lastCapture;
@@ -584,7 +596,7 @@ export class QuickMenu {
   cardSig1(c) {
     const st = party.state;
     const who = c.party && st && st.members ? st.members.map((m) => `${m.id}${m.speaking ? '*' : ''}`).join(',') : '';
-    return [c.media ? 'media' : c.party ? 'party' : c.download ? `dl${c.download}` : c.capture ? 'capture' : c.playing ? 'playing' : 'card', c.cap, c.title, c.sub, c.img, c.logo, c.tile ? c.tile.id : '', c.icon, c.media ? sys.art || '' : '', who].join('\u0001');
+    return [c.media ? 'media' : c.party ? 'party' : c.download ? `dl${c.download}` : c.capture ? 'capture' : c.playing ? 'playing' : c.closeGame ? 'close-game' : 'card', c.cap, c.title, c.sub, c.img, c.logo, c.tile ? c.tile.id : '', c.icon, c.media ? sys.art || '' : '', who].join('\u0001');
   }
 
   renderCards(animate) {
@@ -647,7 +659,7 @@ export class QuickMenu {
       const el = h(
         'button',
         {
-          class: `qm-card fx${c.media ? ' media' : ''}${c.playing ? ' playing' : ''}${c.download ? ' download' : ''}${c.capture ? ' capture' : ''}${animate ? ' anim' : ''}`,
+          class: `qm-card fx${c.media ? ' media' : ''}${c.playing ? ' playing' : ''}${c.download ? ' download' : ''}${c.capture ? ' capture' : ''}${c.closeGame ? ' close-game' : ''}${animate ? ' anim' : ''}`,
           style: { animationDelay: `${(0.06 + i * 0.05 - lag).toFixed(3)}s` },
           onmouseenter: () => mouseActive() && at() >= 0 && this.focus('cards', at(), true),
           onclick: () => at() >= 0 && this.activateCard(at()),
@@ -2068,17 +2080,18 @@ export class QuickMenu {
   }
 
   async closeGame(g) {
+    if (!g || isAppEntry(g)) return;
     const ok = await confirmDialog({ title: t('Close {name}?', { name: g.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
     if (!ok) return;
     if (this.overlay) {
-      // The launcher hides this window itself once the home screen is in
-      // front of the game; closing first would hand focus back to the game.
-      // The answer can come late (hidden, this window is frozen until it
-      // shows again), so only this menu closes, never the next one.
+      // Close first, then bring Home forward: navigating first could freeze
+      // this window before the close request lands. The answer can come
+      // late, so only this menu closes, never the next one.
       const ctl = this.ctl;
       try {
         await api.closeGame(g.id);
       } catch {}
+      this.router.home();
       if (this.ctl === ctl) this.close();
       return;
     }
@@ -2086,6 +2099,7 @@ export class QuickMenu {
     try {
       await api.closeGame(g.id);
     } catch {}
+    this.router.home();
   }
 
   bluetoothPanel() {

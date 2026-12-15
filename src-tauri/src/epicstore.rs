@@ -286,9 +286,36 @@ fn slim(item: &Value) -> Option<Value> {
             "logo2x": logo.as_deref().map(|u| resized(u, 1200, 600)),
             "background": wide.as_deref().map(|u| resized(u, 1920, 1080)),
         },
-        "screenshots": [],
+        // Whatever wide key art the offer carries, as the page's gallery
+        // (Epic's public feed has no separate screenshot list here).
+        "screenshots": screenshots_of(item),
         "editions": [],
     }))
+}
+
+/// Gallery pictures from an offer's keyImages: wide art only, logos and
+/// tall capsules left out, duplicates dropped, capped like Steam's.
+fn screenshots_of(item: &Value) -> Vec<Value> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for image in item["keyImages"].as_array().into_iter().flatten() {
+        let kind = image["type"].as_str().unwrap_or("");
+        if ["ProductLogo", "FranchiseLogo", "OfferImageTall", "DieselStoreFrontTall", "DieselGameBoxTall", "Thumbnail"]
+            .contains(&kind)
+        {
+            continue;
+        }
+        let Some(url) = str_of(image, "url") else { continue };
+        if seen.iter().any(|u| u == url) {
+            continue;
+        }
+        seen.push(url.to_string());
+        out.push(json!({ "full": resized(url, 1280, 720), "thumb": resized(url, 640, 360) }));
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
 }
 
 fn chrono_now_ms() -> i64 {
@@ -543,6 +570,11 @@ pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
         }).unwrap_or_default(),
         "released": str_of(offer, "effectiveDate").map(|d| d.chars().take(10).collect::<String>()),
         "comingSoon": false,
+        "features": offer["categories"].as_array().map(|cats| {
+            cats.iter().filter_map(|c| c["path"].as_str()).filter(|p| !p.starts_with("games")).collect::<Vec<_>>().join(", ")
+        }).unwrap_or_default(),
+        "screenshots": screenshots_of(offer),
+        "movies": [],
         "dlc": [],
         "editions": [],
     });

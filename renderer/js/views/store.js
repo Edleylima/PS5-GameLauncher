@@ -30,6 +30,7 @@ import { optionsMenu, filterPanel, infoDialog, screenshotViewer } from '../ui/di
 import { createOSK } from '../ui/osk.js';
 import { renderHints } from '../ui/glyphs.js';
 import { launchGame } from '../ui/gameactions.js';
+import { openGameVideo, trailersEnabled, playableMovies } from '../ui/gamevideo.js';
 import { startInstall } from '../ui/downloads.js';
 import { t, language } from '../i18n.js';
 
@@ -1064,9 +1065,17 @@ export class StoreAppView {
           : await api.storeApp(this.appid, lang());
       if (my !== this.gen || !this.active) return;
       this.details = d;
+      this.tagNames = '';
       if (d.item) this.item = d.item;
       if (!this.item) this.item = { appid: this.appid, name: d.name || '', art: {}, price: null };
       this.render();
+      const tagIds = (d.tagIds || (this.item && this.item.tags) || []).slice(0, 10);
+      if (this.provider !== 'epic' && tagIds.length) {
+        const names = await Promise.all(tagIds.map((id) => genreName(id, '').catch(() => '')));
+        if (my !== this.gen || !this.active) return;
+        this.tagNames = names.filter(Boolean).join(', ');
+        if (this.tagNames) this.render(true);
+      }
       if (this.provider !== 'epic' && Array.isArray(d.dlc) && d.dlc.length) {
         const r = await api.storeItems(d.dlc.slice(0, 24).map(String), lang()).catch(() => null);
         if (my !== this.gen || !this.active || !r || !r.items || !r.items.length) return;
@@ -1102,6 +1111,14 @@ export class StoreAppView {
     else api.openExternal(`steam://store/${this.appid}`);
   }
 
+  watchVideo() {
+    const it = this.item || {};
+    openGameVideo(
+      { id: `store:${this.provider}:${this.appid}`, name: it.name || (this.details && this.details.name) || '', steamAppId: this.provider === 'epic' ? null : this.appid, source: this.provider },
+      { appid: this.provider === 'epic' ? null : this.appid, movies: this.details && this.details.movies }
+    );
+  }
+
   renderTop() {
     if (!this.topEl) return;
     // Only when its button or price changes (the library, a download), not on every progress tick.
@@ -1124,11 +1141,23 @@ export class StoreAppView {
     const name = h('div', { class: 'sa-title', text: it.name || d.name || '' });
     let head = name;
     if (it.art && (it.art.logo || it.art.logo2x)) head = logoImg(it, 'sa-logo', name);
-    const who = [it.developer, it.publisher && it.publisher !== it.developer ? it.publisher : ''].filter(Boolean).join(' · ');
-    const rev = it.review && it.review.label ? `${escapeHtml(it.review.label)}${it.review.percent != null ? ` · ${it.review.percent}%` : ''}` : '';
+    const developer = it.developer || (d.developers || []).join(', ');
+    const publisher = it.publisher || (d.publishers || []).join(', ');
+    const who = [developer, publisher && publisher !== developer ? publisher : ''].filter(Boolean).join(' · ');
+    const review = it.review || d.review;
+    const rev = review && review.label
+      ? `${escapeHtml(review.label)}${review.percent != null ? ` · ${review.percent}%` : ''}${review.count ? ` · ${escapeHtml(t('{n} reviews', { n: Number(review.count).toLocaleString(language() === 'pt' ? 'pt-BR' : language()) }))}` : ''}`
+      : '';
+    const rating = it.rating || d.rating;
     const p = this.primary();
-    this.topKey = `${p.label}|${priceHtml(it)}`;
-    const actions = [p, { label: 'Options', icon: 'more', round: true, run: (el) => this.options(el) }];
+    const movies = playableMovies(d.movies);
+    const showVideo = trailersEnabled() && (this.provider === 'epic' || !this.details || movies.length > 0);
+    this.topKey = `${p.label}|${priceHtml(it)}|${showVideo}|${d.about ? 1 : 0}`;
+    const actions = [
+      p,
+      showVideo ? { label: 'Watch Video', icon: 'play', withIcon: true, run: () => this.watchVideo() } : null,
+      { label: 'Options', icon: 'more', round: true, run: (el) => this.options(el) },
+    ].filter(Boolean);
     const btns = actions.map((a, i) =>
       h('button', {
         class: `hub-btn${i === 0 ? ' primary' : ''}${a.round ? ' round' : ''} fx`,
@@ -1151,12 +1180,15 @@ export class StoreAppView {
         'div',
         { class: 'sa-facts' },
         rev ? h('span', { class: 'sa-review', html: `${icon('star')}${rev}` }) : null,
-        it.rating && it.rating.image ? h('img', { class: 'sa-rating', src: it.rating.image, alt: it.rating.rating || '', decoding: 'async' }) : null,
-        it.comingSoon || d.comingSoon || d.released ? h('span', { class: 'sa-date', text: it.comingSoon || d.comingSoon ? releaseLabel(it) : d.released }) : null
+        rating && rating.image ? h('img', { class: 'sa-rating', src: rating.image, alt: rating.rating || '', decoding: 'async' }) : null,
+        d.requiredAge && Number(d.requiredAge) > 0 ? h('span', { class: 'sa-age', text: `${d.requiredAge}+` }) : null,
+        it.comingSoon || d.comingSoon || d.released ? h('span', { class: 'sa-date', text: it.comingSoon || d.comingSoon ? releaseLabel(it) : d.released }) : null,
+        d.genres ? h('span', { class: 'sa-genres', text: d.genres }) : null
       ),
-      h('div', { class: 'sa-price', html: priceHtml(it) }),
+      h('div', { class: 'sa-price', html: [priceHtml(it, { owned: false }), ownedGame(it) ? priceHtml(it) : ''].filter(Boolean).join(' ') }),
       h('div', { class: 'sa-actions' }, ...btns),
-      it.short || d.short ? h('div', { class: 'sa-short', text: it.short || d.short }) : null,
+      d.short || it.short ? h('div', { class: 'sa-short', text: d.short || it.short }) : null,
+      d.about ? h('div', { class: 'sa-about-preview', text: d.about.replace(/^#\s*/gm, '').split(/\n{2,}/).filter(Boolean).slice(0, 2).join(' ') }) : null,
       this.error ? h('div', { class: 'sa-error', text: t(this.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: this.error }) }) : null
     );
   }
@@ -1186,15 +1218,25 @@ export class StoreAppView {
       parts.push(el);
     };
 
-    const shots = (it && it.screenshots) || [];
-    if (shots.length) {
+    const shots = ((it && it.screenshots && it.screenshots.length ? it.screenshots : d && d.screenshots) || []);
+    const movies = playableMovies(d && d.movies);
+    if (shots.length || movies.length) {
+      const tiles = [];
+      if (movies.length && trailersEnabled()) {
+        tiles.push(h('button', { class: 'sa-shot sa-trailer fx', tabindex: -1 },
+          movies[0].thumbnail ? remoteImg(movies[0].thumbnail, shots[0] && shots[0].full) : null,
+          h('span', { class: 'sa-play', html: icon('play') }),
+          h('span', { class: 'sa-trailer-label', text: t('Watch Video') })));
+      }
+      tiles.push(...shots.map((s) => h('button', { class: 'sa-shot fx', tabindex: -1 }, remoteImg(s.thumb, s.full))));
       section(
         'Screenshots',
         'media',
-        shots.map((s) => h('button', { class: 'sa-shot fx', tabindex: -1 }, remoteImg(s.thumb, s.full))),
+        tiles,
         (i) => {
           sfx.select();
-          screenshotViewer(shots, i);
+          if (movies.length && trailersEnabled() && i === 0) this.watchVideo();
+          else screenshotViewer(shots, i - (movies.length && trailersEnabled() ? 1 : 0));
         }
       );
     }
@@ -1236,11 +1278,15 @@ export class StoreAppView {
         cards.push(el);
       };
       if (d.about) card('About This Game', textHtml(d.about.split('\n').slice(0, 14).join('\n')), () => infoDialog({ title: 'About This Game', html: `<div class="sa-about">${textHtml(d.about)}</div>` }));
+      const review = (it && it.review) || d.review;
       const facts = [
         ['Release Date', d.released],
-        ['Developer', (d.developers || []).join(', ')],
-        ['Publisher', (d.publishers || []).join(', ')],
+        ['Developer', (d.developers || []).join(', ') || (it && it.developer)],
+        ['Publisher', (d.publishers || []).join(', ') || (it && it.publisher)],
         ['Genre', d.genres],
+        ['Tags', this.tagNames],
+        ['Reviews', review && review.label ? `${review.label}${review.percent != null ? ` · ${review.percent}%` : ''}${review.count ? ` · ${Number(review.count).toLocaleString(language() === 'pt' ? 'pt-BR' : language())}` : ''}` : ''],
+        ['Age Rating', d.requiredAge && Number(d.requiredAge) > 0 ? `${d.requiredAge}+` : (d.rating && d.rating.rating) || (it && it.rating && it.rating.rating)],
         ['Metacritic', d.metacritic],
         ['Achievements', d.achievements],
         ['Controller Support', d.controller === 'full' ? t('controller|Full') : d.controller === 'partial' ? t('controller|Partial') : ''],
@@ -1258,7 +1304,7 @@ export class StoreAppView {
           el._open();
         }, 'details');
       }
-    } else if (!this.error) parts.push(h('div', { class: 'sa-loading', html: `<i></i>` }));
+    } else if (!this.error) parts.push(h('div', { class: 'sa-loading', html: `<i></i><span>${escapeHtml(t('Loading details…'))}</span>` }));
 
     this.scroller.replaceChildren(...parts);
     for (const row of this.rows) row.nav = new FocusList(row.els, { index: 0 });

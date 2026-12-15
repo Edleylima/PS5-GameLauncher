@@ -27,6 +27,7 @@ const files = require('./files');
 const { gpuPreference } = require('./gpu');
 const emulators = require('./emulators');
 const steamStore = require('./steamstore');
+const trailers = require('./trailers');
 
 const DEFAULT_SETTINGS = {
   // Library
@@ -834,6 +835,16 @@ function start() {
     const localAssetsFor = (rel) => (fs.existsSync(path.join(shippedAssets, rel)) ? shippedAssets : dataAssets);
     protocol.handle('app', async (req) => {
       const u = new URL(req.url);
+      // Steam trailer manifests/chunks, proxied (no CORS on Steam's CDN).
+      if (u.hostname === 'trailer') {
+        try {
+          const url = Buffer.from(u.pathname.replace(/^\/+/, ''), 'base64url').toString('utf8');
+          const { bytes, mime } = await trailers.proxy(url);
+          return new Response(bytes, { headers: { 'content-type': mime, 'access-control-allow-origin': '*', 'cache-control': 'no-store' } });
+        } catch {
+          return new Response('trailer unavailable', { status: 502 });
+        }
+      }
       let base = rootOf(u.hostname) || null;
       if (!base) return new Response('not found', { status: 404 });
       const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
@@ -1642,6 +1653,12 @@ function start() {
   ipcMain.handle('store:tags', (_e, lang) => steamStore.tags(lang));
   ipcMain.handle('store:app', (_e, appid, lang) => steamStore.app(appid, lang));
   ipcMain.handle('store:gameNews', (_e, lang) => steamStore.gameNews(lang));
+  ipcMain.handle('trailer:state', (_e, id) => (library.find(id) ? trailers.readMeta(artDir, id) : null));
+  ipcMain.handle('trailer:download', (_e, id, movie) => {
+    if (!library.find(id)) throw new Error('This game is no longer in your library.');
+    return trailers.download(artDir, id, movie, send);
+  });
+  ipcMain.handle('trailer:remove', (_e, id) => (library.find(id) ? trailers.remove(artDir, id) : null));
 
   ipcMain.handle('cache:size', () => library.cacheSize());
   ipcMain.handle('app:dataDir', () => dataDir);

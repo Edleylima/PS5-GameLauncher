@@ -3,7 +3,7 @@
 //! has its counterpart here.
 
 use crate::util::{now_ms, send, truthy};
-use crate::{controller, discord, emulators, emus, files, games, launcher, library, metadata, obs, overlay, setting, sgdb, soundpacks, steamdownloads, steamfriends, storage, thememusic, updater, winapi, ytdlp};
+use crate::{controller, discord, emulators, emus, files, games, launcher, library, metadata, obs, overlay, setting, sgdb, soundpacks, steamdownloads, steamfriends, storage, thememusic, trailers, updater, winapi, ytdlp};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -1140,6 +1140,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "store:gameNews" => crate::steamstore::game_news(&s_or_empty(&arg(&args, 0))).await,
         "epicstore:query" => crate::epicstore::query(&arg(&args, 0)).await,
         "epicstore:app" => crate::epicstore::app(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "trailer:state" => Ok(trailers::state(&app, &arg_str(&args, 0))),
+        "trailer:download" => trailers::download(&app, &arg_str(&args, 0), &arg(&args, 1)).await,
+        "trailer:remove" => Ok(trailers::remove(&app, &arg_str(&args, 0)).await),
         "cache:size" => Ok(json!(library::cache_size(&app).await)),
         "app:dataDir" => Ok(json!(l.dirs.data.to_string_lossy())),
         "app:openExternal" => {

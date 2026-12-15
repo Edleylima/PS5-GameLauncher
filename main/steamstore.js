@@ -262,12 +262,15 @@ function htmlText(html) {
  */
 const httpsUrl = (u) => (typeof u === 'string' && u.startsWith('https://') && u.length < 2048 ? u : null);
 function moviesOf(d) {
+  // Steam's modern answer: HLS/DASH manifests, usually no direct mp4/webm.
   return (Array.isArray(d && d.movies) ? d.movies : [])
     .map((m) => {
       const mp4 = httpsUrl(m && m.mp4 && (m.mp4['480'] || m.mp4.max));
       const webm = httpsUrl(m && m.webm && (m.webm['480'] || m.webm.max));
-      if (!mp4 && !webm) return null;
-      return { id: m.id, name: m.name || 'Trailer', thumbnail: httpsUrl(m.thumbnail), highlight: m.highlight === true, mp4, webm };
+      const hls = httpsUrl(m && m.hls_h264);
+      const dash = httpsUrl(m && m.dash_h264);
+      if (!mp4 && !webm && !hls && !dash) return null;
+      return { id: m.id, name: m.name || 'Trailer', thumbnail: httpsUrl(m.thumbnail), highlight: m.highlight === true, mp4, webm, hls, dash };
     })
     .filter(Boolean)
     .slice(0, 8)
@@ -307,7 +310,7 @@ async function app(appid, l) {
     name: D.name,
     type: D.type,
     free: D.is_free === true,
-    about: text('about_the_game') || text('detailed_description'),
+    about: [text('about_the_game'), text('detailed_description')].filter(Boolean).sort((a, b) => b.length - a.length)[0] || null,
     short: text('short_description'),
     languages: text('supported_languages'),
     minimum: req('minimum'),
@@ -326,6 +329,13 @@ async function app(appid, l) {
     requiredAge: D.required_age,
     achievements: D.achievements && D.achievements.total,
     movies: moviesOf(D),
+    screenshots: (Array.isArray(D.screenshots) ? D.screenshots : []).slice(0, 12)
+      .map((shot) => ({ full: httpsUrl(shot && shot.path_full), thumb: httpsUrl(shot && shot.path_thumbnail) }))
+      .filter((shot) => shot.full)
+      .map((shot) => ({ full: shot.full, thumb: shot.thumb || shot.full })),
+    review: item ? item.review : null,
+    rating: item ? item.rating : null,
+    tagIds: item ? item.tags : null,
     price: D.price_overview || null,
   };
 }

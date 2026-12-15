@@ -558,10 +558,11 @@ test('trailers are https-only and highlight first', async () => {
   const movies = playableMovies([
     { name: 'Gameplay', mp4: 'https://cdn.example/480.mp4' },
     { name: 'Launch Trailer', highlight: true, webm: 'https://cdn.example/max.webm', thumbnail: 'https://cdn.example/t.jpg' },
+    { name: 'Modern HLS', hls: 'https://video.steamstatic.com/store_trailers/1/hls_264_master.m3u8', dash: 'https://video.steamstatic.com/store_trailers/1/dash.mpd' },
     { name: 'Bad', mp4: 'javascript:alert(1)' },
     { name: 'Empty' },
   ]);
-  assert.deepEqual(movies.map((m) => m.name), ['Launch Trailer', 'Gameplay']);
+  assert.deepEqual(movies.map((m) => m.name), ['Launch Trailer', 'Gameplay', 'Modern HLS']);
 });
 
 test('V23 defaults: game news and trailers on', async () => {
@@ -569,4 +570,53 @@ test('V23 defaults: game news and trailers on', async () => {
   const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
   assert.equal(defaults.exploreGameNews, true);
   assert.equal(defaults.gameTrailers, true);
+});
+
+test('V24 Explore order: recent before controller, custom order saved and moved', async () => {
+  const { EXPLORE_DEFAULT_ORDER, applyExploreOrder, moveExploreWidget } = await import('../renderer/js/ui/explore.js');
+  assert.ok(EXPLORE_DEFAULT_ORDER.indexOf('recent') < EXPLORE_DEFAULT_ORDER.indexOf('pad'));
+  const widgets = EXPLORE_DEFAULT_ORDER.map((id) => ({ id }));
+  assert.deepEqual(applyExploreOrder(widgets, []).map((w) => w.id), EXPLORE_DEFAULT_ORDER);
+  const custom = applyExploreOrder(widgets, ['pad', 'news', 'unknown']);
+  assert.deepEqual(custom.slice(0, 2).map((w) => w.id), ['pad', 'news']);
+  assert.equal(custom.length, widgets.length, 'unknown saved ids never drop a card');
+  const moved = moveExploreWidget(widgets, 2, 1);
+  assert.equal(moved[2].id, EXPLORE_DEFAULT_ORDER[3]);
+  assert.equal(moved[3].id, EXPLORE_DEFAULT_ORDER[2]);
+  assert.equal(moveExploreWidget(widgets, 0, -1), null);
+  assert.equal(moveExploreWidget(widgets, widgets.length - 1, 1), null);
+  const { readFile } = await import('node:fs/promises');
+  const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
+  assert.deepEqual(defaults.exploreOrder, []);
+});
+
+test('V24 Steam trailer matching by exact title and HLS variant choice', async () => {
+  const { normalizeTitle, pickSteamMatch, parseHlsMaster, pickHlsVariant, parseHlsPlaylist } = await import('../renderer/js/ui/gamevideo.js');
+  assert.equal(normalizeTitle('Forza Horizon 5: Premium Edition'), 'forza horizon 5');
+  const items = [
+    { appid: 1, name: 'Minecraft Dungeons', type: 0 },
+    { appid: 2, name: 'Minecraft', type: 0 },
+    { appid: 3, name: 'Forza Horizon 5', type: 0 },
+  ];
+  assert.equal(pickSteamMatch(items, 'Minecraft').appid, 2);
+  assert.equal(pickSteamMatch(items, 'Forza Horizon 5 Deluxe Edition').appid, 3);
+  assert.equal(pickSteamMatch(items, 'Totally Different Game'), null);
+  const master = parseHlsMaster([
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",URI="audio.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.64002a,mp4a.40.2",AUDIO="aac"',
+    'video1080.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,CODECS="avc1.640029,mp4a.40.2",AUDIO="aac"',
+    'video720.m3u8',
+  ].join('\n'), 'https://video.steamstatic.com/store_trailers/9/hls_264_master.m3u8');
+  const picked = pickHlsVariant(master);
+  assert.equal(picked.height, 720);
+  assert.match(picked.uri, /video720\.m3u8$/);
+  assert.match(master.audioUri, /audio\.m3u8$/);
+  const playlist = parseHlsPlaylist([
+    '#EXTM3U', '#EXT-X-MAP:URI="init.m4s"', '#EXTINF:3.0,', 'chunk0.m4s', '#EXTINF:3.0,', 'chunk1.m4s', '#EXT-X-ENDLIST',
+  ].join('\n'), picked.uri);
+  assert.match(playlist.initUri, /init\.m4s$/);
+  assert.equal(playlist.segments.length, 2);
+  assert.equal(playlist.duration, 6);
 });

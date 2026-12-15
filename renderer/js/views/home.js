@@ -843,6 +843,13 @@ export class HomeView {
   /** Explore's widgets: around the grid; up off its top row goes back to the tiles. */
   handleWidgets(action) {
     const ex = this.hub.explore;
+    if (ex.customizing) {
+      if (action === 'left' || action === 'up') ex.moveCustom(-1);
+      else if (action === 'right' || action === 'down') ex.moveCustom(1);
+      else if (action === 'confirm' || action === 'back' || action === 'options') ex.exitCustomize();
+      else return false;
+      return true;
+    }
     switch (action) {
       case 'left':
       case 'right':
@@ -860,6 +867,9 @@ export class HomeView {
         break;
       case 'confirm':
         ex.activate();
+        break;
+      case 'options':
+        ex.options();
         break;
       default:
         return false;

@@ -440,8 +440,11 @@ fn https_url(v: &Value) -> Option<String> {
     v.as_str().filter(|u| u.starts_with("https://") && u.len() < 2048).map(str::to_string)
 }
 
-/// Official trailers from appdetails, light first: the 480p file is plenty on
-/// a TV and cheap to decode; nothing is fetched until the user presses play.
+/// Official trailers from appdetails. Steam's modern answer carries HLS
+/// and DASH manifests (`hls_h264`, `dash_h264`, `dash_av1`) and usually no
+/// direct mp4/webm at all — accepting only the old fields discarded every
+/// trailer (V24 fix). The renderer plays the HLS H.264 track through
+/// MediaSource; nothing is fetched until the user presses play.
 fn movies_of(d: &Value) -> Vec<Value> {
     let mut out: Vec<Value> = d["movies"]
         .as_array()
@@ -450,7 +453,9 @@ fn movies_of(d: &Value) -> Vec<Value> {
         .filter_map(|m| {
             let mp4 = https_url(&m["mp4"]["480"]).or_else(|| https_url(&m["mp4"]["max"]));
             let webm = https_url(&m["webm"]["480"]).or_else(|| https_url(&m["webm"]["max"]));
-            if mp4.is_none() && webm.is_none() {
+            let hls = https_url(&m["hls_h264"]);
+            let dash = https_url(&m["dash_h264"]);
+            if mp4.is_none() && webm.is_none() && hls.is_none() && dash.is_none() {
                 return None;
             }
             Some(json!({
@@ -460,6 +465,8 @@ fn movies_of(d: &Value) -> Vec<Value> {
                 "highlight": m["highlight"] == true,
                 "mp4": mp4,
                 "webm": webm,
+                "hls": hls,
+                "dash": dash,
             }))
         })
         .take(8)
@@ -487,6 +494,23 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
         return Err("This game isn't in the Steam Store.".into());
     }
     let text = |k: &str| d[k].as_str().map(html_text).filter(|s| !s.is_empty());
+    // The fuller of Steam's two descriptions, in the requested language
+    // (pt-BR when the page asks for brazilian): about_the_game is sometimes
+    // a stub while detailed_description carries the whole text.
+    let about = [text("about_the_game"), text("detailed_description")]
+        .into_iter()
+        .flatten()
+        .max_by_key(|t| t.chars().count());
+    let screenshots: Vec<Value> = d["screenshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(12)
+        .filter_map(|shot| {
+            let full = https_url(&shot["path_full"])?;
+            Some(json!({ "full": full, "thumb": https_url(&shot["path_thumbnail"]).unwrap_or_else(|| full.clone()) }))
+        })
+        .collect();
     let req = |k: &str| d["pc_requirements"][k].as_str().map(html_text).filter(|s| !s.is_empty());
     // Editions and their prices, as Steam offers them for this region.
     let mut editions = Vec::new();
@@ -506,13 +530,16 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
         }
     }
     let list = |k: &str, f: &str| d[k].as_array().map(|a| a.iter().filter_map(|x| x[f].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let review = item.as_ref().map(|i| i["review"].clone()).unwrap_or(Value::Null);
+    let rating = item.as_ref().map(|i| i["rating"].clone()).unwrap_or(Value::Null);
+    let tag_ids = item.as_ref().map(|i| i["tags"].clone()).unwrap_or(Value::Null);
     Ok(json!({
         "appid": appid,
         "item": item,
         "name": d["name"],
         "type": d["type"],
         "free": d["is_free"] == true,
-        "about": text("about_the_game").or_else(|| text("detailed_description")),
+        "about": about,
         "short": text("short_description"),
         "languages": text("supported_languages"),
         "minimum": req("minimum"),
@@ -531,6 +558,10 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
         "requiredAge": d["required_age"],
         "achievements": d["achievements"]["total"],
         "movies": movies_of(&d),
+        "screenshots": screenshots,
+        "review": review,
+        "rating": rating,
+        "tagIds": tag_ids,
         "price": d["price_overview"].clone(),
     }))
 }
@@ -686,9 +717,11 @@ mod tests {
             { "id": 2, "name": "Gameplay", "highlight": false, "mp4": { "480": "https://cdn.example/480.mp4", "max": "https://cdn.example/max.mp4" } },
             { "id": 1, "name": "Launch Trailer", "highlight": true, "thumbnail": "https://cdn.example/t.jpg", "webm": { "max": "https://cdn.example/max.webm" } },
             { "id": 3, "name": "Bad", "mp4": { "max": "javascript:alert(1)" } },
+            { "id": 4, "name": "Modern", "hls_h264": "https://video.akamai.steamstatic.com/store_trailers/1/2/h/3/hls_264_master.m3u8", "dash_h264": "https://video.akamai.steamstatic.com/store_trailers/1/2/h/3/dash_h264.mpd" },
         ]});
         let movies = movies_of(&d);
-        assert_eq!(movies.len(), 2);
+        assert_eq!(movies.len(), 3);
+        assert!(movies.iter().any(|m| m["name"] == "Modern" && m["hls"].as_str().is_some()));
         assert_eq!(movies[0]["name"], json!("Launch Trailer"));
         assert_eq!(movies[1]["mp4"], json!("https://cdn.example/480.mp4"));
     }

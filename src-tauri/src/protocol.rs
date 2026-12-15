@@ -115,7 +115,8 @@ fn mime(path: &str) -> &'static str {
         "ogg" => "audio/ogg",
         "m4a" => "audio/mp4",
         "flac" => "audio/flac",
-        "mp4" => "video/mp4",
+        "mp4" | "m4s" => "video/mp4",
+        "m3u8" => "application/vnd.apple.mpegurl",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",
         _ => "application/octet-stream",
@@ -142,7 +143,7 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-type Res = Response<Cow<'static, [u8]>>;
+pub type Res = Response<Cow<'static, [u8]>>;
 
 fn status(code: StatusCode, text: &'static str) -> Res {
     Response::builder()
@@ -286,3 +287,29 @@ fn serve_file(file: &Path, name: &str, cache: &str, range: Option<&str>) -> Res 
     base().status(StatusCode::OK).header(header::CONTENT_LENGTH, buf.len().to_string()).body(Cow::Owned(buf)).unwrap()
 }
 
+
+/// app://trailer/<base64url of a Steam trailer URL>: Steam's CDN sends no
+/// CORS headers, so the page cannot fetch HLS manifests/chunks itself;
+/// this proxy fetches only allowlisted Steam trailer addresses
+/// (trailers::allowed_url) and hands the bytes back same-origin.
+pub async fn handle_trailer(req: &Request<Vec<u8>>) -> Res {
+    use base64::Engine;
+    let path = percent_decode(req.uri().path());
+    let token = path.trim_start_matches('/').strip_prefix("trailer/").unwrap_or("");
+    let url = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(token)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_default();
+    match crate::trailers::proxy(&url).await {
+        Ok((bytes, mime)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::CONTENT_LENGTH, bytes.len().to_string())
+            .body(Cow::Owned(bytes))
+            .unwrap(),
+        Err(_) => status(StatusCode::BAD_GATEWAY, "trailer unavailable"),
+    }
+}

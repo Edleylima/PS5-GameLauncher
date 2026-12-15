@@ -1,6 +1,6 @@
 // Launching games and the per-game options ("…") menu.
 
-import { h, sleep } from '../util.js';
+import { h, sleep, fmtBytes } from '../util.js';
 import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled, isAppEntry, isRunningEntry } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
@@ -11,6 +11,7 @@ import { deleteGame, offersDelete } from '../views/storage.js';
 import { pickImage, pickAudio, showGameLocation } from './filebrowser.js';
 import { steamGridDBPicker } from './steamgriddb.js';
 import { themeHold, themeChanged, themePause } from '../thememusic.js';
+import { trailersEnabled, savedTrailer, downloadTrailer, deleteSavedTrailer } from './gamevideo.js';
 import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, drawCover, loadImage } from './ripple.js';
 
 let launching = false;
@@ -641,6 +642,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   const running = isRunningEntry(game);
   const dl = downloadFor(game);
   if (!isInstalled(game)) return notInstalledOptions(game, anchor, dl);
+  const saved = !isAppEntry(game) && trailersEnabled() ? await savedTrailer(game) : null;
   // As the PS5's: Close Game first while it runs; no Play (the tile's own button).
   const items = [
     ...extra,
@@ -656,6 +658,10 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
     isAppEntry(game) ? null : { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
+    !isAppEntry(game) && trailersEnabled()
+      ? { label: saved ? 'Download Trailer Again' : 'Download Trailer', icon: 'download', hint: saved ? t('Saved · {size}', { size: fmtBytes(saved.size || 0) }) : undefined, run: () => downloadTrailer(findGame(id) || game) }
+      : null,
+    saved ? { label: 'Delete Downloaded Trailer', icon: 'trash', danger: true, run: () => deleteSavedTrailer(findGame(id) || game) } : null,
   ];
   const PAUSE_MODES = [
     { value: 'auto', label: 'Automatic', hint: 'Only while the game is offline' },
@@ -736,8 +742,9 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
 }
 
 /** A Steam or Epic game that isn't on this PC: download it, or tidy up its library entry. */
-function notInstalledOptions(game, anchor, dl) {
+async function notInstalledOptions(game, anchor, dl) {
   const id = game.id;
+  const saved = !isAppEntry(game) && trailersEnabled() ? await savedTrailer(game) : null;
   return optionsMenu({
     title: game.name,
     anchor,
@@ -749,6 +756,10 @@ function notInstalledOptions(game, anchor, dl) {
         run: () => api.updateGame(id, { favorite: !game.favorite }),
       },
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
+      !isAppEntry(game) && trailersEnabled()
+        ? { label: saved ? 'Download Trailer Again' : 'Download Trailer', icon: 'download', hint: saved ? t('Saved · {size}', { size: fmtBytes(saved.size || 0) }) : undefined, run: () => downloadTrailer(findGame(id) || game) }
+        : null,
+      saved ? { label: 'Delete Downloaded Trailer', icon: 'trash', danger: true, run: () => deleteSavedTrailer(findGame(id) || game) } : null,
       // Steam's: the launcher's own Steam Store page; Epic's: its store in the Epic Games Launcher.
       game.source === 'steam' && game.steamAppId ? { label: 'View in Steam Store', icon: 'bag', run: () => emit('open-store', { appid: String(game.steamAppId) }) } : null,
       game.source === 'epic' && game.epicSlug ? { label: 'View in Epic Games Store', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(game.epicSlug)}`) } : null,
