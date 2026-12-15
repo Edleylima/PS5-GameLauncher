@@ -1,4 +1,5 @@
-//! Launcher updates from the GitHub Releases page (port of main/updater.js;
+//! Launcher updates from OUR fork's GitHub Releases (Edleylima/PS5-GameLauncher;
+//! port of main/updater.js;
 //! Settings › System › Software Update). The newest published release
 //! (pre-releases too, no drafts) is compared with this version.
 //! - Installed with the setup: its "…Setup….exe" is downloaded, checked
@@ -18,8 +19,7 @@ use sha2::{Digest, Sha512};
 use std::{path::PathBuf, sync::Mutex, time::Duration};
 use tauri::AppHandle;
 
-const REPO: &str = "arisqz/PS5-GameLauncher";
-const AUTO_EVERY: u64 = 6 * 60 * 60 * 1000;
+const REPO: &str = "Edleylima/PS5-GameLauncher";
 
 fn releases_url() -> String {
     // Testing (--remote-debug): a stand-in for GitHub's list.
@@ -32,6 +32,25 @@ fn releases_url() -> String {
 }
 fn page() -> String {
     format!("https://github.com/{REPO}/releases/latest")
+}
+
+/// Edley's numbering for people: internal 2.25.0 is "V25" (the original
+/// launcher's 2.0.1 is never shown). Tags stay semver (v2.25.0).
+pub fn display_version(v: &str) -> String {
+    let t = v.trim().trim_start_matches('v');
+    let parts: Vec<&str> = t.split('.').collect();
+    if parts.len() == 3 && parts[0] == "2" && parts[2] == "0" {
+        if let Ok(n) = parts[1].parse::<u64>() {
+            return format!("V{n}");
+        }
+    }
+    v.trim().to_string()
+}
+
+/// A game is running: updates never check, download or install then
+/// (Apps-tab tools in the background don't count).
+fn game_running(app: &AppHandle) -> bool {
+    launcher(app).monitor.has_game()
 }
 
 /// "v1.2.0-beta" -> (1, 2, 0, "beta"); None when it isn't a version.
@@ -79,6 +98,7 @@ impl Default for Updater {
         Self {
             state: Mutex::new(json!({
                 "current": env!("CARGO_PKG_VERSION"),
+                "currentDisplay": display_version(env!("CARGO_PKG_VERSION")),
                 "installable": kind() != Kind::None,
                 "kind": match kind() { Kind::Setup => "setup", Kind::Portable => "portable", Kind::None => "none" },
                 "status": "idle", // idle | checking | none | available | downloading | ready | installing | error
@@ -153,26 +173,24 @@ fn set(app: &AppHandle, patch: Value) {
     send(app, "update:state", public_state(app));
 }
 
-/// Check at startup and every few hours when Settings › System › Check Automatically is on.
+/// One light check shortly after startup when Settings › System › Check
+/// Automatically is on (never while a game is running, never on a timer:
+/// the CPU belongs to the game). Manual checks live in Settings.
 pub fn start(app: &AppHandle) {
     let gen = up(app).timer.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(15000)).await;
-        loop {
-            if up(&app).timer.load(std::sync::atomic::Ordering::SeqCst) != gen {
-                return;
+        if up(&app).timer.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            return;
+        }
+        let status = public_state(&app)["status"].as_str().unwrap_or("").to_string();
+        if setting(&app, "autoUpdateCheck") != false && !game_running(&app) && status != "downloading" && status != "ready" {
+            check(&app).await;
+            let st = public_state(&app);
+            if st["status"] == "available" {
+                send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", display_version(crate::util::js_str(&st["latest"]["version"]))), "icon": "download", "kind": "system", "template": "A" }));
             }
-            let status = public_state(&app)["status"].as_str().unwrap_or("").to_string();
-            if setting(&app, "autoUpdateCheck") != false && status != "downloading" && status != "ready" {
-                let before = public_state(&app)["latest"]["version"].clone();
-                check(&app).await;
-                let st = public_state(&app);
-                if st["status"] == "available" && st["latest"]["version"] != before {
-                    send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", crate::util::js_str(&st["latest"]["version"])), "icon": "download", "kind": "system", "template": "A" }));
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(AUTO_EVERY)).await;
         }
     });
 }
@@ -196,6 +214,10 @@ async fn fetch_json(url: &str) -> Result<Value, String> {
 
 /// Is there a newer release than this version?
 pub async fn check(app: &AppHandle) -> Value {
+    if game_running(app) {
+        set(app, json!({ "status": "error", "error": "Close the game first: updates never run while a game is running." }));
+        return public_state(app);
+    }
     let Ok(_one) = up(app).busy.try_lock() else {
         let _wait = up(app).busy.lock().await;
         return public_state(app);
@@ -210,9 +232,13 @@ pub async fn check(app: &AppHandle) -> Value {
                 None => set(app, json!({ "status": "none", "latest": null, "checked": now_ms() })),
                 Some(r) => {
                     let assets = r["assets"].as_array().cloned().unwrap_or_default();
-                    // The setup for an installed copy, the zip for a portable one.
-                    let re = regex::Regex::new(if kind() == Kind::Portable { r"(?i)win.*\.zip$" } else { r"(?i)setup.*\.exe$" }).unwrap();
-                    let asset = assets.iter().find(|a| re.is_match(a["name"].as_str().unwrap_or("")));
+                    // Always the portable zip when the release has one: it
+                    // replaces only the program files, so ps5assets and the
+                    // user's data are never touched (the setup would
+                    // overwrite ps5assets with the release's copy).
+                    let zip_re = regex::Regex::new(r"(?i)win.*\.zip$").unwrap();
+                    let setup_re = regex::Regex::new(r"(?i)setup.*\.exe$").unwrap();
+                    let asset = assets.iter().find(|a| zip_re.is_match(a["name"].as_str().unwrap_or(""))).or_else(|| assets.iter().find(|a| setup_re.is_match(a["name"].as_str().unwrap_or(""))));
                     let yml = assets.iter().find(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("latest.yml")));
                     let tag = r["tag_name"].as_str().unwrap_or("");
                     set(
@@ -223,6 +249,7 @@ pub async fn check(app: &AppHandle) -> Value {
                             "installable": kind() != Kind::None && asset.is_some(),
                             "latest": {
                                 "version": tag.strip_prefix('v').unwrap_or(tag),
+                                "display": display_version(tag),
                                 "tag": tag,
                                 "name": r["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(tag),
                                 "notes": plain_notes(r["body"].as_str().unwrap_or("")),
@@ -289,6 +316,10 @@ const EXE: &str = "PS5 Game Launcher.exe";
 
 /// Download the setup (with progress) and check it.
 pub async fn download(app: &AppHandle) -> Result<Value, String> {
+    if game_running(app) {
+        set(app, json!({ "status": "error", "error": "Close the game first: updates never run while a game is running." }));
+        return Ok(public_state(app));
+    }
     let _guard = match up(app).busy.try_lock() {
         Ok(g) => g,
         Err(_) => return Ok(public_state(app)),
@@ -333,6 +364,11 @@ pub async fn download(app: &AppHandle) -> Result<Value, String> {
         tokio::io::AsyncWriteExt::flush(&mut out).await.map_err(|e| e.to_string())?;
         drop(out);
         let want = expected_hash(&l).await;
+        if want.is_none() {
+            // No checksum published: never install an unverified download.
+            let _ = tokio::fs::remove_file(&file).await;
+            return Err("The release has no checksum (latest.yml), so the update was not installed.".into());
+        }
         if let Some(w) = &want {
             if base64::engine::general_purpose::STANDARD.encode(hash.finalize()) != *w {
                 let _ = tokio::fs::remove_file(&file).await;
@@ -344,8 +380,8 @@ pub async fn download(app: &AppHandle) -> Result<Value, String> {
     .await;
     match r {
         Ok(verified) => {
-            // Portable: unpacked now, so installing is only the copy.
-            let ready = if kind() == Kind::Portable {
+            // Zip: unpacked now, so installing is only the copy.
+            let ready = if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
                 let to = dir.join("portable");
                 match unpack(&file, &to).await {
                     Ok(()) => {
@@ -374,6 +410,9 @@ pub async fn download(app: &AppHandle) -> Result<Value, String> {
 /// and its helper to exit (the helper's files are being replaced), then runs
 /// the setup silently, which starts the new launcher at the end.
 pub fn install(app: &AppHandle) -> Result<Value, String> {
+    if game_running(app) {
+        return Err("Close the game first: updates never run while a game is running.".into());
+    }
     let file = up(app).file.lock().unwrap().clone().filter(|f| f.exists());
     let Some(file) = file.filter(|_| public_state(app)["status"] == "ready") else { return Err("Download the update first.".into()) };
     set(app, json!({ "status": "installing" }));
@@ -383,13 +422,21 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
         "Wait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue".into(),
         "Start-Sleep -Milliseconds 500".into(),
     ];
-    if kind() == Kind::Portable {
-        // The new files over this folder (robocopy retries a file that is
-        // still in use for a moment), the old layout's loose files out, and
-        // the new launcher started.
+    if file.is_dir() {
+        // The new program files over this folder, with a way back: the
+        // current program files are copied to a backup first, ps5assets /
+        // artwork / user folders are excluded both ways (never touched),
+        // and if the copy fails the backup is restored before starting.
+        // (robocopy exit codes 0-7 are success; 8+ is failure.)
         let dir = exe_dir().ok_or("The launcher's folder isn't known.")?;
         let d = dir.to_string_lossy().to_string();
-        script.push(format!("robocopy {} {} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null", q(&file.to_string_lossy()), q(&d)));
+        let backup = std::env::temp_dir().join("PS5GameLauncher-update").join("backup");
+        let b = backup.to_string_lossy().to_string();
+        let keep = "/XD ps5assets artwork avatars soundpacks captures";
+        script.push(format!("if (Test-Path -LiteralPath {}) {{ Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue }}", q(&b), q(&b)));
+        script.push(format!("robocopy {} {} /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP {keep} | Out-Null", q(&d), q(&b)));
+        script.push(format!("robocopy {} {} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP {keep} | Out-Null", q(&file.to_string_lossy()), q(&d)));
+        script.push(format!("if ($LASTEXITCODE -ge 8 -or -not (Test-Path -LiteralPath {})) {{ robocopy {} {} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP {keep} | Out-Null }}", q(&dir.join(EXE).to_string_lossy()), q(&b), q(&d)));
         script.push(format!("Remove-Item -LiteralPath {}, {}, {} -ErrorAction SilentlyContinue", q(&dir.join("libVIIPER-licenses.txt").to_string_lossy()), q(&dir.join("Concentus-license.txt").to_string_lossy()), q(&dir.join("icon.ico").to_string_lossy())));
         // Started as it was (e.g. with --user-data-dir). Start-Process doesn't
         // quote arguments itself.
@@ -434,4 +481,16 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
         crate::games::quit(&app);
     });
     Ok(json!(true))
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::display_version;
+
+    #[test]
+    fn our_numbering_is_shown() {
+        assert_eq!(display_version("2.25.0"), "V25");
+        assert_eq!(display_version("v2.26.0"), "V26");
+        assert_eq!(display_version("2.0.1"), "2.0.1");
+    }
 }

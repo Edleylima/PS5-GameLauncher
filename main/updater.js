@@ -1,4 +1,5 @@
-// Launcher updates from the GitHub Releases page (Settings › System › Software
+// Launcher updates from OUR fork's GitHub Releases (Edleylima/PS5-GameLauncher;
+// Settings › System › Software
 // Update). The newest published release (pre-releases too, no drafts) is
 // compared with this version; its "…Setup….exe" is downloaded, checked
 // against the SHA-512 that electron-builder writes into latest.yml (uploaded
@@ -16,10 +17,9 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { app, shell } = require('electron');
 
-const REPO = 'arisqz/PS5-GameLauncher';
+const REPO = 'Edleylima/PS5-GameLauncher';
 const RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
 const PAGE = `https://github.com/${REPO}/releases/latest`;
-const AUTO_EVERY = 6 * 60 * 60 * 1000;
 
 /** "v1.2.0-beta" -> [1, 2, 0, "beta"]; null when it isn't a version. */
 function parseVersion(v) {
@@ -50,14 +50,21 @@ function plainNotes(md) {
     .trim();
 }
 
+function displayVersion(v) {
+  const m = /^v?2\.(\d+)\.0$/i.exec(String(v || '').trim());
+  return m ? 'V' + Number(m[1]) : String(v || '');
+}
+
 class Updater {
-  constructor({ send, settings }) {
+  constructor({ send, settings, isPlaying }) {
     this.send = send;
     this.settings = settings;
+    this.isPlaying = isPlaying || (() => false);
     this.timer = null;
     this.busy = null;
     this.state = {
       current: app.getVersion(),
+      currentDisplay: displayVersion(app.getVersion()),
       installable: this.installable(),
       status: 'idle', // idle | checking | none | available | downloading | ready | installing | error
       latest: null, // { version, tag, name, notes, url, size, published, asset }
@@ -72,7 +79,11 @@ class Updater {
     if (!app.isPackaged) return false;
     const dir = path.dirname(process.execPath);
     try {
-      return fs.readdirSync(dir).some((f) => /^Uninstall .*\.exe$/i.test(f));
+      if (fs.readdirSync(dir).some((f) => /^Uninstall .*\.exe$/i.test(f))) return true;
+      const probe = path.join(dir, '.update-check');
+      fs.writeFileSync(probe, '');
+      fs.rmSync(probe, { force: true });
+      return true;
     } catch {
       return false;
     }
@@ -87,21 +98,18 @@ class Updater {
     this.send('update:state', this.publicState());
   }
 
-  /** Check at startup and every few hours when Settings › System › Check Automatically is on. */
+  /** One light check shortly after startup when enabled (never in a game, never on a timer). */
   start() {
     clearTimeout(this.timer);
-    const run = async () => {
-      if (this.settings.data.autoUpdateCheck !== false && this.state.status !== 'downloading' && this.state.status !== 'ready') {
-        const before = this.state.latest && this.state.latest.version;
+    this.timer = setTimeout(async () => {
+      if (this.settings.data.autoUpdateCheck !== false && !this.isPlaying() && this.state.status !== 'downloading' && this.state.status !== 'ready') {
         await this.check().catch(() => {});
         const l = this.state.latest;
-        if (this.state.status === 'available' && l && l.version !== before) {
-          this.send('notify', { title: 'Update available', body: `PS5 Game Launcher ${l.version}`, icon: 'download', kind: 'system', template: 'A' });
+        if (this.state.status === 'available' && l) {
+          this.send('notify', { title: 'Update available', body: `PS5 Game Launcher ${displayVersion(l.version)}`, icon: 'download', kind: 'system', template: 'A' });
         }
       }
-      this.timer = setTimeout(run, AUTO_EVERY);
-    };
-    this.timer = setTimeout(run, 15000);
+    }, 15000);
   }
 
   stop() {
@@ -117,6 +125,10 @@ class Updater {
 
   /** Is there a newer release than this version? */
   check() {
+    if (this.isPlaying()) {
+      this.set({ status: 'error', error: 'Close the game first: updates never run while a game is running.' });
+      return Promise.resolve(this.publicState());
+    }
     if (this.busy) return this.busy;
     this.busy = (async () => {
       this.set({ status: 'checking', error: null });
@@ -129,13 +141,14 @@ class Updater {
           this.set({ status: 'none', latest: null, checked: Date.now() });
           return this.publicState();
         }
-        const asset = (r.assets || []).find((a) => /setup.*\.exe$/i.test(a.name));
+        const asset = (r.assets || []).find((a) => /win.*\.zip$/i.test(a.name)) || (r.assets || []).find((a) => /setup.*\.exe$/i.test(a.name));
         const yml = (r.assets || []).find((a) => /^latest\.yml$/i.test(a.name));
         this.set({
           status: 'available',
           checked: Date.now(),
           latest: {
             version: String(r.tag_name).replace(/^v/, ''),
+            display: displayVersion(r.tag_name),
             tag: r.tag_name,
             name: r.name || r.tag_name,
             notes: plainNotes(r.body),
@@ -176,6 +189,10 @@ class Updater {
 
   /** Download the setup (with progress) and check it. */
   async download() {
+    if (this.isPlaying()) {
+      this.set({ status: 'error', error: 'Close the game first: updates never run while a game is running.' });
+      return this.publicState();
+    }
     const l = this.state.latest;
     if (!l) throw new Error('Check for updates first.');
     if (!this.state.installable || !l.asset) {
@@ -207,12 +224,28 @@ class Updater {
       }
       await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
       const want = await this.expectedHash(l);
-      if (want && hash.digest('base64') !== want) {
+      if (!want) {
+        fs.rmSync(file, { force: true });
+        throw new Error('The release has no checksum (latest.yml), so the update was not installed.');
+      }
+      if (hash.digest('base64') !== want) {
         fs.rmSync(file, { force: true });
         throw new Error('The download doesn’t match the release (its checksum differs). Try again.');
       }
-      this.file = file;
-      this.set({ status: 'ready', progress: 1, verified: !!want });
+      if (/\.zip$/i.test(file)) {
+        const to = path.join(dir, 'portable');
+        fs.rmSync(to, { recursive: true, force: true });
+        fs.mkdirSync(to, { recursive: true });
+        const { execFileSync } = require('child_process');
+        const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+        execFileSync(tar, ['-xf', file, '-C', to], { windowsHide: true });
+        if (!fs.existsSync(path.join(to, 'PS5 Game Launcher.exe'))) throw new Error('The update couldn’t be unpacked. Try again.');
+        fs.rmSync(file, { force: true });
+        this.file = to;
+      } else {
+        this.file = file;
+      }
+      this.set({ status: 'ready', progress: 1, verified: true });
     } catch (err) {
       this.set({ status: 'error', error: String((err && err.message) || err) });
     }
@@ -225,15 +258,28 @@ class Updater {
    * the setup silently, which starts the new launcher at the end.
    */
   install(quit) {
+    if (this.isPlaying()) throw new Error('Close the game first: updates never run while a game is running.');
     if (this.state.status !== 'ready' || !this.file || !fs.existsSync(this.file)) throw new Error('Download the update first.');
     this.set({ status: 'installing' });
     const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const script = [
+    const lines = [
       `Wait-Process -Id ${process.pid} -Timeout 60 -ErrorAction SilentlyContinue`,
       `Wait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue`,
       `Start-Sleep -Milliseconds 500`,
-      `Start-Process -FilePath ${q(this.file)} -ArgumentList '/S','--updated','--force-run'`,
-    ].join('; ');
+    ];
+    if (fs.statSync(this.file).isDirectory()) {
+      const dir = path.dirname(process.execPath);
+      const backup = path.join(app.getPath('temp'), 'PS5GameLauncher-update', 'backup');
+      const keep = '/XD ps5assets artwork avatars soundpacks captures';
+      lines.push(`if (Test-Path -LiteralPath ${q(backup)}) { Remove-Item -LiteralPath ${q(backup)} -Recurse -Force -ErrorAction SilentlyContinue }`);
+      lines.push(`robocopy ${q(dir)} ${q(backup)} /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP ${keep} | Out-Null`);
+      lines.push(`robocopy ${q(this.file)} ${q(dir)} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP ${keep} | Out-Null`);
+      lines.push(`if ($LASTEXITCODE -ge 8 -or -not (Test-Path -LiteralPath ${q(path.join(dir, 'PS5 Game Launcher.exe'))})) { robocopy ${q(backup)} ${q(dir)} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP ${keep} | Out-Null }`);
+      lines.push(`Start-Process -FilePath ${q(path.join(dir, 'PS5 Game Launcher.exe'))} -WorkingDirectory ${q(dir)}`);
+    } else {
+      lines.push(`Start-Process -FilePath ${q(this.file)} -ArgumentList '/S','--updated','--force-run'`);
+    }
+    const script = lines.join('; ');
     const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const child = spawn(ps, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
@@ -242,4 +288,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, compareVersions, parseVersion };
+module.exports = { Updater, compareVersions, parseVersion, displayVersion };

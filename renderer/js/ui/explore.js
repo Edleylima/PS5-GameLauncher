@@ -11,7 +11,7 @@
 // widgets remembers the row it came from, so going right through a tall widget
 // and on lands level with where it started.
 
-import { h, escapeHtml, fmtPlaytime, timeAgo, clamp, scrollXToReveal } from '../util.js';
+import { h, escapeHtml, fmtPlaytime, timeAgo, clamp, scrollXToReveal, displayVersion } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state, on, playtimeOf, lastActive, activeDownloads, artUrl, gamesIn, sourceName, isAppEntry, setSetting } from '../state.js';
 import { sfx } from '../sound.js';
@@ -864,8 +864,8 @@ export class ExploreHub {
 
   buildNews() {
     const s = update.state;
-    const v = (state.info && state.info.version) || '';
-    const latest = s && s.latest && s.latest.version;
+    const v = displayVersion((state.info && state.info.version) || '');
+    const latest = displayVersion(s && s.latest && s.latest.version);
     const waiting = this.updateWaiting();
     // The carousel's current game, kept in step with the list.
     this.newsIndex = clamp(this.newsIndex, 0, Math.max(0, this.newsItems.length - 1));

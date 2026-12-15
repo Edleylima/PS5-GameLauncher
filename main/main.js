@@ -336,7 +336,7 @@ function start() {
   const discord = new DiscordBridge({ file: path.join(dataDir, 'discord.json'), send });
   const steamFriends = new SteamFriends({ file: path.join(dataDir, 'steamfriends.json'), send, system });
   const achievements = new SteamAchievements({ send, friends: steamFriends, library, enabled: () => settings.data.steamAchievements !== false });
-  const updater = new Updater({ send, settings });
+  const updater = new Updater({ send, settings, isPlaying: () => monitor.hasGame() });
   const ytdlp = new YtDlp({ dataDir, settings, send });
   const themeMusic = new ThemeMusic({ dataDir, ytdlp, send });
   // Game theme music starts on when setup installed yt-dlp (its Extras page);

@@ -186,23 +186,26 @@ const makensis = findMakensis();
 if (makensis) {
   console.log(`\nMaking ${setupName} (${makensis}) ...`);
   run(makensis, ['-V2', `-DVERSION=${version}`, `-DSTAGE=${stage}`, `-DOUT=${setup}`, path.join(tauri, 'installer', 'installer.nsi')]);
-
-  // latest.yml, as electron-builder wrote it (the updaters read the sha512):
-  // the setup first and at the top level (what the Electron version's updater
-  // reads), then the zip.
-  const entry = (file) => `  - url: ${path.basename(file)}\n    sha512: ${sha512(file)}\n    size: ${fs.statSync(file).size}\n`;
-  const hash = sha512(setup);
-  fs.writeFileSync(
-    path.join(out, 'latest.yml'),
-    `version: ${version}\nfiles:\n${entry(setup)}${fs.existsSync(zip) ? entry(zip) : ''}path: ${setupName}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n`
-  );
 } else {
   console.error(
     "\nNo setup: NSIS's makensis.exe isn't on this PC (looked in Program Files, the registry, PATH and the build caches)." +
       '\nInstall NSIS from https://nsis.sourceforge.io (its default folder is fine), or set MAKENSIS to a makensis.exe, then build again.' +
-      "\nThere's no latest.yml either: a release needs the setup and latest.yml for the in-app updater."
+      '\nThe portable zip and latest.yml are still made: the in-app updater updates from the zip.'
   );
-  process.exitCode = 1;
+}
+
+// latest.yml always (the updaters refuse a download without its sha512):
+// every file made, the zip included even without NSIS. Top-level path/sha512
+// point at the zip (what the updater installs), else the setup.
+{
+  const made = [zip, setup].filter((f) => fs.existsSync(f));
+  if (!made.length) throw new Error('nothing to publish: no zip and no setup');
+  const entry = (file) => `  - url: ${path.basename(file)}\n    sha512: ${sha512(file)}\n    size: ${fs.statSync(file).size}\n`;
+  const main = made[0];
+  fs.writeFileSync(
+    path.join(out, 'latest.yml'),
+    `version: ${version}\nfiles:\n${made.map(entry).join('')}path: ${path.basename(main)}\nsha512: ${sha512(main)}\nreleaseDate: '${new Date().toISOString()}'\n`
+  );
 }
 
 console.log(`\nDone: ${out}`);

@@ -1,7 +1,7 @@
 // Declarative settings tree: categories → sections → items.
 
 import { api, state, refreshInfo, pushNotification, setSetting, isInstalled } from '../state.js';
-import { fmtBytes, escapeHtml } from '../util.js';
+import { fmtBytes, escapeHtml, displayVersion } from '../util.js';
 import { confirmDialog, optionsMenu, infoDialog } from '../ui/dialogs.js';
 import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
 import { ytdlp, loadYtdlp } from '../thememusic.js';
@@ -261,7 +261,7 @@ function updateItems() {
   const l = s && s.latest;
   const busy = s && (s.status === 'checking' || s.status === 'downloading' || s.status === 'installing');
   const items = [
-    { type: 'info', label: 'Current Version', value: (s && s.current) || state.info.version || '' },
+    { type: 'info', label: 'Current Version', value: displayVersion((s && s.current) || state.info.version || '') },
     {
       type: 'action',
       icon: 'refresh',
@@ -272,17 +272,17 @@ function updateItems() {
       run: () => checkUpdate(),
       desc:
         s && s.kind === 'portable' && s.installable
-          ? 'Updates come from the Releases page on GitHub. This copy runs from the zip: to install one, the launcher closes, the new files are unpacked over this folder and the launcher starts again. Your settings, library and captures stay.'
+          ? 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the launcher closes, the new files replace the program files and it starts again. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.'
           : s && !s.installable
-            ? 'Updates come from the Releases page on GitHub. This copy runs from the zip, so a new version is downloaded from there and unpacked over it.'
-            : 'Updates come from the Releases page on GitHub. To install one, the launcher closes, the update installs in the background and the launcher starts again. Your settings, library and captures stay.',
+            ? 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. This copy cannot replace itself here, so a new version opens our download page instead.'
+            : 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the launcher closes, the new files replace the program files and it starts again. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.',
     },
   ];
   if (l && (s.status === 'available' || s.status === 'downloading' || s.status === 'error')) {
     items.push({
       type: 'action',
       icon: 'download',
-      label: s.installable ? t('Download and Install {v}', { v: l.version }) : t('Download {v} from GitHub', { v: l.version }),
+      label: s.installable ? t('Download and Install {v}', { v: displayVersion(l.version) }) : t('Download {v} from GitHub', { v: displayVersion(l.version) }),
       value: l.size ? `${Math.round(l.size / 1048576)} MB` : '',
       disabled: s.status === 'downloading',
       run: () => downloadUpdate(),
@@ -294,7 +294,7 @@ function updateItems() {
       icon: 'restart',
       label: 'Restart and Install',
       run: async () => {
-        if (await confirmDialog({ title: t('Install {v}?', { v: l.version }), message: 'The launcher will close and update, then start again. Your settings and library stay.', confirmLabel: 'Restart and Install' })) installUpdate();
+        if (await confirmDialog({ title: t('Install {v}?', { v: displayVersion(l.version) }), message: 'The launcher will close, update itself from our GitHub and start again. Your settings, library, artwork, downloaded trailers and ps5assets stay. If anything goes wrong, the previous version is restored.', confirmLabel: 'Restart and Install' })) installUpdate();
       },
     });
   }
@@ -302,11 +302,11 @@ function updateItems() {
     items.push({
       type: 'action',
       icon: 'info',
-      label: t('What’s New in {v}', { v: l.version }),
-      run: () => infoDialog({ title: l.name || l.version, html: l.notes.split('\n').map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
+      label: t('What’s New in {v}', { v: displayVersion(l.version) }),
+      run: () => infoDialog({ title: l.name || displayVersion(l.version), html: l.notes.split('\n').map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
     });
   }
-  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'The launcher will regularly check for the latest version, and let you know when an update is available.'));
+  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'Once, shortly after the launcher starts (never while a game is running), it checks our GitHub for a new version and lets you know. Turn this off to only check by hand here.'));
   return items;
 }
 
@@ -1603,7 +1603,7 @@ export function buildSchema(router) {
         {
           label: 'Software',
           items: () => [
-            { type: 'info', label: 'PS5 Game Launcher', value: state.info.version },
+            { type: 'info', label: 'PS5 Game Launcher', value: displayVersion(state.info.version) },
             { type: 'info', label: 'Electron', value: state.info.electron },
             { type: 'info', label: 'Chromium', value: state.info.chrome },
             { type: 'info', label: 'System', value: state.info.platform },

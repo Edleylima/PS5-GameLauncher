@@ -1972,4 +1972,18 @@ export default {
   "Tags": "Tags",
   "Age Rating": "Classificação etária",
   "Reviews": "Avaliações",
+  "Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the launcher closes, the new files replace the program files and it starts again. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.": "As atualizações vêm do nosso próprio GitHub (Edleylima/PS5-GameLauncher), nunca do launcher original. Para instalar, o launcher fecha, os arquivos novos substituem os do programa e ele abre de novo. Suas configurações, biblioteca, capas, trailers baixados e o ps5assets ficam intactos, e uma cópia de segurança é guardada caso algo dê errado.",
+  "Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. This copy cannot replace itself here, so a new version opens our download page instead.": "As atualizações vêm do nosso próprio GitHub (Edleylima/PS5-GameLauncher), nunca do launcher original. Esta cópia não consegue se substituir aqui, então uma versão nova abre a nossa página de download.",
+  "Once, shortly after the launcher starts (never while a game is running), it checks our GitHub for a new version and lets you know. Turn this off to only check by hand here.": "Uma vez, logo depois que o launcher abre (nunca com jogo rodando), ele procura uma versão nova no nosso GitHub e avisa. Desligue para procurar só manualmente aqui.",
+  "The launcher will close, update itself from our GitHub and start again. Your settings, library, artwork, downloaded trailers and ps5assets stay. If anything goes wrong, the previous version is restored.": "O launcher vai fechar, se atualizar pelo nosso GitHub e abrir de novo. Suas configurações, biblioteca, capas, trailers baixados e o ps5assets ficam. Se algo der errado, a versão anterior é restaurada.",
+  "Close the game first: updates never run while a game is running.": "Feche o jogo primeiro: atualização nunca roda com jogo aberto.",
+  "The release has no checksum (latest.yml), so the update was not installed.": "A versão publicada não tem soma de verificação (latest.yml), então a atualização não foi instalada.",
+
+  "Updates From Our Own Launcher": "Atualização pelo nosso launcher",
+  "Settings › System › Software Update now checks our own GitHub (Edleylima/PS5-GameLauncher) and updates the launcher by itself: download, close, replace the program files and start again. It never updates from the original launcher.": "Configurações › Sistema › Atualização de software agora procura no nosso próprio GitHub (Edleylima/PS5-GameLauncher) e atualiza o launcher sozinho: baixa, fecha, troca os arquivos do programa e abre de novo. Nunca atualiza pelo launcher original.",
+  "Your Things Stay": "Suas coisas ficam",
+  "Settings, library, artwork, downloaded trailers and ps5assets are never touched by an update, and a backup of the previous version is kept: if anything goes wrong, it is restored.": "Configurações, biblioteca, capas, trailers baixados e ps5assets nunca são tocados pela atualização, e uma cópia da versão anterior é guardada: se algo der errado, ela é restaurada.",
+  "Our Version Numbers": "Nossa numeração de versão",
+  "The launcher now shows our numbering everywhere: this is V25.": "O launcher agora mostra a nossa numeração em todo lugar: esta é a V25.",
+
 };

@@ -5,7 +5,7 @@
 // light panel, coming in one after another with the PS5's Blast curve. ✕
 // carries on to the user select.
 
-import { h, sleep } from '../util.js';
+import { h, sleep, displayVersion } from '../util.js';
 import { sfx, unlockAudio } from '../sound.js';
 import { glyph } from './glyphs.js';
 import { icon } from '../icons.js';
@@ -49,8 +49,8 @@ export class WhatsNew {
           'div',
           { class: 'wn-head' },
           h('div', { class: 'wn-kicker', text: 'PS5 Game Launcher' }),
-          h('h1', { class: 'wn-title', text: t('What’s New in {v}', { v: this.version }) }),
-          h('div', { class: 'wn-sub', text: t('Everything that’s changed since version {v}.', { v: this.notes.from }) })
+          h('h1', { class: 'wn-title', text: t('What’s New in {v}', { v: displayVersion(this.version) }) }),
+          h('div', { class: 'wn-sub', text: t('Everything that’s changed since version {v}.', { v: displayVersion(this.notes.from) }) })
         ),
         h('div', { class: 'wn-nav' }, ...rows),
         (this.scroller = h('div', { class: 'wn-scroll' }, (this.body = h('div', { class: 'wn-body' })))),

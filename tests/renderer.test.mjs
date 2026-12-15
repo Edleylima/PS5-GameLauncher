@@ -620,3 +620,11 @@ test('V24 Steam trailer matching by exact title and HLS variant choice', async (
   assert.equal(playlist.segments.length, 2);
   assert.equal(playlist.duration, 6);
 });
+
+test('V25 our version numbering is shown, never the original 2.0.1', async () => {
+  const { displayVersion } = await import('../renderer/js/util.js');
+  assert.equal(displayVersion('2.25.0'), 'V25');
+  assert.equal(displayVersion('v2.26.0'), 'V26');
+  assert.equal(displayVersion('2.24.0'), 'V24');
+  assert.equal(displayVersion('V25'), 'V25');
+});

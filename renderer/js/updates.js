@@ -2,6 +2,7 @@
 
 import { api, emit, pushNotification } from './state.js';
 import { t } from './i18n.js';
+import { displayVersion } from './util.js';
 
 export const update = { state: null };
 
@@ -53,7 +54,7 @@ export async function installUpdate() {
 /** The status line under "Software Update". */
 export function updateStatus(s = update.state) {
   if (!s) return '';
-  const v = s.latest && s.latest.version;
+  const v = displayVersion(s.latest && s.latest.version);
   switch (s.status) {
     case 'checking':
       return t('Checking for updates…');

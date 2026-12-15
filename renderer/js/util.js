@@ -40,6 +40,15 @@ export function scrollXToReveal({ viewportWidth, left, width, current = 0, leftM
   if (left - x < leftMargin) x = left - leftMargin;
   return Math.max(0, x);
 }
+/** Edley's version numbering: internal 2.25.0 is shown as V25 everywhere. */
+export function displayVersion(v) {
+  const s = String(v || '').trim();
+  const m = /^v?2\.(\d+)\.0$/i.exec(s);
+  if (m) return 'V' + Number(m[1]);
+  if (/^v\d+$/i.test(s)) return s.toUpperCase();
+  return s;
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 

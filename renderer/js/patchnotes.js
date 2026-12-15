@@ -4,6 +4,21 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.25.0': {
+    from: '2.24.0',
+    sections: [
+      {
+        id: 'update',
+        icon: 'download',
+        title: 'Software Update',
+        items: [
+          ['Updates From Our Own Launcher', 'Settings › System › Software Update now checks our own GitHub (Edleylima/PS5-GameLauncher) and updates the launcher by itself: download, close, replace the program files and start again. It never updates from the original launcher.'],
+          ['Your Things Stay', 'Settings, library, artwork, downloaded trailers and ps5assets are never touched by an update, and a backup of the previous version is kept: if anything goes wrong, it is restored.'],
+          ['Our Version Numbers', 'The launcher now shows our numbering everywhere: this is V25.'],
+        ],
+      },
+    ],
+  },
   '2.0.0': {
     from: '1.3.0',
     sections: [
