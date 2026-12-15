@@ -1,100 +1,81 @@
 name: Build and publish custom Windows portable
-
-# Builds Edley's custom version (V25, V26, ...) and publishes it as a
-# public GitHub Release on this fork, so the launcher can update itself
-# from Settings > System > Software Update. The release carries the
-# portable zip, the setup (when NSIS is available) and latest.yml with
-# the SHA-512 checksums the in-app updater requires.
-#
-# Automatic: a push to main that changes a version file (every new
-# version bumps package.json / Cargo.toml / tauri.conf.json together
-# with its code in one push) compiles and publishes by itself, so
-# nobody has to press Run workflow. Pushes that do not touch a version
-# file do not compile. If the release for that version already exists,
-# the automatic run stops before building, so nothing is republished
-# by accident. The manual button stays as a backup and may rebuild /
-# republish the same version on purpose.
 on:
   push:
     branches: [main]
-    paths:
-      - "package.json"
-      - "src-tauri/Cargo.toml"
-      - "src-tauri/tauri.conf.json"
+    paths: ["package.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json"]
   workflow_dispatch:
     inputs:
-      notes:
-        description: "Complemento opcional (as novidades já vêm da versão; pode deixar vazio)"
-        required: false
-        default: ""
-
-permissions:
-  contents: write
-
-# One publish at a time: a second push waits instead of racing the
-# first one to create the same release.
-concurrency:
-  group: publish-release
-  cancel-in-progress: false
-
+      notes: {description: "Complemento opcional (pode deixar vazio)", required: false, default: ""}
+permissions: {contents: write}
+concurrency: {group: publish-release, cancel-in-progress: false}
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
+    defaults: {run: {shell: pwsh}}
     env:
-      # Ivy Bridge (Xeon E3-1220 v2) has no AVX2; x86-64-v2 is the safe
-      # baseline for that PC and still enables SSE4.2/POPCNT.
       RUSTFLAGS: -C target-cpu=x86-64-v2
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-
-      # Gate: on an automatic push, if this version is already
-      # published there is nothing to do; skip the whole build.
-      # Manual runs always proceed (rebuild on purpose). The steps
-      # below check proceed != 'false' on purpose: only an explicit
-      # "already published" stops the build, so a lost/empty output
-      # can never silently skip compiling a new version again.
       - name: Check if this version is already published
         id: gate
-        shell: pwsh
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $tag = "v$version"
+          $tag = "v" + (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $p = "true"
           if ("${{ github.event_name }}" -eq "push") {
-            # "Release not found" is the normal case here, not an error:
-            # gh exits non-zero, and the Actions pwsh wrapper ends the
-            # step with $LASTEXITCODE, so capture it and reset it to 0
-            # or the gate itself fails the run before building.
             $PSNativeCommandUseErrorActionPreference = $false
             gh release view $tag *> $null
-            $exists = ($LASTEXITCODE -eq 0)
+            if ($LASTEXITCODE -eq 0) { $p = "false" }
             $global:LASTEXITCODE = 0
-            if ($exists) {
-              Write-Host "Release $tag already exists; skipping automatic build."
-              # Add-Content with explicit utf8: PowerShell ">>" can write
-              # UTF-16, which the runner cannot parse as an output, and
-              # every following step then sees an empty value and skips.
-              Add-Content -Path $env:GITHUB_OUTPUT -Value "proceed=false" -Encoding utf8
-              exit 0
-            }
           }
-          Write-Host "Building and publishing $tag."
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "proceed=true" -Encoding utf8
+          Add-Content $env:GITHUB_OUTPUT "proceed=$p" -Encoding utf8
           exit 0
-
-      - uses: actions/setup-node@v4
-        if: steps.gate.outputs.proceed != 'false'
-        with:
-          node-version: 22
-
-      - uses: dtolnay/rust-toolchain@stable
-        if: steps.gate.outputs.proceed != 'false'
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - uses: actions/cache@v4
-        if: steps.gate.outputs.proceed != 'false'
+      - if: steps.gate.outputs.proceed != 'false'
+        uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - if: steps.gate.outputs.proceed != 'false'
+        uses: dtolnay/rust-toolchain@stable
+        with: {targets: x86_64-pc-windows-msvc}
+      - if: steps.gate.outputs.proceed != 'false'
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+      - if: steps.gate.outputs.proceed != 'false'
+        run: node --test tests/renderer.test.mjs
+      - if: steps.gate.outputs.proceed != 'false'
+        run: choco install nsis -y --no-progress
+      - if: steps.gate.outputs.proceed != 'false'
+        run: npm run dist:rust
+      - name: Publish release
+        if: steps.gate.outputs.proceed != 'false'
+        env: {NOTES: "${{ inputs.notes }}"}
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "v$v"; $label = "V" + ($v -split '\.')[1]
+          $assets = @(Get-ChildItem dist/rust/*.zip, dist/rust/*Setup*.exe, dist/rust/latest.yml -ErrorAction SilentlyContinue | % FullName)
+          if (-not $assets) { throw "No release assets in dist/rust" }
+          $notesFile = "dist/rust/release-notes.md"
+          if (-not (Test-Path $notesFile)) { throw "No release-notes.md in dist/rust" }
+          if ($env:NOTES) { Add-Content $notesFile "`n$env:NOTES" -Encoding utf8 }
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0); $global:LASTEXITCODE = 0
+          if ($exists) {
+            gh release upload $tag @assets --clobber
+            gh release edit $tag --title $label --notes-file $notesFile
+          } else { gh release create $tag @assets --title $label --notes-file $notesFile }
+      - if: steps.gate.outputs.proceed != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5-game-launcher-custom-windows
+          if-no-files-found: error
+          path: |
+            dist/rust/*.zip
+            dist/rust/*Setup*.exe
+            dist/rust/latest.yml
