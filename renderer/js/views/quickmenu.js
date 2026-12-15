@@ -18,7 +18,7 @@ import { renderHints, glyph } from '../ui/glyphs.js';
 import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } from '../ui/quickorder.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t } from '../i18n.js';
-import { mainBattery, modelName, powerLabel, batteryIcon } from '../dualsense.js';
+import { mainBattery, modelName, powerLabel, batteryIcon, showControllerBattery } from '../dualsense.js';
 import { statusText as dlStatus, progressOf, fmtLeft, pulsing } from '../ui/downloads.js';
 import {
   sys,
@@ -131,7 +131,7 @@ const solid = (name) => SOLID[name] || name;
 function batteryHtml(p) {
   // (A pad that doesn't report one: no battery icon at all; the row's
   // sub-line says why instead of inventing a level.)
-  if (p.power === 'notReported') return '';
+  if (!showControllerBattery() || p.power === 'notReported') return '';
   const n = typeof p.battery === 'number' && p.battery >= 0 && p.battery <= 100 ? p.battery : null;
   const tip = escapeHtml(n === null ? t(powerLabel(p)) : `${n}% · ${t(powerLabel(p))}`);
   const pct = n === null ? '' : `<span class="qp-batt-pct">${n}%</span>`;
@@ -200,7 +200,10 @@ export class QuickMenu {
       if (!this.customizing && !this.panel) this.refreshBar();
       if (!this.panel) this.renderCards(false);
     });
-    on('settings', (k) => (k === null || k === 'qmHidden' || k === 'qmOrder') && this.ctl && !this.customizing && !this.panel && this.refreshBar());
+    on('settings', (k) => {
+      if ((k === null || k === 'qmHidden' || k === 'qmOrder') && this.ctl && !this.customizing && !this.panel) this.refreshBar();
+      if (k === 'showControllerBattery' && this.ctl) { this.updateBattery(); if (this.panelIs('accessories')) this.rebuildPanel(); }
+    });
     on('notifications', () => this.ctl && this.updateBadge());
     // Per-game settings (controller) changed from a menu: show them in the open panel.
     on('games', () => this.ctl && this.panel && this.panel.nav.els.forEach((el) => this.renderRow(el)));
@@ -2132,7 +2135,7 @@ export class QuickMenu {
   updateBattery() {
     const el = this.barRow && this.barRow.querySelector('.qm-accessories .qm-batt');
     if (!el) return;
-    const p = mainBattery();
+    const p = showControllerBattery() ? mainBattery() : null;
     el.parentElement.classList.toggle('has-batt', !!p);
     if (!p) return;
     el.style.setProperty('--lvl', `${Math.max(6, p.battery)}%`);

@@ -71,7 +71,7 @@ pub fn access(user_key: &str) -> Option<Access> {
 fn type_for(kind: &str) -> Result<&'static str, String> {
     match kind {
         "grid" | "capsule" => Ok("grids"),
-        "hero" => Ok("heroes"),
+        "hero" | "background" => Ok("heroes"),
         "logo" => Ok("logos"),
         _ => Err("Unsupported artwork type.".into()),
     }
@@ -187,18 +187,38 @@ pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Resul
         "grid" => "&dimensions=512x512,1024x1024",
         "capsule" => "&dimensions=600x900",
         "hero" => "&dimensions=3840x1240,1920x620,1600x650",
+        // Backgrounds take every size (the fit options handle the rest):
+        // the narrow hero sizes left older games with two or three.
         _ => "",
     };
     // Clean art only in the picker too (living-room TV).
+    let id = positive_id(game_id)?;
     let data = request(
         key,
-        &format!("/{ty}/game/{}?types=static&nsfw=false&humor=false&epilepsy=false&page={page}{dimensions}", positive_id(game_id)?),
+        &format!("/{ty}/game/{id}?types=static&nsfw=false&humor=false&epilepsy=false&page={page}{dimensions}"),
     )
     .await?;
-    let mut assets: Vec<&Value> = data
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut owned: Vec<Value> = data.as_array().cloned().unwrap_or_default();
+    for a in &mut owned {
+        a["kind"] = json!(if kind == "background" { "hero" } else { kind });
+    }
+    if kind == "background" {
+        // Wide grids are background art too; together they give older
+        // games a real choice instead of a handful of heroes.
+        if let Ok(grids) = request(
+            key,
+            &format!("/grids/game/{id}?types=static&nsfw=false&humor=false&epilepsy=false&page={page}&dimensions=920x430,460x215"),
+        )
+        .await
+        {
+            for mut a in grids.as_array().cloned().unwrap_or_default() {
+                a["kind"] = json!("grid");
+                owned.push(a);
+            }
+        }
+    }
+    let mut assets: Vec<&Value> = owned
+        .iter()
         .filter(|a| a["nsfw"] != true && a["humor"] != true)
         .collect();
     // Best-loved first within the page, so the pretty art is up front
@@ -210,7 +230,7 @@ pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Resul
             .filter_map(|a| {
                 let url = asset_url(&a["url"])?;
                 Some(json!({
-                    "id": a["id"], "url": url, "thumb": asset_url(&a["thumb"]).unwrap_or_else(|| url.clone()),
+                    "id": a["id"], "kind": a["kind"], "url": url, "thumb": asset_url(&a["thumb"]).unwrap_or_else(|| url.clone()),
                     "width": a["width"], "height": a["height"],
                     "author": a["author"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Unknown artist"),
                 }))

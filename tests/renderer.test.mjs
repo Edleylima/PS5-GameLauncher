@@ -494,8 +494,17 @@ test('a custom Home background stands in for the theme art, default when removed
   state.settings = {};
 });
 
+test('background fit is normalized with cover as the safe default', async () => {
+  const { backgroundFit } = await import('../renderer/js/appearance.js');
+  assert.deepEqual(backgroundFit(null), { fit: 'cover', zoom: 1, posX: 50, posY: 30 });
+  assert.deepEqual(backgroundFit({ fit: 'contain', zoom: 1.5, posX: 20, posY: 80 }),
+    { fit: 'contain', zoom: 1.5, posX: 20, posY: 80 });
+  assert.deepEqual(backgroundFit({ fit: 'wide', zoom: 9, posX: -5, posY: 400 }),
+    { fit: 'cover', zoom: 2, posX: 0, posY: 100 });
+});
+
 test('controller battery summary never invents a level for Xbox emulation', async () => {
-  const { batterySummary, modelName } = await import('../renderer/js/dualsense.js');
+  const { batterySummary, modelName, showControllerBattery } = await import('../renderer/js/dualsense.js');
   // A DualShock 4 read over HID (also behind DS4Windows) reports its level.
   const ds4 = { model: 'dualshock4', battery: 80, power: 'discharging', connection: 'bluetooth' };
   assert.equal(modelName(ds4), 'DualShock 4 Wireless Controller');
@@ -507,4 +516,13 @@ test('controller battery summary never invents a level for Xbox emulation', asyn
   assert.deepEqual(batterySummary([virtual, ds4]), { kind: 'level', pad: ds4 });
   assert.deepEqual(batterySummary([]), { kind: 'none', pad: null });
   assert.equal(batterySummary([{ model: 'dualshock4', battery: null, power: 'unknown' }]).kind, 'unknown');
+  // The Accessories toggle: on by default, only an explicit off hides it.
+  const { state } = await import('../renderer/js/state.js');
+  state.settings = {};
+  assert.equal(showControllerBattery(), true);
+  state.settings = { showControllerBattery: false };
+  assert.equal(showControllerBattery(), false);
+  state.settings = { showControllerBattery: true };
+  assert.equal(showControllerBattery(), true);
+  state.settings = {};
 });

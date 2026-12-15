@@ -477,11 +477,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .store-art {
-  background: linear-gradient(150deg, #1f6fe0, #0b3fa8);
+  background: linear-gradient(150deg, #2a475e, #171a21);
 }
 
 .epic-store-art {
-  background: linear-gradient(150deg, #3a3f4a, #101216);
+  background: linear-gradient(150deg, #2f2f35, #101014);
 }
 
 .xbox-store-art {
@@ -489,7 +489,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .ubisoft-store-art {
-  background: linear-gradient(150deg, #2563eb, #111827);
+  background: linear-gradient(150deg, #1b2838, #0b0e13);
 }
 
 .ea-store-art {
@@ -511,11 +511,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   stroke-width: 1.4;
 }
 
-/* A store's own mark, bigger than the generic glyphs and lifted off its
-   colour; its strokes keep the widths drawn in icons.js. */
+/* A store's own logo, solid white on its colour, with room to breathe in
+   both the big selected tile and the small neighbours. */
 .tile-art.special svg.store-glyph {
-  width: 0.74em;
-  height: 0.74em;
+  width: 48%;
+  height: 48%;
   filter: drop-shadow(0 0.25rem 0.7rem rgba(0, 0, 0, 0.45));
 }
 

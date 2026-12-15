@@ -35,6 +35,7 @@
   "reduceMotion": false,
   "prompts": "auto",
   "vibration": true,
+  "showControllerBattery": true,
   "vibrationIntensity": "weak",
   "autoUpdateCheck": true,
   "steamAchievements": true,

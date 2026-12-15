@@ -53,6 +53,12 @@ export function batterySummary(pads = state.dualsense) {
   return list.length ? { kind: 'unknown', pad: list[0] } : { kind: 'none', pad: null };
 }
 
+/** Settings › Accessories › Controllers: the battery indicator can be
+ * turned off entirely (on by default; only an explicit false hides it). */
+export function showControllerBattery() {
+  return !state.settings || state.settings.showControllerBattery !== false;
+}
+
 /** The battery to show on the quick menu icon: the first controller that reports one. */
 export function mainBattery() {
   return state.dualsense.find((p) => typeof p.battery === 'number') || null;

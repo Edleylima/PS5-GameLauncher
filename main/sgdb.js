@@ -8,7 +8,7 @@ const API = 'https://www.steamgriddb.com/api/v2';
 function keyFor(userKey) {
   return (typeof userKey === 'string' && userKey.trim()) || '';
 }
-const TYPES = { grid: 'grids', capsule: 'grids', hero: 'heroes', logo: 'logos' };
+const TYPES = { grid: 'grids', capsule: 'grids', hero: 'heroes', background: 'heroes', logo: 'logos' };
 
 function assetUrl(value) {
   try {
@@ -56,12 +56,23 @@ async function search(key, term) {
 async function list(key, gameId, kind, page = 0) {
   const type = typeFor(kind);
   if (!Number.isSafeInteger(page) || page < 0) throw new Error('Invalid artwork page.');
-  const dimensions = kind === 'grid' ? '&dimensions=512x512,1024x1024' : kind === 'capsule' ? '&dimensions=600x900' : '';
-  const data = await request(key, `/${type}/game/${positiveId(gameId)}?types=static&page=${page}${dimensions}`);
-  return (data || []).filter(a => assetUrl(a.url)).map(a => ({
-    id: a.id, url: assetUrl(a.url), thumb: assetUrl(a.thumb) || assetUrl(a.url),
-    width: a.width, height: a.height, author: a.author?.name || 'Unknown artist',
-  }));
+  const id = positiveId(gameId);
+  // Backgrounds take every hero size plus wide grids: the narrow hero
+  // sizes left older games with two or three options (see sgdb.rs).
+  const dimensions = kind === 'grid' ? '&dimensions=512x512,1024x1024' : kind === 'capsule' ? '&dimensions=600x900' : kind === 'hero' ? '&dimensions=3840x1240,1920x620,1600x650' : '';
+  const clean = '&nsfw=false&humor=false&epilepsy=false';
+  let data = (await request(key, `/${type}/game/${id}?types=static${clean}&page=${page}${dimensions}`) || [])
+    .map(a => ({ ...a, kind: kind === 'background' ? 'hero' : kind }));
+  if (kind === 'background') {
+    const grids = await request(key, `/grids/game/${id}?types=static${clean}&page=${page}&dimensions=920x430,460x215`).catch(() => []);
+    data = data.concat((grids || []).map(a => ({ ...a, kind: 'grid' })));
+  }
+  return data.filter(a => assetUrl(a.url) && a.nsfw !== true && a.humor !== true)
+    .sort((a, b) => (b.score || 0) - (a.score || 0) || (b.width || 0) - (a.width || 0))
+    .map(a => ({
+      id: a.id, kind: a.kind, url: assetUrl(a.url), thumb: assetUrl(a.thumb) || assetUrl(a.url),
+      width: a.width, height: a.height, author: a.author?.name || 'Unknown artist',
+    }));
 }
 
 async function artwork(key, kind, id) {

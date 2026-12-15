@@ -15,7 +15,7 @@
 
 import { h, escapeHtml } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { batteryIcon, powerLabel } from '../dualsense.js';
+import { batteryIcon, powerLabel, showControllerBattery } from '../dualsense.js';
 import { on, state, api, artUrl } from '../state.js';
 import { sfx } from '../sound.js';
 import { t } from '../i18n.js';
@@ -182,7 +182,7 @@ export function toast({
  */
 export function padStatus() {
   const s = state.settings;
-  if (s.notifPopups === false || !s.setupDone) return false;
+  if (s.notifPopups === false || !s.setupDone || !showControllerBattery()) return false;
   const pads = state.dualsense.filter((d) => typeof d.battery === 'number' || d.power === 'full');
   if (!pads.length) return false;
   const view = document.querySelector('.home-view');

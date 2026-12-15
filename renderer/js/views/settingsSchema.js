@@ -1220,6 +1220,7 @@ export function buildSchema(router) {
                   { value: 'keyboard', label: 'Keyboard' },
                 ],
               },
+              onOff('showControllerBattery', 'Show Controller Battery', 'Show the controller battery level on Home and in the quick menu, when the controller reports it.'),
               onOff('vibration', 'Vibration', 'Get feedback through vibrations on your controller while navigating the launcher.'),
               {
                 type: 'choice',

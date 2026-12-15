@@ -57,6 +57,7 @@ const DEFAULT_SETTINGS = {
   exploreBackground: '',
   customBackground: null,
   showClock: true,
+  showControllerBattery: true,
   clock24: false,
   // Sound
   uiSounds: true,
@@ -1080,8 +1081,8 @@ function start() {
     await fs.promises.copyFile(src, path.join(bgDir, name));
     return { url: `app://art/theme-background/${name}`, name: path.basename(src) };
   });
-  ipcMain.handle('background:fromSgdb', async (_e, artworkId) => {
-    const url = await sgdb.artwork(settings.data.sgdbKey, 'hero', artworkId);
+  ipcMain.handle('background:fromSgdb', async (_e, artworkId, kind) => {
+    const url = await sgdb.artwork(settings.data.sgdbKey, kind === 'grid' ? 'grid' : 'hero', artworkId);
     await fs.promises.mkdir(bgDir, { recursive: true });
     const name = await downloadArt([url], path.join(bgDir, `sgdb-${Date.now()}`));
     if (!name) throw new Error('The artwork could not be downloaded. Please try again.');

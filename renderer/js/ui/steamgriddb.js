@@ -19,16 +19,19 @@ const KINDS = [
 
 /**
  * The artwork picker for a game. With { background: true } the same grid
- * picks hero art for the theme/Home background instead (ui/themebackground.js):
- * heroes only, game is just { name } to search by, and it resolves with
- * { url, name } of the last picture applied (null when none was).
+ * picks background art for the theme/Home background instead
+ * (ui/themebackground.js): heroes and wide grids of every size, game is
+ * just { name } to search by, and it resolves with { url, name } of the
+ * last picture applied, { back: true } when Back steps out of the game
+ * list (the caller reopens its menu), or null when none was applied.
+ * Back inside the grid steps back to the game list, never closing all.
  */
 export async function steamGridDBPicker(game, { background = false } = {}) {
   const initial = await chooseSteamGridDBGame(game.name);
-  if (!initial) return null;
-  const kinds = background ? KINDS.filter(k => k.value === 'hero') : KINDS;
+  if (!initial || initial.back) return background ? { back: true } : null;
+  const kinds = background ? [{ value: 'background', label: 'Backgrounds' }] : KINDS;
   return new Promise(resolve => {
-    let term = game.name, selected = initial, kind = background ? 'hero' : 'grid';
+    let term = game.name, selected = initial, kind = background ? 'background' : 'grid';
     let page = 0, items = [], loading = false, exhausted = false, error = '';
     let generation = 0, busyId = null, editing = false, result = null;
     const applied = new Map();
@@ -38,7 +41,7 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
     const grid = h('div', { class: 'ss-grid' });
     const scroller = h('div', { class: 'ss-scroll' }, grid);
     const hints = h('div', { class: 'ss-hints' });
-    renderHints(hints, [['confirm', 'Select'], ['x', 'Search'], [['l1', 'r1'], 'Switch Tabs'], ['back', 'Close']]);
+    renderHints(hints, background ? [['confirm', 'Select'], ['x', 'Search'], ['back', 'Back']] : [['confirm', 'Select'], ['x', 'Search'], [['l1', 'r1'], 'Switch Tabs'], ['back', 'Close']]);
     const retry = h('button', { class: 'ss-tab', text: t('Retry'), onclick: () => load(!items.length) });
     const root = h('div', { class: 'overlay sound-store sgdb-store' },
       h('div', { class: 'ss-panel', role: 'dialog', 'aria-label': 'SteamGridDB' },
@@ -49,7 +52,8 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
           h('div', { class: 'ss-credit', text: t('Artwork from the SteamGridDB community.') }),
           retry, hints)));
     const ctl = mountOverlay(root, action => {
-      if (action === 'back') close();
+      if (action === 'back' && background && busyId === null && !editing) stepBack();
+      else if (action === 'back') close();
       else if (busyId !== null || editing) return true;
       else if (action === 'left' || action === 'right') {
         nav.move(action === 'left' ? -1 : 1) ? sfx.move() : sfx.bump();
@@ -74,6 +78,19 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
     });
 
     function close() { if (busyId === null && !editing) { sfx.back(); ctl.close(); } }
+    // One step back: grid -> game list -> (Back there) out to the caller's
+    // Home Background menu, keeping any picture already applied.
+    async function stepBack() {
+      if (busyId !== null || editing || ctl.closed) return;
+      sfx.back();
+      editing = true;
+      try {
+        const choice = await chooseSteamGridDBGame(term);
+        if (ctl.closed) return;
+        if (!choice || choice.back) { result = result || { back: true }; ctl.close(); return; }
+        selected = choice; term = choice.name; load(true);
+      } finally { editing = false; }
+    }
     function errorText(e) { return t(String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
     function reveal(el) {
       if (!el) return;
@@ -138,6 +155,9 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
         exhausted = !selected || !fresh.length;
         loading = false;
         render(!reset, reset ? 0 : oldLength);
+        // Backgrounds: keep filling the grid (next pages) until there is
+        // plenty to choose from, instead of stopping at a handful.
+        if (background && !exhausted && items.length < 24) more();
       } catch (e) {
         if (ctl.closed || token !== generation) return;
         loading = false; error = errorText(e);
@@ -155,7 +175,7 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
       editing = true;
       try {
         const choice = await chooseSteamGridDBGame(term);
-        if (choice && !ctl.closed) { selected = choice; term = choice.name; load(true); }
+        if (choice && !choice.back && !ctl.closed) { selected = choice; term = choice.name; load(true); }
       } finally { editing = false; }
     }
     async function choose(i) {
@@ -165,14 +185,11 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
       if (!selected) { selected = it; load(true); return; }
       editing = true;
       const chosenKind = kind;
-      try {
-        await optionsMenu({ title: it.author, anchor: nav.current, items: [
-          { label: 'Preview', icon: 'image', run: () => screenshotViewer([{ full: it.url }]) },
-          { label: 'Download and Use', icon: 'download', run: async () => {
+      const applyItem = async () => {
             busyId = it.id; render(true);
             try {
               if (background) {
-                const saved = await api.backgroundFromSgdb(it.id);
+                const saved = await api.backgroundFromSgdb(it.id, it.kind || 'hero');
                 if (!saved || !saved.url) throw new Error('The artwork could not be downloaded. Please try again.');
                 result = { url: saved.url, name: selected.name };
                 pushNotification({ title: 'Background updated', body: selected.name, icon: 'image', silent: false });
@@ -185,7 +202,14 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
               sfx.error();
               pushNotification({ error: true, title: "Can't download artwork", body: errorText(e), icon: 'info', template: 'A', gameId: game.id });
             } finally { busyId = null; if (!ctl.closed) render(true); }
+      };
+      try {
+        await optionsMenu({ title: it.author, anchor: nav.current, items: [
+          { label: 'Preview', icon: 'image', run: async () => {
+            // Full-screen first: Confirm applies, Back returns to the grid.
+            if (await screenshotViewer([{ full: it.url }], 0, { onApply: true })) await applyItem();
           } },
+          { label: 'Download and Use', icon: 'download', run: applyItem },
         ] });
       } finally { editing = false; }
     }
@@ -205,14 +229,16 @@ function chooseSteamGridDBGame(name) {
         h('div', { class: 'dlg-title', text: t('Choose from SteamGridDB') }),
         h('div', { class: 'dlg-msg', text: t('Pick the game that matches this entry to browse its artwork.') }),
         termEl, list));
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
     const ctl = mountOverlay(root, action => {
       if (editing) return true;
       if (action === 'up' || action === 'down') {
         nav.move(action === 'up' ? -1 : 1) ? sfx.move() : sfx.bump();
       } else if (action === 'confirm') pick(nav.index);
-      else if (action === 'back') { sfx.back(); ctl.close(); }
+      else if (action === 'back') { sfx.back(); done({ back: true }); ctl.close(); }
       return true;
-    }, { dimApp: true, onClose: () => { generation++; resolve(null); } });
+    }, { dimApp: true, onClose: () => { generation++; done(null); } });
 
     async function search() {
       const token = ++generation;
@@ -308,7 +334,7 @@ function chooseSteamGridDBGame(name) {
         } finally { editing = false; }
         return;
       }
-      resolve({ id: row.id, name: row.name });
+      done({ id: row.id, name: row.name });
       ctl.close();
     }
     sfx.open();

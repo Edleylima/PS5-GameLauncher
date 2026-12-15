@@ -24,6 +24,7 @@ import { loadStorage, fmtSize, driveName } from '../views/storage.js';
 import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
+import { showControllerBattery } from '../dualsense.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
@@ -186,6 +187,7 @@ export class ExploreHub {
     when('update', ['news']);
     on('settings', (k) => {
       if (k === null || k === 'profileName') this.paintWelcome();
+      if (k === 'showControllerBattery') this.paint('pad');
       if (k === null || ['exploreNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
         this.layout();
         this.render();
@@ -599,7 +601,7 @@ export class ExploreHub {
     const ds = state.dualsense.find((p) => typeof p.battery === 'number') || state.dualsense[0] || null;
     const pads = connectedPads();
     const name = ds ? (ds.model === 'xbox' ? ds.name || 'Controller' : ds.model === 'edge' ? 'DualSense Edge' : ds.model === 'dualshock4' ? 'DualShock 4' : 'DualSense') : pads[0] ? pads[0].id.replace(/\s*\(.*\)\s*$/, '') : t('No Controller');
-    const level = ds && typeof ds.battery === 'number' ? clamp(ds.battery, 0, 100) : null;
+    const level = showControllerBattery() && ds && typeof ds.battery === 'number' ? clamp(ds.battery, 0, 100) : null;
     const lit = level === null ? (ds || pads.length ? 100 : 0) : level;
     const charging = ds && (ds.power === 'charging' || ds.power === 'full');
     return `<span class="ex-ring${level === null ? ' unknown' : ''}${ds || pads.length ? '' : ' none'}">

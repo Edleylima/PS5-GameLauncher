@@ -13,6 +13,7 @@ let active = 0;
 let current = null;
 let currentBlur = false;
 let currentQuality = null;
+let currentFit = null;
 let currentImage = null;
 let resizeTimer;
 window.addEventListener('resize', () => {
@@ -21,7 +22,7 @@ window.addEventListener('resize', () => {
     if (!current || !currentImage || state.asleep) return;
     const width = window.innerWidth * (window.devicePixelRatio || 1);
     if (Math.abs(width - currentImage.width) < currentImage.width * 0.1) return;
-    heroBg.set(current, { blur: currentBlur, still: currentImage.still, resize: true });
+    heroBg.set(current, { blur: currentBlur, still: currentImage.still, resize: true, fit: currentFit });
   }, 250);
 });
 let token = 0;
@@ -226,12 +227,20 @@ function cancelWipe() {
 }
 
 /** Cross-fade to the finished picture (or video). dir: Home's move (+1 right, -1 left) wipes it in. */
-function show(pic, url, my, { blur, still, dir = 0 }) {
+function show(pic, url, my, { blur, still, dir = 0, fit = null }) {
+  // The user's own background fit (Appearance): cover/contain/stretch,
+  // focal point and zoom, on the picture itself so the layer's drift
+  // animation keeps working over it.
+  if (fit) {
+    pic.style.objectFit = fit.fit;
+    pic.style.objectPosition = `${fit.posX}% ${fit.posY}%`;
+    pic.style.transform = fit.zoom > 1 ? `scale(${fit.zoom})` : '';
+  }
   syncThemeFx();
   if (wipeRun) {
     wipeRun.rate = 2;
     if (wipeQueued && wipeQueued.pic !== pic) releasePic(wipeQueued.pic);
-    wipeQueued = { pic, go: () => my === token ? show(pic, url, my, { blur, still, dir }) : releasePic(pic) };
+    wipeQueued = { pic, go: () => my === token ? show(pic, url, my, { blur, still, dir, fit }) : releasePic(pic) };
     return;
   }
   const tint = tintCache.get(url);
@@ -391,13 +400,15 @@ export const heroBg = {
    * backgrounds stand still). dir: Home's sideways move, wiped in as the PS5
    * does (see startWipe).
    */
-  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, resize = false, fallback = null } = {}) {
+  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, resize = false, fallback = null, fit = null } = {}) {
     blur = !!blur;
     if (!keepStage) showStage(false);
     // A Background Quality change re-decodes the same picture at the new
     // cap (and may swap the 2x stream for the local copy, or back).
     const quality = state.settings?.themeQuality || 'high';
-    if (!resize && url === current && blur === currentBlur && quality === currentQuality) return;
+    const fitSig = fit ? `${fit.fit}|${fit.zoom}|${fit.posX}|${fit.posY}` : '';
+    if (!resize && url === current && blur === currentBlur && quality === currentQuality && fitSig === (currentFit ? `${currentFit.fit}|${currentFit.zoom}|${currentFit.posX}|${currentFit.posY}` : '')) return;
+    currentFit = fit;
     currentImage = url && !video ? { still, width: window.innerWidth * (window.devicePixelRatio || 1) } : null;
     current = url;
     currentBlur = blur;
@@ -425,7 +436,7 @@ export const heroBg = {
         }
         if (my !== token) return stopVideo(v);
       }
-      show(v, url, my, { blur, still, dir });
+      show(v, url, my, { blur, still, dir, fit });
       return;
     }
     // On screen as a canvas, decoded and scaled to the screen beforehand. An
@@ -462,7 +473,7 @@ export const heroBg = {
       if (!img && fallback && fallback !== url) {
         // No 2x art for this game (or no network): the saved copy, with
         // the picture already on screen left up until it is ready.
-        return this.set(fallback, { blur, still, dir, keepStage });
+        return this.set(fallback, { blur, still, dir, keepStage, fit });
       }
       if (!img) {
         if (resize) return;
@@ -482,7 +493,7 @@ export const heroBg = {
       pic = await heroCanvas(img, coverBox);
       if (my !== token) return releasePic(pic);
     }
-    show(pic, url, my, { blur, still, dir });
+    show(pic, url, my, { blur, still, dir, fit });
   },
   /**
    * The background as it is on screen now (its pictures and scrim), drawn

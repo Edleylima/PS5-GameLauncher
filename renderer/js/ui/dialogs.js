@@ -987,12 +987,13 @@ export function themeTrackDialog(game) {
 /* Screenshot viewer                                                   */
 /* ------------------------------------------------------------------ */
 
-export function screenshotViewer(shots, index = 0) {
+export function screenshotViewer(shots, index = 0, { onApply = null } = {}) {
+  return new Promise((resolve) => {
   let i = index;
   const img = h('img', { class: 'viewer-img', alt: '' });
   const counter = h('div', { class: 'viewer-count' });
   const hints = h('div', { class: 'viewer-hints' });
-  renderHints(hints, [['back', 'Close']]);
+  renderHints(hints, onApply ? [['confirm', 'Use This Image'], ['back', 'Back']] : [['back', 'Close']]);
   const root = h('div', { class: 'overlay viewer-overlay' }, img, counter, hints, h('button', { class: 'viewer-nav prev', html: icon('chevronLeft'), onclick: () => go(-1) }), h('button', { class: 'viewer-nav next', html: icon('chevronRight'), onclick: () => go(1) }));
   const show = () => {
     img.classList.remove('in');
@@ -1008,19 +1009,25 @@ export function screenshotViewer(shots, index = 0) {
     show();
   };
   show();
+  let applied = false;
   const ctl = mountOverlay(root, (action) => {
     if (action === 'left') go(-1);
     else if (action === 'right') go(1);
-    else if (action === 'back' || action === 'confirm') {
+    else if (action === 'confirm' && onApply) {
+      applied = true;
+      sfx.select();
+      ctl.close();
+    } else if (action === 'back' || action === 'confirm') {
       sfx.back();
       ctl.close();
     }
     return true;
-  });
+  }, { onClose: () => resolve(applied) });
   root.addEventListener('click', (e) => {
     if (e.target === root || e.target === img) ctl.close();
   });
   sfx.open();
+  });
 }
 
 /* ------------------------------------------------------------------ */

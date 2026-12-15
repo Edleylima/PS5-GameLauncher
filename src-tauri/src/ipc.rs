@@ -413,7 +413,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(json!({ "url": format!("app://art/theme-background/{name}"), "name": crate::util::basename(&src) }))
         }
         "background:fromSgdb" => {
-            let url = sgdb::artwork(setting(&app, "sgdbKey").as_str().unwrap_or(""), "hero", &arg(&args, 0)).await?;
+            let kind = match arg_str(&args, 1).as_str() { "grid" => "grid", _ => "hero" };
+            let url = sgdb::artwork(setting(&app, "sgdbKey").as_str().unwrap_or(""), kind, &arg(&args, 0)).await?;
             let dir = l.dirs.art.join("theme-background");
             tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
             let Some(name) = metadata::download(&[url], &dir.join(format!("sgdb-{}", now_ms()))).await else {

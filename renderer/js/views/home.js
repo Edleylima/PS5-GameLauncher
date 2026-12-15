@@ -21,8 +21,8 @@ import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
 import { exploreBackground } from '../ps5media.js';
-import { designArt, designBannerOn, gameThemeArt, customBackgroundArt } from '../appearance.js';
-import { batterySummary, batteryIcon, modelName, powerLabel } from '../dualsense.js';
+import { designArt, designBannerOn, gameThemeArt, customBackgroundArt, backgroundFit } from '../appearance.js';
+import { batterySummary, batteryIcon, modelName, powerLabel, showControllerBattery } from '../dualsense.js';
 import { storeFeatured, heroOf } from './store.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
@@ -101,6 +101,7 @@ export class HomeView {
       if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground' || k === 'themeQuality' || k === 'customBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
+      if (k === null || k === 'showControllerBattery') this.updateBattery();
     });
     on('appearance-art', () => this.updateBanner());
     on('dualsense', () => this.updateBattery());
@@ -113,25 +114,24 @@ export class HomeView {
     const el = this.batteryEl;
     if (!el) return;
     const { kind, pad } = batterySummary();
-    if (kind === 'none' || kind === 'unknown') {
+    // Only a real reading earns a place in the top bar. A pad that reports
+    // no battery (DS4Windows' virtual Xbox pad in exclusive mode, or a
+    // wired one) shows nothing here — no "[?] —"; Settings › Accessories
+    // keeps the honest explanation.
+    if (!showControllerBattery() || kind !== 'level') {
       el.hidden = true;
+      el.innerHTML = '';
+      el.removeAttribute('title');
+      el.classList.remove('low', 'charging');
       return;
     }
     el.hidden = false;
     const glyph = ps5Icon(batteryIcon(pad)) || icon('gamepad');
-    if (kind === 'level') {
-      const level = typeof pad.battery === 'number' ? `${pad.battery}%` : t(powerLabel(pad));
-      el.innerHTML = `<span class="tb-batt-ic">${glyph}</span><span class="tb-batt-lvl">${level}</span>`;
-      el.title = `${t(modelName(pad))} · ${level} · ${t(powerLabel(pad))}`;
-      el.classList.toggle('low', typeof pad.battery === 'number' && pad.battery <= 15 && pad.power === 'discharging');
-      el.classList.toggle('charging', pad.power === 'charging' || pad.power === 'full');
-    } else {
-      // Connected, but the pad reports no battery (DS4Windows' virtual Xbox
-      // pad, or a wired one): a dash, never an invented percentage.
-      el.innerHTML = `<span class="tb-batt-ic">${glyph}</span><span class="tb-batt-lvl">—</span>`;
-      el.title = t('Controller connected, but its battery is not reported with Xbox emulation.');
-      el.classList.remove('low', 'charging');
-    }
+    const level = typeof pad.battery === 'number' ? `${pad.battery}%` : t(powerLabel(pad));
+    el.innerHTML = `<span class="tb-batt-ic">${glyph}</span><span class="tb-batt-lvl">${level}</span>`;
+    el.title = `${t(modelName(pad))} · ${level} · ${t(powerLabel(pad))}`;
+    el.classList.toggle('low', typeof pad.battery === 'number' && pad.battery <= 15 && pad.power === 'discharging');
+    el.classList.toggle('charging', pad.power === 'charging' || pad.power === 'full');
   }
 
   /*
@@ -487,9 +487,11 @@ export class HomeView {
     // game's hero gets (Edley: the zoom worked on games, not Home).
     // A selected game's own hero still wins below. The user's own Home
     // Background (Appearance) stands in the theme art's place, effect over it.
-    const themeArt = customBackgroundArt() || gameThemeArt();
+    const customArt = customBackgroundArt();
+    const themeArt = customArt || gameThemeArt();
+    const fit = customArt ? backgroundFit() : null;
     if (themeArt && (!it || it.type !== 'game')) {
-      heroBg.set(themeArt, { dir });
+      heroBg.set(themeArt, { dir, fit: themeArt === customArt ? fit : null });
       return;
     }
     // Explore: the PS5's Welcome Hub background chosen in Settings (when this copy has them).
@@ -514,7 +516,7 @@ export class HomeView {
       return;
     }
     const hero = it && it.type === 'game' ? heroArt(it.game) : { url: null, fallback: null };
-    heroBg.set(hero.url || themeArt, { dir, fallback: hero.url ? hero.fallback : null });
+    heroBg.set(hero.url || themeArt, { dir, fallback: hero.url ? hero.fallback : null, fit: !hero.url && themeArt === customArt ? fit : null });
   }
 
   /* ---------------------------------------------------------------- */

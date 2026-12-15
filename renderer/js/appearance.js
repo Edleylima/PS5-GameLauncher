@@ -237,6 +237,23 @@ export function customBackgroundArt() {
   return c ? c.url : null;
 }
 
+/**
+ * How the user's background meets the screen (Home Background › Background
+ * Fit): 'cover' fills it cropping, 'contain' shows the whole picture,
+ * 'fill' stretches it; zoom 1-2 and the focal point in percent. Saved on
+ * the customBackground setting beside the picture; anything malformed
+ * falls back to the cover the launcher always used.
+ */
+export function backgroundFit(c = customBackground()) {
+  const clamp = (v, lo, hi, dflt) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
+  return {
+    fit: ['cover', 'contain', 'fill'].includes(c?.fit) ? c.fit : 'cover',
+    zoom: clamp(c?.zoom, 1, 2, 1),
+    posX: clamp(c?.posX, 0, 100, 50),
+    posY: clamp(c?.posY, 0, 100, 30),
+  };
+}
+
 export function designPreview(id = appearance()) {
   const gameArt = gameThemeArt(id);
   if (gameArt) return gameArt;
