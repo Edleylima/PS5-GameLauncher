@@ -189,7 +189,7 @@ pub fn start(app: &AppHandle) {
             check(&app).await;
             let st = public_state(&app);
             if st["status"] == "available" {
-                send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", display_version(crate::util::js_str(&st["latest"]["version"]))), "icon": "download", "kind": "system", "template": "A" }));
+                send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", display_version(&crate::util::js_str(&st["latest"]["version"]))), "icon": "download", "kind": "system", "template": "A" }));
             }
         }
     });
