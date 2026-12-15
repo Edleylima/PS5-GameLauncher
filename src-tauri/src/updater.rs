@@ -76,6 +76,35 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// Notes that say nothing: empty, or the workflow's old fallback when its
+/// "what changed" field was left blank ("Versão V26 do nosso launcher.").
+fn generic_notes(notes: &str) -> bool {
+    let t = notes.trim();
+    t.is_empty() || regex::Regex::new(r"(?i)^versão v\d+ do nosso launcher\.?$").unwrap().is_match(t)
+}
+
+/// The releaseNotes block build-rust.js embeds in latest.yml (generated
+/// from the version's own patchnotes), as markdown; None when absent.
+fn yml_release_notes(yml: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut inside = false;
+    for line in yml.replace('\r', "").lines() {
+        if !inside {
+            inside = line.starts_with("releaseNotes:");
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("  ") {
+            lines.push(rest.to_string());
+        } else if line.is_empty() {
+            lines.push(String::new());
+        } else {
+            break;
+        }
+    }
+    let notes = lines.join("\n").trim().to_string();
+    if notes.is_empty() { None } else { Some(notes) }
+}
+
 /// Markdown of the release notes as plain lines for the UI.
 fn plain_notes(md: &str) -> String {
     let s = md.replace('\r', "");
@@ -241,6 +270,23 @@ pub async fn check(app: &AppHandle) -> Value {
                     let asset = assets.iter().find(|a| zip_re.is_match(a["name"].as_str().unwrap_or(""))).or_else(|| assets.iter().find(|a| setup_re.is_match(a["name"].as_str().unwrap_or(""))));
                     let yml = assets.iter().find(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("latest.yml")));
                     let tag = r["tag_name"].as_str().unwrap_or("");
+                    // What's New must say what changed: when the release
+                    // body is empty or the old generic fallback, the notes
+                    // generated with the build ride in latest.yml.
+                    let mut notes = plain_notes(r["body"].as_str().unwrap_or(""));
+                    if generic_notes(&notes) {
+                        if let Some(url) = yml.and_then(|y| y["browser_download_url"].as_str()) {
+                            if let Ok(res) = crate::metadata::client().get(url).timeout(Duration::from_secs(15)).send().await {
+                                if res.status().is_success() {
+                                    if let Ok(text) = res.text().await {
+                                        if let Some(real) = yml_release_notes(&text) {
+                                            notes = plain_notes(&real);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     set(
                         app,
                         json!({
@@ -252,7 +298,7 @@ pub async fn check(app: &AppHandle) -> Value {
                                 "display": display_version(tag),
                                 "tag": tag,
                                 "name": r["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(tag),
-                                "notes": plain_notes(r["body"].as_str().unwrap_or("")),
+                                "notes": notes,
                                 "url": r["html_url"].as_str().map(str::to_string).unwrap_or_else(page),
                                 "published": r["published_at"],
                                 "size": asset.map(|a| a["size"].clone()).unwrap_or(json!(0)),
@@ -485,12 +531,27 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
 
 #[cfg(test)]
 mod display_tests {
-    use super::display_version;
+    use super::{display_version, generic_notes, plain_notes, yml_release_notes};
 
     #[test]
     fn our_numbering_is_shown() {
         assert_eq!(display_version("2.25.0"), "V25");
         assert_eq!(display_version("v2.26.0"), "V26");
         assert_eq!(display_version("2.0.1"), "2.0.1");
+    }
+
+    #[test]
+    fn generic_notes_are_recognised() {
+        assert!(generic_notes(""));
+        assert!(generic_notes("Versão V26 do nosso launcher."));
+        assert!(!generic_notes("Novidades da V27\n• Notas de verdade"));
+    }
+
+    #[test]
+    fn notes_come_out_of_latest_yml() {
+        let yml = "version: 2.27.0\npath: x.zip\nsha512: abc\nreleaseNotes: |-\n  ## Novidades da V27\n\n  - **Notas**: de verdade\n";
+        let notes = yml_release_notes(yml).unwrap();
+        assert_eq!(plain_notes(&notes), "Novidades da V27\n\n• Notas: de verdade");
+        assert!(yml_release_notes("version: 2.26.0\n").is_none());
     }
 }

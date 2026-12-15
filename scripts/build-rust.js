@@ -196,15 +196,24 @@ if (makensis) {
 
 // latest.yml always (the updaters refuse a download without its sha512):
 // every file made, the zip included even without NSIS. Top-level path/sha512
-// point at the zip (what the updater installs), else the setup.
+// point at the zip (what the updater installs), else the setup. The
+// version's notes (scripts/release-notes.js, from patchnotes.js) ride along
+// in releaseNotes and in release-notes.md next to it: the workflow publishes
+// that file as the release body, and the updater reads releaseNotes when a
+// release body is empty or generic, so What's New always says what changed
+// without anyone typing it by hand.
 {
   const made = [zip, setup].filter((f) => fs.existsSync(f));
   if (!made.length) throw new Error('nothing to publish: no zip and no setup');
   const entry = (file) => `  - url: ${path.basename(file)}\n    sha512: ${sha512(file)}\n    size: ${fs.statSync(file).size}\n`;
   const main = made[0];
+  const notes = require('./release-notes.js').releaseNotes(version);
+  if (!notes) throw new Error(`no patchnotes entry for ${version}: add one in renderer/js/patchnotes.js so the update notes say what changed`);
+  fs.writeFileSync(path.join(out, 'release-notes.md'), notes);
+  const block = notes.trimEnd().split('\n').map((line) => (line ? '  ' + line : '')).join('\n');
   fs.writeFileSync(
     path.join(out, 'latest.yml'),
-    `version: ${version}\nfiles:\n${made.map(entry).join('')}path: ${path.basename(main)}\nsha512: ${sha512(main)}\nreleaseDate: '${new Date().toISOString()}'\n`
+    `version: ${version}\nfiles:\n${made.map(entry).join('')}path: ${path.basename(main)}\nsha512: ${sha512(main)}\nreleaseDate: '${new Date().toISOString()}'\nreleaseNotes: |-\n${block}\n`
   );
 }
 

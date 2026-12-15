@@ -4,6 +4,28 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.27.0': {
+    from: '2.26.0',
+    sections: [
+      {
+        id: 'update',
+        icon: 'download',
+        title: 'Software Update',
+        items: [
+          ['Real Update Notes', 'What’s New for an update now lists what the version brings, changes and fixes, before you install it and after. No more generic text saying nothing.'],
+          ['Nothing to Type', 'The notes come from the version itself when it is published, so nobody has to type what changed by hand. Anything typed still appears together with them.'],
+        ],
+      },
+      {
+        id: 'apps',
+        icon: 'bag',
+        title: 'Apps',
+        items: [
+          ['Apps Open Like Apps', 'Opening a tool from the Apps tab — DS4Windows, MSI Afterburner, a shortcut — no longer goes through the game path: no launch screen and no “Can’t switch to the game window” error when it is already running in the background or the tray. It just opens, or brings its window forward if it has one.'],
+        ],
+      },
+    ],
+  },
   '2.26.0': {
     from: '2.25.0',
     sections: [

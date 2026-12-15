@@ -637,3 +637,26 @@ test('V25 our version numbering is shown, never the original 2.0.1', async () =>
   assert.equal(displayVersion('2.24.0'), 'V24');
   assert.equal(displayVersion('V25'), 'V25');
 });
+
+test('V27 update notes are generated from patchnotes, never generic', async () => {
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  const notes = releaseNotes('2.27.0');
+  assert.match(notes, /Novidades da V27/);
+  assert.match(notes, /Novidades de verdade na atualização/);
+  assert.doesNotMatch(notes, /Versão V27 do nosso launcher\./);
+  // Every published version since self-update has notes to generate from.
+  for (const v of ['2.25.0', '2.26.0', '2.27.0']) assert.ok(releaseNotes(v), v);
+  assert.match(notes, /Aplicativo abre como aplicativo/);
+});
+
+test('V27 Apps-tab tools open without the game-window error', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../renderer/js/ui/gameactions.js', import.meta.url), 'utf8');
+  // Both entry points route apps away from the game launch/continue path.
+  assert.match(src, /export async function launchGame[\s\S]*?if \(isAppEntry\(game\)\) return openApp\(game\);/);
+  assert.match(src, /export async function continueGame[\s\S]*?if \(isAppEntry\(game\)\) return openApp\(game\);/);
+  // The app path itself never raises the game-window toast.
+  const openApp = src.slice(src.indexOf('export async function openApp'), src.indexOf('export async function continueGame'));
+  assert.doesNotMatch(openApp, /Can't switch to the game window/);
+  assert.match(openApp, /Can't open \{name\}/);
+});

@@ -1993,5 +1993,12 @@ export default {
   "Settings › System › Appearance now chooses where the clock and date sit at the top: before or after the search, settings and profile buttons.": "Em Configurações › Sistema › Aparência agora tu escolhe onde o relógio e a data ficam no topo: antes ou depois dos botões de busca, configurações e perfil.",
   "Our Version Numbers": "Nossa numeração de versão",
   "The launcher now shows our numbering everywhere: this is V25.": "O launcher agora mostra a nossa numeração em todo lugar: esta é a V25.",
+  "Real Update Notes": "Novidades de verdade na atualização",
+  "What’s New for an update now lists what the version brings, changes and fixes, before you install it and after. No more generic text saying nothing.": "As novidades de uma atualização agora listam o que a versão traz, muda e corrige, antes de tu instalar e depois. Nada de texto genérico que não diz nada.",
+  "Nothing to Type": "Sem precisar digitar nada",
+  "The notes come from the version itself when it is published, so nobody has to type what changed by hand. Anything typed still appears together with them.": "As notas vêm da própria versão quando ela é publicada, então ninguém precisa digitar o que mudou na mão. Se algo for digitado, aparece junto com elas.",
+  "Can't open {name}": "Não foi possível abrir {name}",
+  "Apps Open Like Apps": "Aplicativo abre como aplicativo",
+  "Opening a tool from the Apps tab — DS4Windows, MSI Afterburner, a shortcut — no longer goes through the game path: no launch screen and no “Can’t switch to the game window” error when it is already running in the background or the tray. It just opens, or brings its window forward if it has one.": "Abrir uma ferramenta da aba Apps, como DS4Windows, MSI Afterburner ou um atalho, não passa mais pelo caminho de jogo: sem tela de abertura e sem o erro “Não foi possível mudar para a janela do jogo” quando ela já está rodando em segundo plano ou na bandeja. Ela só abre, ou traz a janela pra frente se tiver uma.",
 
 };

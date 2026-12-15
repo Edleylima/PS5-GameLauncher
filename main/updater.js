@@ -39,6 +39,29 @@ function compareVersions(a, b) {
   return x[3].localeCompare(y[3], undefined, { numeric: true });
 }
 
+/** Notes that say nothing: empty, or the workflow's old generic fallback. */
+function genericNotes(notes) {
+  const t = String(notes || '').trim();
+  return !t || /^versão v\d+ do nosso launcher\.?$/i.test(t);
+}
+
+/** The releaseNotes block embedded in latest.yml, as markdown; null when absent. */
+function ymlReleaseNotes(yml) {
+  const lines = [];
+  let inside = false;
+  for (const line of String(yml || '').replace(/\r/g, '').split('\n')) {
+    if (!inside) {
+      inside = line.startsWith('releaseNotes:');
+      continue;
+    }
+    if (line.startsWith('  ')) lines.push(line.slice(2));
+    else if (!line) lines.push('');
+    else break;
+  }
+  const notes = lines.join('\n').trim();
+  return notes || null;
+}
+
 /** Markdown of the release notes as plain lines for the UI. */
 function plainNotes(md) {
   return String(md || '')
@@ -143,6 +166,18 @@ class Updater {
         }
         const asset = (r.assets || []).find((a) => /win.*\.zip$/i.test(a.name)) || (r.assets || []).find((a) => /setup.*\.exe$/i.test(a.name));
         const yml = (r.assets || []).find((a) => /^latest\.yml$/i.test(a.name));
+        // What's New must say what changed: when the release body is empty
+        // or generic, the notes generated with the build ride in latest.yml.
+        let notes = plainNotes(r.body);
+        if (genericNotes(notes) && yml) {
+          try {
+            const res = await fetch(yml.browser_download_url, { signal: AbortSignal.timeout(15000) });
+            if (res.ok) {
+              const real = ymlReleaseNotes(await res.text());
+              if (real) notes = plainNotes(real);
+            }
+          } catch {}
+        }
         this.set({
           status: 'available',
           checked: Date.now(),
@@ -151,7 +186,7 @@ class Updater {
             display: displayVersion(r.tag_name),
             tag: r.tag_name,
             name: r.name || r.tag_name,
-            notes: plainNotes(r.body),
+            notes,
             url: r.html_url || PAGE,
             published: r.published_at,
             size: asset ? asset.size : 0,
@@ -288,4 +323,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, compareVersions, parseVersion, displayVersion };
+module.exports = { Updater, compareVersions, parseVersion, displayVersion, genericNotes, ymlReleaseNotes, plainNotes };

@@ -219,13 +219,48 @@ async function launchEndPicture(game, w, hh) {
   });
 }
 
+const openingApps = new Set();
+
+/**
+ * Open an Apps-tab tool (DS4Windows, MSI Afterburner, a .bat shortcut…).
+ * An app is not a game: no launch screen, no wave, no minimize/freeze, and
+ * no error toast when it is already running in the background or the tray
+ * with no window to bring forward — that is its normal state. Only a real
+ * failure to start it is reported, in app language.
+ */
+export async function openApp(game) {
+  if (!game || openingApps.has(game.id)) return;
+  openingApps.add(game.id);
+  sfx.select();
+  try {
+    if (isRunningEntry(game)) {
+      // Bring its window forward if it has one; tray/background tools have
+      // none, and that is fine — stay silent instead of "can't switch to
+      // the game window".
+      await api.continueGame(game.id).catch(() => null);
+      return;
+    }
+    const result = await api.launch(game.id);
+    // The host found it already running and tried to focus it: same tray
+    // case as above, never an error for an app.
+    if (result && typeof result.continued === 'boolean') return;
+  } catch (err) {
+    sfx.error();
+    pushNotification({ error: true, title: t("Can't open {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', gameId: game.id });
+  } finally {
+    openingApps.delete(game.id);
+  }
+}
+
 /**
  * Bring a running game back to the front. from: what was pressed (Continue):
  * the launch wave spreads out of it first, as starting a game does, and
  * stays until the launcher is behind the game.
  */
 export async function continueGame(game, { from = null } = {}) {
-  if (!game || continuing || launching) return;
+  if (!game) return;
+  if (isAppEntry(game)) return openApp(game);
+  if (continuing || launching) return;
   continuing = true;
   sfx.select();
   let wave = null;
@@ -428,7 +463,10 @@ function watchGameShown(id) {
  * Game button…): the launch screen fades in out of it.
  */
 export async function launchGame(game, { from = null } = {}) {
-  if (!game || launching || continuing) return;
+  if (!game) return;
+  // Apps-tab tools open beside the launcher, never through the game path.
+  if (isAppEntry(game)) return openApp(game);
+  if (launching || continuing) return;
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (isRunningEntry(game)) return continueGame(game, { from });
