@@ -4,6 +4,20 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.29.0': {
+    from: '2.28.0',
+    sections: [
+      {
+        id: 'update',
+        icon: 'download',
+        title: 'Software Update',
+        items: [
+          ['Updates Without Leaving Xbox Mode', 'Updating no longer needs the launcher to close first, so Xbox mode (AnyFSE) cannot reopen it in the middle and block the install. The new files go in while the old launcher is still open, and only then does it restart into the new version. No leaving Xbox mode, no restarting the PC.'],
+          ['If It Fails, Nothing Closes', 'If an update cannot install, the launcher stays open on the previous version and says why in Software Update, instead of closing and coming back on the old version.'],
+        ],
+      },
+    ],
+  },
   '2.28.0': {
     from: '2.27.0',
     sections: [

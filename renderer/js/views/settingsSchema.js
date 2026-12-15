@@ -272,10 +272,10 @@ function updateItems() {
       run: () => checkUpdate(),
       desc:
         s && s.kind === 'portable' && s.installable
-          ? 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the launcher closes, the new files replace the program files and it starts again. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.'
+          ? 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the new files go in while the launcher is still open — Xbox mode included — and then it restarts into the new version. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.'
           : s && !s.installable
             ? 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. This copy cannot replace itself here, so a new version opens our download page instead.'
-            : 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the launcher closes, the new files replace the program files and it starts again. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.',
+            : 'Updates come from our own GitHub (Edleylima/PS5-GameLauncher), never from the original launcher. To install one, the new files go in while the launcher is still open — Xbox mode included — and then it restarts into the new version. Your settings, library, artwork, downloaded trailers and ps5assets stay untouched, and a backup is kept in case anything goes wrong.',
     },
   ];
   if (s && s.installError) {
@@ -283,12 +283,14 @@ function updateItems() {
     const e = s.installError;
     const reason =
       e.reason === 'locked'
-        ? 'A launcher file was still in use, so the new files could not replace it. Close the launcher and try again, or download the zip by hand.'
+        ? 'A launcher file was still in use, so the new files could not replace it. Try again, or download the zip by hand.'
         : e.reason === 'mismatch'
           ? 'The new files did not arrive complete in the launcher folder. Try again, or download the zip by hand.'
           : e.reason === 'backup'
             ? 'The backup of the previous version could not be made, so nothing was changed.'
-            : null;
+            : e.reason === 'timeout'
+              ? 'The install took too long and was given up on. Nothing was changed; try again, or download the zip by hand.'
+              : null;
     items.push({
       type: 'action',
       icon: 'info',
@@ -318,7 +320,7 @@ function updateItems() {
       icon: 'restart',
       label: 'Restart and Install',
       run: async () => {
-        if (await confirmDialog({ title: t('Install {v}?', { v: displayVersion(l.version) }), message: 'The launcher will close, update itself from our GitHub and start again. Your settings, library, artwork, downloaded trailers and ps5assets stay. If anything goes wrong, the previous version is restored.', confirmLabel: 'Restart and Install' })) installUpdate();
+        if (await confirmDialog({ title: t('Install {v}?', { v: displayVersion(l.version) }), message: 'The launcher will update itself from our GitHub and restart into the new version, without leaving Xbox mode. Your settings, library, artwork, downloaded trailers and ps5assets stay. If anything goes wrong, the previous version is restored.', confirmLabel: 'Restart and Install' })) installUpdate();
       },
     });
   }

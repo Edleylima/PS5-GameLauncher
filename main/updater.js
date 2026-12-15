@@ -96,11 +96,14 @@ function readInstallError(current) {
 }
 
 /**
- * The portable swap (mirror of src-tauri/src/updater.rs): wait for the
- * launcher to exit, back up verified by hash, copy the new files over
- * (user folders excluded), verify the new exe/helper arrived, retry while
- * closing any copy relaunched in the middle, restore + leave
- * install-result.json with the reason on failure. Never silent.
+ * The portable swap (mirror of src-tauri/src/updater.rs): the old files are
+ * renamed aside while the old launcher keeps running (Windows allows
+ * renaming a running exe/DLL), the new files are copied into place and
+ * hash-verified, and only then does the old launcher close. Closing first
+ * is what made the shell (AnyFSE / Xbox mode) relaunch the home app into
+ * the middle of the swap and lock it. Backup verified by hash, user
+ * folders excluded, failure leaves install-result.json with the reason and
+ * the still-running old launcher shows it. Never silent.
  */
 function portableScript({ src, dst, version, pid, work }) {
   const q = psQuote;
@@ -111,7 +114,11 @@ $backup = ${q(path.join(work, 'backup'))}
 $resultPath = ${q(path.join(work, 'install-result.json'))}
 $logPath = ${q(path.join(work, 'install.log'))}
 $version = ${q(version)}
+$pidOld = ${pid}
 $exePath = Join-Path $dst 'PS5 Game Launcher.exe'
+$helperPath = Join-Path $dst 'syshelper.exe'
+$stamp = Get-Date -Format 'yyyyMMddHHmmss'
+$excludeDirs = @('ps5assets', 'artwork', 'avatars', 'soundpacks', 'captures')
 function Write-Result($ok, $reason) {
   @{ ok = [bool]$ok; version = $version; reason = $reason; log = $logPath; at = (Get-Date).ToString('o') } |
     ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8
@@ -119,51 +126,102 @@ function Write-Result($ok, $reason) {
 function File-Hash($path) {
   if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
 }
-function Stop-Targets {
-  $paths = @($exePath, (Join-Path $dst 'syshelper.exe'))
-  Get-Process -ErrorAction SilentlyContinue |
-    Where-Object { try { $paths -contains $_.Path } catch { $false } } |
-    Stop-Process -Force -ErrorAction SilentlyContinue
-}
-function Copy-Tree($from, $to) {
-  robocopy $from $to /E /IS /IT /R:1 /W:1 /NJH /NJS /NP /XD ps5assets artwork avatars soundpacks captures | Out-Host
-  return $LASTEXITCODE
-}
 function Start-Launcher {
   Start-Process -FilePath $exePath -WorkingDirectory $dst
 }
-Wait-Process -Id ${pid} -Timeout 60 -ErrorAction SilentlyContinue
+function Test-Excluded($rel) {
+  foreach ($seg in ($rel -split '\\')) { if ($excludeDirs -contains $seg) { return $true } }
+  return $false
+}
+function Move-WithRetry($from, $to) {
+  for ($i = 0; $i -lt 10; $i++) {
+    try { Move-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop; return $true }
+    catch { Start-Sleep -Milliseconds 300 }
+  }
+  return $false
+}
+# Leftovers from an earlier update: old program files renamed aside.
+Get-ChildItem -LiteralPath $dst -Recurse -File -Filter '*.old-*' -ErrorAction SilentlyContinue |
+  Remove-Item -Force -ErrorAction SilentlyContinue
 $oldHash = File-Hash $exePath
 $newHash = File-Hash (Join-Path $src 'PS5 Game Launcher.exe')
-if (-not $newHash) { Write-Result $false 'mismatch'; Start-Launcher; return }
+if (-not $newHash) { Write-Result $false 'mismatch'; return }
+# Backup first, verified by hash, while the old launcher keeps running
+# (copying a running exe is fine). If this fails nothing was touched.
 if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
-Stop-Targets
-$code = Copy-Tree $dst $backup
-if ($code -ge 8 -or (File-Hash (Join-Path $backup 'PS5 Game Launcher.exe')) -ne $oldHash) {
-  Write-Result $false 'backup'; Start-Launcher; return
+robocopy $dst $backup /E /IS /IT /R:1 /W:1 /NJH /NJS /NP /XF *.old-* /XD ps5assets artwork avatars soundpacks captures | Out-Host
+if ($LASTEXITCODE -ge 8 -or (File-Hash (Join-Path $backup 'PS5 Game Launcher.exe')) -ne $oldHash) {
+  Write-Result $false 'backup'; return
 }
-$done = $false
-for ($i = 0; $i -lt 12 -and -not $done; $i++) {
-  Stop-Targets
-  $code = Copy-Tree $src $dst
-  $done = $code -lt 8 -and (File-Hash $exePath) -eq $newHash -and
-    (File-Hash (Join-Path $dst 'syshelper.exe')) -eq (File-Hash (Join-Path $src 'syshelper.exe'))
-  if (-not $done) { Start-Sleep -Milliseconds 750 }
+# The swap, with the old launcher STILL RUNNING. Windows lets a running
+# exe/DLL be renamed, so each old file is renamed aside (.old-<stamp>) and
+# the new one copied into its place and hash-checked. The home app never
+# exits during the swap, so the shell (AnyFSE / Xbox mode) never relaunches
+# it into the middle and locks the files: there is nothing to relaunch.
+$placed = @()
+$failed = $false
+$files = Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object {
+  -not (Test-Excluded $_.FullName.Substring($src.Length).TrimStart('\'))
 }
-if (-not $done) {
-  $reason = if ($code -ge 8) { 'locked' } else { 'mismatch' }
-  for ($i = 0; $i -lt 12; $i++) {
-    Stop-Targets
-    $code = Copy-Tree $backup $dst
-    if ($code -lt 8 -and (File-Hash $exePath) -eq $oldHash) { break }
-    Start-Sleep -Milliseconds 750
+foreach ($f in $files) {
+  $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+  $target = Join-Path $dst $rel
+  $parent = Split-Path $target -Parent
+  if (-not (Test-Path -LiteralPath $parent)) {
+    New-Item -ItemType Directory -Path $parent -Force -ErrorAction SilentlyContinue | Out-Null
   }
-  Write-Result $false $reason
-  Start-Launcher
+  if ((Test-Path -LiteralPath $target) -and (File-Hash $target) -eq (File-Hash $f.FullName)) { continue }
+  $old = $null
+  if (Test-Path -LiteralPath $target) {
+    $old = "$target.old-$stamp"
+    if (-not (Move-WithRetry $target $old)) { $failed = $true; break }
+  }
+  $placed += @{ target = $target; old = $old }
+  $copied = $false
+  for ($i = 0; $i -lt 10 -and -not $copied; $i++) {
+    try { Copy-Item -LiteralPath $f.FullName -Destination $target -Force -ErrorAction Stop; $copied = $true }
+    catch { Start-Sleep -Milliseconds 300 }
+  }
+  if (-not $copied -or (File-Hash $target) -ne (File-Hash $f.FullName)) { $failed = $true; break }
+}
+if (-not $failed) {
+  $failed = (File-Hash $exePath) -ne $newHash -or
+    (File-Hash $helperPath) -ne (File-Hash (Join-Path $src 'syshelper.exe'))
+}
+if ($failed) {
+  # Put everything back the same way (renames work while it runs). The old
+  # launcher never closed, so it reads the result and shows the reason.
+  for ($i = $placed.Count - 1; $i -ge 0; $i--) {
+    $p = $placed[$i]
+    Remove-Item -LiteralPath $p.target -Force -ErrorAction SilentlyContinue
+    if ($p.old) { [void](Move-WithRetry $p.old $p.target) }
+  }
+  Write-Result $false 'locked'
   return
 }
 Write-Result $true ''
+# Only now does the old launcher close, gracefully first. The new exe is
+# already in place, so if the shell relaunches the home app it relaunches
+# the NEW version; the single-instance guard sorts out who stays.
+$p = Get-Process -Id $pidOld -ErrorAction SilentlyContinue
+if ($p) {
+  try { [void]$p.CloseMainWindow() } catch {}
+  Wait-Process -Id $pidOld -Timeout 15 -ErrorAction SilentlyContinue
+}
+Stop-Process -Id $pidOld -Force -ErrorAction SilentlyContinue
+# Any other copy still running the renamed old files goes too (never a copy
+# running the new exe/helper paths: that is the new version already up).
+Get-Process -ErrorAction SilentlyContinue |
+  Where-Object { try { $_.Path -like "$exePath.old-*" -or $_.Path -like "$helperPath.old-*" } catch { $false } } |
+  Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Launcher
+Remove-Item -LiteralPath (Join-Path $dst 'libVIIPER-licenses.txt'), (Join-Path $dst 'Concentus-license.txt'), (Join-Path $dst 'icon.ico') -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 10; $i++) {
+  $left = @(Get-ChildItem -LiteralPath $dst -Recurse -File -Filter '*.old-*' -ErrorAction SilentlyContinue)
+  if ($left.Count -eq 0) { break }
+  $left | Remove-Item -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 500
+}
 `;
 }
 
@@ -381,9 +439,12 @@ class Updater {
   }
 
   /**
-   * Close the launcher and install: a hidden PowerShell waits for the launcher
-   * and its helper to exit (the helper's files are being replaced), then runs
-   * the setup silently, which starts the new launcher at the end.
+   * Install via a hidden PowerShell. Portable: it swaps the files by
+   * renaming the old ones aside while this launcher keeps running (so the
+   * shell never relaunches the home app mid-swap), then closes this
+   * launcher and starts the new one; this launcher only watches
+   * install-result.json and shows the reason if the swap fails. Setup: it
+   * waits for the launcher and its helper to exit, then runs silently.
    */
   install(quit) {
     if (this.isPlaying()) throw new Error('Close the game first: updates never run while a game is running.');
@@ -393,7 +454,8 @@ class Updater {
     const work = path.join(app.getPath('temp'), 'PS5GameLauncher-update');
     fs.mkdirSync(work, { recursive: true });
     fs.rmSync(path.join(work, 'install-result.json'), { force: true });
-    const script = fs.statSync(this.file).isDirectory()
+    const portable = fs.statSync(this.file).isDirectory();
+    const script = portable
       ? portableScript({ src: this.file, dst: path.dirname(process.execPath), version, pid: process.pid, work })
       : [
           `Wait-Process -Id ${process.pid} -Timeout 60 -ErrorAction SilentlyContinue`,
@@ -408,7 +470,43 @@ class Updater {
     const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const child = spawn(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1], { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
-    setTimeout(quit, 300);
+    if (!portable) {
+      setTimeout(quit, 300);
+      return true;
+    }
+    // Portable: do NOT quit first — quitting is what makes the shell
+    // relaunch the home app into the swap. The script renames the old files
+    // aside under this running launcher, verifies the new ones, then closes
+    // this launcher and starts the new one. Watch its result: a failure is
+    // shown here (status back to ready, so it can be tried again), and if
+    // the swap succeeded but this copy is still alive a minute later, quit
+    // so the new version (already in place) can start.
+    let ticks = 0;
+    let okFor = 0;
+    const watch = setInterval(() => {
+      ticks += 1;
+      let result = null;
+      try {
+        result = JSON.parse(fs.readFileSync(path.join(work, 'install-result.json'), 'utf8'));
+      } catch {}
+      if (result && result.ok === false) {
+        clearInterval(watch);
+        this.set({ status: 'ready', installError: readInstallError(this.state.current) });
+        this.send('notify', { title: 'Update failed', body: 'PS5 Game Launcher could not be installed. See Settings › System › Software Update.', icon: 'download', kind: 'system', template: 'A' });
+      } else if (result && result.ok === true) {
+        okFor += 1;
+        if (okFor >= 60) {
+          clearInterval(watch);
+          quit();
+        }
+      } else if (ticks >= 900) {
+        clearInterval(watch);
+        this.set({
+          status: 'ready',
+          installError: { version, display: displayVersion(version), reason: 'timeout', log: path.join(work, 'install.log') },
+        });
+      }
+    }, 1000);
     return true;
   }
 }

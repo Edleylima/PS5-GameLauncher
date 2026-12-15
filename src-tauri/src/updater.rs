@@ -142,14 +142,17 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// The portable swap, as a PowerShell script. It waits for this launcher to
-/// exit, backs the current program files up (verified by hash), copies the
-/// new ones over (ps5assets/artwork/user folders excluded both ways),
-/// verifies the new exe and helper really arrived, and only then starts
-/// again. A copy relaunched in the middle (the shell bringing its home app
-/// back) is closed and the swap retried, instead of the locked exe making
-/// robocopy fail and the backup silently restoring the old version. Any
-/// failure restores the backup AND leaves install-result.json saying why.
+/// The portable swap, as a PowerShell script. It does NOT wait for the
+/// launcher to close first: closing is what makes the shell (AnyFSE / Xbox
+/// mode, where this launcher is the home app) relaunch it straight into the
+/// middle of the swap, locking the exe and silently restoring the old
+/// version (confirmed on Edley's TV: leaving Xbox mode let it install).
+/// Instead the old files are renamed aside while the old launcher keeps
+/// running — Windows allows renaming a running exe/DLL — the new files are
+/// copied into place and hash-verified, and only then does the old launcher
+/// close, with the new exe already at the path the shell relaunches.
+/// Backup (hash-verified, user folders excluded both ways) and the visible
+/// install-result.json failure report from V28 stay.
 fn portable_script(src: &str, dst: &str, version: &str, args: &str) -> String {
     let work = update_dir();
     let template = r##"
@@ -159,7 +162,11 @@ $backup = __BACKUP__
 $resultPath = __RESULT__
 $logPath = __LOG__
 $version = __VERSION__
+$pidOld = __PID__
 $exePath = Join-Path $dst 'PS5 Game Launcher.exe'
+$helperPath = Join-Path $dst 'syshelper.exe'
+$stamp = Get-Date -Format 'yyyyMMddHHmmss'
+$excludeDirs = @('ps5assets', 'artwork', 'avatars', 'soundpacks', 'captures')
 function Write-Result($ok, $reason) {
   @{ ok = [bool]$ok; version = $version; reason = $reason; log = $logPath; at = (Get-Date).ToString('o') } |
     ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8
@@ -167,52 +174,102 @@ function Write-Result($ok, $reason) {
 function File-Hash($path) {
   if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
 }
-function Stop-Targets {
-  $paths = @($exePath, (Join-Path $dst 'syshelper.exe'))
-  Get-Process -ErrorAction SilentlyContinue |
-    Where-Object { try { $paths -contains $_.Path } catch { $false } } |
-    Stop-Process -Force -ErrorAction SilentlyContinue
-}
-function Copy-Tree($from, $to) {
-  robocopy $from $to /E /IS /IT /R:1 /W:1 /NJH /NJS /NP /XD ps5assets artwork avatars soundpacks captures | Out-Host
-  return $LASTEXITCODE
-}
 function Start-Launcher {
   Start-Process -FilePath $exePath -WorkingDirectory $dst__ARGS__
 }
-Wait-Process -Id __PID__ -Timeout 60 -ErrorAction SilentlyContinue
+function Test-Excluded($rel) {
+  foreach ($seg in ($rel -split '\\')) { if ($excludeDirs -contains $seg) { return $true } }
+  return $false
+}
+function Move-WithRetry($from, $to) {
+  for ($i = 0; $i -lt 10; $i++) {
+    try { Move-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop; return $true }
+    catch { Start-Sleep -Milliseconds 300 }
+  }
+  return $false
+}
+# Leftovers from an earlier update: old program files renamed aside.
+Get-ChildItem -LiteralPath $dst -Recurse -File -Filter '*.old-*' -ErrorAction SilentlyContinue |
+  Remove-Item -Force -ErrorAction SilentlyContinue
 $oldHash = File-Hash $exePath
 $newHash = File-Hash (Join-Path $src 'PS5 Game Launcher.exe')
-if (-not $newHash) { Write-Result $false 'mismatch'; Start-Launcher; return }
+if (-not $newHash) { Write-Result $false 'mismatch'; return }
+# Backup first, verified by hash, while the old launcher keeps running
+# (copying a running exe is fine). If this fails nothing was touched.
 if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
-Stop-Targets
-$code = Copy-Tree $dst $backup
-if ($code -ge 8 -or (File-Hash (Join-Path $backup 'PS5 Game Launcher.exe')) -ne $oldHash) {
-  Write-Result $false 'backup'; Start-Launcher; return
+robocopy $dst $backup /E /IS /IT /R:1 /W:1 /NJH /NJS /NP /XF *.old-* /XD ps5assets artwork avatars soundpacks captures | Out-Host
+if ($LASTEXITCODE -ge 8 -or (File-Hash (Join-Path $backup 'PS5 Game Launcher.exe')) -ne $oldHash) {
+  Write-Result $false 'backup'; return
 }
-$done = $false
-for ($i = 0; $i -lt 12 -and -not $done; $i++) {
-  Stop-Targets
-  $code = Copy-Tree $src $dst
-  $done = $code -lt 8 -and (File-Hash $exePath) -eq $newHash -and
-    (File-Hash (Join-Path $dst 'syshelper.exe')) -eq (File-Hash (Join-Path $src 'syshelper.exe'))
-  if (-not $done) { Start-Sleep -Milliseconds 750 }
+# The swap, with the old launcher STILL RUNNING. Windows lets a running
+# exe/DLL be renamed, so each old file is renamed aside (.old-<stamp>) and
+# the new one copied into its place and hash-checked. The home app never
+# exits during the swap, so the shell (AnyFSE / Xbox mode) never relaunches
+# it into the middle and locks the files: there is nothing to relaunch.
+$placed = @()
+$failed = $false
+$files = Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object {
+  -not (Test-Excluded $_.FullName.Substring($src.Length).TrimStart('\'))
 }
-if (-not $done) {
-  $reason = if ($code -ge 8) { 'locked' } else { 'mismatch' }
-  for ($i = 0; $i -lt 12; $i++) {
-    Stop-Targets
-    $code = Copy-Tree $backup $dst
-    if ($code -lt 8 -and (File-Hash $exePath) -eq $oldHash) { break }
-    Start-Sleep -Milliseconds 750
+foreach ($f in $files) {
+  $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+  $target = Join-Path $dst $rel
+  $parent = Split-Path $target -Parent
+  if (-not (Test-Path -LiteralPath $parent)) {
+    New-Item -ItemType Directory -Path $parent -Force -ErrorAction SilentlyContinue | Out-Null
   }
-  Write-Result $false $reason
-  Start-Launcher
+  if ((Test-Path -LiteralPath $target) -and (File-Hash $target) -eq (File-Hash $f.FullName)) { continue }
+  $old = $null
+  if (Test-Path -LiteralPath $target) {
+    $old = "$target.old-$stamp"
+    if (-not (Move-WithRetry $target $old)) { $failed = $true; break }
+  }
+  $placed += @{ target = $target; old = $old }
+  $copied = $false
+  for ($i = 0; $i -lt 10 -and -not $copied; $i++) {
+    try { Copy-Item -LiteralPath $f.FullName -Destination $target -Force -ErrorAction Stop; $copied = $true }
+    catch { Start-Sleep -Milliseconds 300 }
+  }
+  if (-not $copied -or (File-Hash $target) -ne (File-Hash $f.FullName)) { $failed = $true; break }
+}
+if (-not $failed) {
+  $failed = (File-Hash $exePath) -ne $newHash -or
+    (File-Hash $helperPath) -ne (File-Hash (Join-Path $src 'syshelper.exe'))
+}
+if ($failed) {
+  # Put everything back the same way (renames work while it runs). The old
+  # launcher never closed, so it reads the result and shows the reason.
+  for ($i = $placed.Count - 1; $i -ge 0; $i--) {
+    $p = $placed[$i]
+    Remove-Item -LiteralPath $p.target -Force -ErrorAction SilentlyContinue
+    if ($p.old) { [void](Move-WithRetry $p.old $p.target) }
+  }
+  Write-Result $false 'locked'
   return
 }
-Remove-Item -LiteralPath (Join-Path $dst 'libVIIPER-licenses.txt'), (Join-Path $dst 'Concentus-license.txt'), (Join-Path $dst 'icon.ico') -ErrorAction SilentlyContinue
 Write-Result $true ''
+# Only now does the old launcher close, gracefully first. The new exe is
+# already in place, so if the shell relaunches the home app it relaunches
+# the NEW version; the single-instance guard sorts out who stays.
+$p = Get-Process -Id $pidOld -ErrorAction SilentlyContinue
+if ($p) {
+  try { [void]$p.CloseMainWindow() } catch {}
+  Wait-Process -Id $pidOld -Timeout 15 -ErrorAction SilentlyContinue
+}
+Stop-Process -Id $pidOld -Force -ErrorAction SilentlyContinue
+# Any other copy still running the renamed old files goes too (never a copy
+# running the new exe/helper paths: that is the new version already up).
+Get-Process -ErrorAction SilentlyContinue |
+  Where-Object { try { $_.Path -like "$exePath.old-*" -or $_.Path -like "$helperPath.old-*" } catch { $false } } |
+  Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Launcher
+Remove-Item -LiteralPath (Join-Path $dst 'libVIIPER-licenses.txt'), (Join-Path $dst 'Concentus-license.txt'), (Join-Path $dst 'icon.ico') -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 10; $i++) {
+  $left = @(Get-ChildItem -LiteralPath $dst -Recurse -File -Filter '*.old-*' -ErrorAction SilentlyContinue)
+  if ($left.Count -eq 0) { break }
+  $left | Remove-Item -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 500
+}
 "##;
     template
         .replace("__SRC__", &ps_quote(src))
@@ -572,9 +629,12 @@ pub async fn download(app: &AppHandle) -> Result<Value, String> {
     Ok(public_state(app))
 }
 
-/// Close the launcher and install: a hidden PowerShell waits for the launcher
-/// and its helper to exit (the helper's files are being replaced), then runs
-/// the setup silently, which starts the new launcher at the end.
+/// Install: a hidden PowerShell does the work. Portable: it swaps the files
+/// by renaming the old ones aside while this launcher keeps running (so the
+/// shell never relaunches the home app mid-swap), then closes this launcher
+/// and starts the new one; this launcher only watches install-result.json
+/// and shows the reason if the swap fails. Setup: it waits for the launcher
+/// and its helper to exit, then runs the setup silently.
 pub fn install(app: &AppHandle) -> Result<Value, String> {
     if game_running(app) {
         return Err("Close the game first: updates never run while a game is running.".into());
@@ -586,7 +646,8 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
     let _ = std::fs::create_dir_all(update_dir());
     let _ = std::fs::remove_file(update_dir().join("install-result.json"));
     let q = ps_quote;
-    let script = if file.is_dir() {
+    let portable = file.is_dir();
+    let script = if portable {
         let dir = exe_dir().ok_or("The launcher's folder isn't known.")?;
         // Started as it was (e.g. with --user-data-dir). Start-Process
         // doesn't quote arguments itself.
@@ -630,9 +691,55 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
     // (A job that doesn't allow breaking away refuses the first.)
     start(NO_WINDOW | NEW_GROUP | BREAKAWAY).or_else(|_| start(NO_WINDOW | NEW_GROUP)).map_err(|e| e.to_string())?;
     let app = app.clone();
+    if !portable {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            crate::games::quit(&app);
+        });
+        return Ok(json!(true));
+    }
+    // Portable: do NOT quit first — quitting is what makes the shell
+    // relaunch the home app into the swap. The script renames the old files
+    // aside under this running launcher, verifies the new ones, then closes
+    // this launcher and starts the new one. Watch its result: a failure is
+    // shown here (status back to ready, so it can be tried again), and if
+    // the swap succeeded but this copy is somehow still alive a minute
+    // later, quit so the new version (already in place) can start.
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        crate::games::quit(&app);
+        let mut ok_for = 0u32;
+        for _ in 0..900 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let result = std::fs::read_to_string(update_dir().join("install-result.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            match result {
+                Some(r) if r["ok"] == false => {
+                    set(&app, json!({ "status": "ready", "installError": install_error() }));
+                    send(&app, "notify", json!({ "title": "Update failed", "body": "PS5 Game Launcher could not be installed. See Settings \u{203a} System \u{203a} Software Update.", "icon": "download", "kind": "system", "template": "A" }));
+                    return;
+                }
+                Some(r) if r["ok"] == true => {
+                    ok_for += 1;
+                    if ok_for >= 60 {
+                        crate::games::quit(&app);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        set(
+            &app,
+            json!({
+                "status": "ready",
+                "installError": {
+                    "version": version,
+                    "display": display_version(&version),
+                    "reason": "timeout",
+                    "log": update_dir().join("install.log").to_string_lossy().to_string(),
+                },
+            }),
+        );
     });
     Ok(json!(true))
 }
@@ -657,12 +764,18 @@ mod display_tests {
 
     #[test]
     fn portable_swap_is_verified_and_reports_failure() {
-        let script = portable_script("C:\\Temp\\portable", "C:\\Games\\PS5 Game Launcher", "2.28.0", "");
+        let script = portable_script("C:\\Temp\\portable", "C:\\Games\\PS5 Game Launcher", "2.29.0", "");
         assert!(script.contains("Get-FileHash"));
         assert!(script.contains("install-result.json"));
         assert!(script.contains("Write-Result $false 'locked'") || script.contains("'locked'"));
-        assert!(script.contains("Stop-Targets"));
         assert!(script.contains("/XD ps5assets artwork"));
+        // V29: rename-aside while the old launcher runs, close only after
+        // the new exe is in place — never wait for it to exit first, which
+        // is what let AnyFSE relaunch it into the swap.
+        assert!(script.contains(".old-$stamp"));
+        assert!(script.contains("Move-Item"));
+        assert!(script.contains("CloseMainWindow"));
+        assert!(!script.contains("Wait-Process -Id $pidOld -Timeout 60"));
     }
 
     #[test]

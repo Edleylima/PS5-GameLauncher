@@ -674,10 +674,32 @@ test('V28 update install is verified and failure is reported, never silent', asy
   for (const src of [rust, legacy]) {
     assert.match(src, /Get-FileHash/);
     assert.match(src, /install-result\.json/);
-    assert.match(src, /Stop-Targets/);
     assert.match(src, /'locked'/);
     assert.match(src, /installError/);
   }
   const settings = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
   assert.match(settings, /Update \{v\} didn’t install/);
+});
+
+test('V29 update swaps by renaming aside, never closing first (AnyFSE/Xbox mode)', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  const notes = releaseNotes('2.29.0');
+  assert.match(notes, /Novidades da V29/);
+  assert.match(notes, /Atualiza sem sair do modo Xbox/);
+  for (const v of ['2.25.0', '2.26.0', '2.27.0', '2.28.0', '2.29.0']) assert.ok(releaseNotes(v), v);
+  const rust = await readFile(new URL('../src-tauri/src/updater.rs', import.meta.url), 'utf8');
+  const legacy = await readFile(new URL('../main/updater.js', import.meta.url), 'utf8');
+  for (const src of [rust, legacy]) {
+    // Old files renamed aside while the old launcher still runs; the new
+    // exe is in place before the old one is closed gracefully.
+    assert.match(src, /\.old-\$stamp/);
+    assert.match(src, /Move-Item/);
+    assert.match(src, /CloseMainWindow/);
+    assert.doesNotMatch(src, /Stop-Targets/);
+    // User folders stay excluded from backup and swap alike.
+    assert.match(src, /ps5assets.*artwork.*avatars.*soundpacks.*captures/);
+  }
+  const settings = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
+  assert.match(settings, /without leaving Xbox mode/);
 });
