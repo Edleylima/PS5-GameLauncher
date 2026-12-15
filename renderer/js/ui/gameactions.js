@@ -656,6 +656,11 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
       icon: game.favorite ? 'starFill' : 'star',
       run: () => api.updateGame(id, { favorite: !game.favorite }),
     },
+    {
+      label: game.homePin ? 'Remove from Home Screen' : 'Add to Home Screen',
+      icon: 'fHome',
+      run: () => api.updateGame(id, game.homePin ? { homePin: false } : { homePin: true, hidden: false }),
+    },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
     isAppEntry(game) ? null : { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
     !isAppEntry(game) && trailersEnabled()
@@ -754,6 +759,11 @@ async function notInstalledOptions(game, anchor, dl) {
         label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
         icon: game.favorite ? 'starFill' : 'star',
         run: () => api.updateGame(id, { favorite: !game.favorite }),
+      },
+    {
+        label: game.homePin ? 'Remove from Home Screen' : 'Add to Home Screen',
+        icon: 'fHome',
+        run: () => api.updateGame(id, game.homePin ? { homePin: false } : { homePin: true, hidden: false }),
       },
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
       !isAppEntry(game) && trailersEnabled()

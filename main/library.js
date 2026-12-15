@@ -215,7 +215,7 @@ class Library {
         // Already in the library as a shortcut to the emulator: keep its history.
         const old = r.source === 'emulator' && this.games.find((o) => romShortcut(o) === r);
         if (old) {
-          for (const k of ['addedAt', 'lastPlayed', 'playtime', 'launchCount', 'favorite', 'hidden', 'pauseMode', 'controllerMode', 'padEmulation']) {
+          for (const k of ['addedAt', 'lastPlayed', 'playtime', 'launchCount', 'favorite', 'hidden', 'homePin', 'pauseMode', 'controllerMode', 'padEmulation']) {
             if (old[k] !== undefined) ng[k] = old[k];
           }
           if (old.nameLocked) Object.assign(ng, { name: old.name, nameLocked: true });
@@ -518,7 +518,7 @@ class Library {
   update(id, patch) {
     const g = this.find(id);
     if (!g) return null;
-    const allowed = ['name', 'favorite', 'hidden', 'category', 'appTab', 'lastPlayed', 'launchCount', 'playtime', 'pauseMode', 'launchMode', 'controllerMode', 'padEmulation'];
+    const allowed = ['name', 'favorite', 'hidden', 'homePin', 'category', 'appTab', 'lastPlayed', 'launchCount', 'playtime', 'pauseMode', 'launchMode', 'controllerMode', 'padEmulation'];
     for (const k of allowed) if (k in patch) g[k] = patch[k];
     if ('padEmulation' in patch && !['dualsense', 'dualshock4', 'xbox360'].includes(g.padEmulation)) delete g.padEmulation; // follows the setting
     if ('themeMusic' in patch) {

@@ -102,6 +102,7 @@ export class HomeView {
       else if (k === 'exploreBackground' || k === 'themeQuality' || k === 'customBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
       if (k === null || k === 'showControllerBattery') this.updateBattery();
+      if (k === null || k === 'clockPosition') this.applyClockPosition();
     });
     on('appearance-art', () => this.updateBanner());
     on('dualsense', () => this.updateBattery());
@@ -163,6 +164,16 @@ export class HomeView {
     } else b.classList.add('on');
   }
 
+  /** Clock/date before the top buttons (search, settings, profile) or after them, as chosen in Appearance. */
+  applyClockPosition() {
+    if (!this.tbRight) return;
+    const before = state.settings.clockPosition === 'before';
+    const order = before
+      ? [this.clockEl, this.searchBtn, this.settingsBtn, this.profileBtn, this.batteryEl]
+      : [this.searchBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl];
+    for (const el of order) this.tbRight.append(el);
+  }
+
   build() {
     // Each tab holds its name twice, plain and as when selected, in the same
     // spot: the tab is always as wide as the selected name (no resizing when
@@ -191,12 +202,9 @@ export class HomeView {
       });
     });
 
-    this.topbar = h(
-      'header',
-      { class: 'topbar' },
-      h('nav', { class: 'tb-tabs' }, ...this.tabs),
-      h('div', { class: 'tb-right' }, this.searchBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl)
-    );
+    this.tbRight = h('div', { class: 'tb-right' });
+    this.applyClockPosition();
+    this.topbar = h('header', { class: 'topbar' }, h('nav', { class: 'tb-tabs' }, ...this.tabs), this.tbRight);
 
     this.carousel = h('div', { class: 'carousel' });
     this.titleEl = h('div', { class: 'tile-title' });

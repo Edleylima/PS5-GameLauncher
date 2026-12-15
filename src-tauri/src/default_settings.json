@@ -21,6 +21,7 @@
   "exploreBackground": "",
   "customBackground": null,
   "showClock": true,
+  "clockPosition": "after",
   "clock24": false,
   "uiSounds": true,
   "uiVolume": 60,

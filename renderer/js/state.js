@@ -266,8 +266,20 @@ export function isInstalled(g) {
 
 export function homeGames(category) {
   const showUninstalled = category === 'game' && state.settings.homeUninstalled === true;
-  const list = gamesIn(category).filter((g) => !g.hidden && (showUninstalled || isInstalled(g)));
-  return sortGames(list, state.settings.homeSort || 'recent').slice(0, state.settings.homeCount || 12);
+  // A game pinned to Home (Options › Add to Home Screen) shows even when it
+  // isn't installed and uninstalled games are otherwise hidden, and it keeps
+  // its slot: the count limit trims unpinned games from the end first.
+  const list = gamesIn(category).filter((g) => !g.hidden && (showUninstalled || isInstalled(g) || g.homePin));
+  const sorted = sortGames(list, state.settings.homeSort || 'recent');
+  const count = state.settings.homeCount || 12;
+  const picked = sorted.slice(0, count);
+  for (const g of sorted.slice(count)) {
+    if (!g.homePin) continue;
+    const drop = picked.map((p, i) => (p.homePin ? -1 : i)).filter((i) => i >= 0).pop();
+    if (drop === undefined) picked.push(g);
+    else picked[drop] = g;
+  }
+  return picked.sort((a, b) => sorted.indexOf(a) - sorted.indexOf(b));
 }
 
 /** Home's tabs in order; L1 / R1 step one at a time and stop at the ends. */

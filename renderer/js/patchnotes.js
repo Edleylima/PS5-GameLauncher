@@ -4,6 +4,20 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.26.0': {
+    from: '2.25.0',
+    sections: [
+      {
+        id: 'home',
+        icon: 'fHome',
+        title: 'Home Screen',
+        items: [
+          ['Pin a Game to Home', 'Options on any game now has Add to Home Screen: even a game you own but haven’t downloaded stays on Home, with its download badge, ready to install when you press it. Remove from Home Screen takes it back off.'],
+          ['Clock Position', 'Settings › System › Appearance now chooses where the clock and date sit at the top: before or after the search, settings and profile buttons.'],
+        ],
+      },
+    ],
+  },
   '2.25.0': {
     from: '2.24.0',
     sections: [

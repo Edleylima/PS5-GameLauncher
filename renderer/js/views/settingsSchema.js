@@ -1450,6 +1450,16 @@ export function buildSchema(router) {
               options: [80, 90, 100, 110, 125].map((n) => ({ value: n, label: `${n}%` })),
             },
             onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.'),
+            {
+              type: 'choice',
+              key: 'clockPosition',
+              label: 'Clock Position',
+              icon: 'clock',
+              options: [
+                { value: 'after', label: 'After the Buttons' },
+                { value: 'before', label: 'Before the Buttons' },
+              ],
+            },
             onOff('showDate', 'Show Date', 'Show the date beside the clock at the top, like “Mon, Dec 14”.'),
             onOff('exploreNews', 'What’s New Card', 'The What’s New card in Explore, with a featured game from the launcher’s own Steam Store.'),
             onOff('exploreGameNews', 'Game News Card', 'The Game News card in Explore: real news about games in general, including ones you do not own. L1 / R1 walks through it.'),

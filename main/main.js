@@ -58,6 +58,7 @@ const DEFAULT_SETTINGS = {
   exploreBackground: '',
   customBackground: null,
   showClock: true,
+  clockPosition: 'after',
   showControllerBattery: true,
   clock24: false,
   // Sound

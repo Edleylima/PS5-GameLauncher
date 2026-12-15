@@ -250,6 +250,15 @@ test('home can show uninstalled games and batch shortcuts live in Apps', async (
   assert.equal(isAppEntry({ ...games[2], appTab: false }), false);
   state.settings.homeUninstalled = false;
   assert.deepEqual(homeGames('game').map((g) => g.id), ['installed']);
+  // Pinned to Home: an uninstalled game shows even with uninstalled hidden,
+  // and keeps its slot when the Home count would trim it away.
+  games[1].homePin = true;
+  assert.deepEqual(homeGames('game').map((g) => g.id), ['owned', 'installed']);
+  state.settings = { homeSort: 'recent', homeCount: 1, homeUninstalled: false };
+  games[0].lastPlayed = 99;
+  assert.deepEqual(homeGames('game').map((g) => g.id), ['owned']);
+  games[1].homePin = false;
+  assert.deepEqual(homeGames('game').map((g) => g.id), ['installed']);
 });
 
 test('favorites come first on Home, then recently played', async () => {
