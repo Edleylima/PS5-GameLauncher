@@ -1,17 +1,30 @@
-name: Build custom Windows portable
+name: Build and publish custom Windows portable
 
+# Manual only: builds Edley's custom version (V25, V26, ...) and publishes
+# it as a public GitHub Release on this fork, so the launcher can update
+# itself from Settings > System > Software Update. The release carries the
+# portable zip, the setup (when NSIS is available) and latest.yml with the
+# SHA-512 checksums the in-app updater requires.
 on:
   workflow_dispatch:
+    inputs:
+      notes:
+        description: "O que mudou nesta versão (notas da release)"
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
+      # Ivy Bridge (Xeon E3-1220 v2) has no AVX2; x86-64-v2 is the safe
+      # baseline for that PC and still enables SSE4.2/POPCNT.
       RUSTFLAGS: -C target-cpu=x86-64-v2
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -43,7 +56,27 @@ jobs:
       - name: Build portable zip and setup
         run: npm run dist:rust
 
-      - name: Upload build
+      - name: Publish release (V25, V26, ...)
+        shell: pwsh
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $minor = ($version -split '\.')[1]
+          $label = "V$minor"
+          $tag = "v$version"
+          $assets = @(Get-ChildItem dist/rust/*.zip, dist/rust/*Setup*.exe, dist/rust/latest.yml -ErrorAction SilentlyContinue | ForEach-Object FullName)
+          if (-not $assets) { throw "No release assets in dist/rust" }
+          if (-not $env:NOTES) { $env:NOTES = "Versão $label do nosso launcher." }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            gh release edit $tag --title $label --notes $env:NOTES
+          } else {
+            gh release create $tag @assets --title $label --notes $env:NOTES
+          }
+
+      - name: Upload build artifact (backup copy)
         uses: actions/upload-artifact@v4
         with:
           name: ps5-game-launcher-custom-windows
