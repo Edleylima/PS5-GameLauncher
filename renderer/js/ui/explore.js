@@ -1,5 +1,5 @@
 // Explore, the first tile on Home (as on the PS5): "Welcome back" and a grid of
-// widgets under the tile row. What's new (a carousel of 30 big Steam deals
+// widgets under the tile row. What's new (a carousel of 60 big Steam deals
 // from the launcher's own store, L1 / R1 through them) up front, then
 // downloads, the big Most Played
 // carousel (L1 / R1 through the ranking) with the PC's drives under it
@@ -27,11 +27,11 @@ import { t, language } from '../i18n.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
-export const NEWS_LIMIT = 30;
+export const NEWS_LIMIT = 60;
 const INDIE_TAG = 492; // Steam's community "Indie" tag
 const NEWS_MIN_REVIEWS = 5000; // a known game, not an obscure one
 
-/** What's New: the first 30 big games on sale, in Steam's own deal order
+/** What's New: the first 60 big games on sale, in Steam's own deal order
  *  (top sellers among the deals first, so the big promotions lead and
  *  owned games stay in place). Indie-tagged games are out, and so are
  *  obscure ones (few reviews, or poorly reviewed when Steam says so);
@@ -53,7 +53,7 @@ export function orderNewsItems(items) {
 }
 
 const NEWS_PAGE = 100; // one IStoreQueryService page (the backend's cap)
-const NEWS_MAX_PAGES = 10; // plenty to find 30 big deals, never a crawl
+const NEWS_MAX_PAGES = 10; // plenty to find 60 big deals, never a crawl
 
 // Words that say nothing about which game a shortcut opens ("Abrir FC 26 com
 // Mod" is FC 26; "EA SPORTS FC 26" is too).
@@ -114,7 +114,7 @@ export class ExploreHub {
     this.newsIndex = 0;
     this.newsDir = 0;
     this.newsAt = 0;
-    this.newsTotal = 0; // every deal Steam reports (the carousel caps at 30)
+    this.newsTotal = 0; // every deal Steam reports (the carousel caps at 60)
     this.newsNext = 0; // start of the next page to fetch
     this.newsDone = false;
     this.newsLoading = false;
@@ -265,13 +265,13 @@ export class ExploreHub {
     return !!(s && ['available', 'downloading', 'ready'].includes(s.status));
   }
 
-  /** What's New is a carousel of 30 big Steam deals (the store's Special
+  /** What's New is a carousel of 60 big Steam deals (the store's Special
    *  Offers query, top sellers first, adult filter included in the
    *  backend; indie and obscure games filtered out in orderNewsItems),
-   *  L1 / R1 through them like Most Played. Pages load only until the 30
+   *  L1 / R1 through them like Most Played. Pages load only until the 60
    *  are found, starting when Explore shows (its cover peeks in the
    *  collapsed row). Kept in memory for half an hour, never polled; the
-   *  counter reads "1 of 30". No answer keeps the launcher card. */
+   *  counter reads "1 of 60". No answer keeps the launcher card. */
   loadNews() {
     const now = Date.now();
     if (state.settings.exploreNews === false || now - this.newsAt < 30 * 60 * 1000 || !api.storeQuery) return;
@@ -290,7 +290,7 @@ export class ExploreHub {
     if (this.newsLoading || this.newsDone || !api.storeQuery) return;
     this.newsLoading = true;
     try {
-      // Page through the top-selling deals only until 30 big, non-indie
+      // Page through the top-selling deals only until 60 big, non-indie
       // ones are in (a page the filters emptied just moves to the next).
       for (let page = 0; page < NEWS_MAX_PAGES && this.newsItems.length < NEWS_LIMIT; page++) {
         const start = this.newsNext;
@@ -317,7 +317,7 @@ export class ExploreHub {
   }
 
   /** L1 / R1 on What's New: the deal before / after, wrapping at the ends
-   *  once the 30 are in. */
+   *  once the 60 are in. */
   switchNews(d) {
     if (this.updateWaiting() || (this.newsItems.length < 2 && this.newsDone)) {
       sfx.bump();
@@ -657,8 +657,8 @@ export class ExploreHub {
           : it.comingSoon
             ? `<span class="ex-news-final">${escapeHtml(it.releaseText || t('Coming Soon'))}</span>`
             : '';
-      // Same pager as Most Played: L1 / R1, arrows, dots, "1 of 30"
-      // (fewer only if Steam ran out of big deals before 30).
+      // Same pager as Most Played: L1 / R1, arrows, dots, "1 of 60"
+      // (fewer only if Steam ran out of big deals before 60).
       const total = this.newsDone ? this.newsItems.length : NEWS_LIMIT;
       const dotCount = Math.min(9, total);
       const activeDot = total > 1 ? Math.round((this.newsIndex / (total - 1)) * (dotCount - 1)) : 0;
@@ -739,8 +739,13 @@ export class ExploreHub {
           pc.gpuVram ? (used ? t('{used} of {total} of video memory', { used: gb(used), total: gb(pc.gpuVram) }) : t('{size} of video memory', { size: gb(pc.gpuVram) })) : '',
           join([pc.gpuDriver ? t('Driver {v}', { v: clean(pc.gpuDriver) }) : '', pc.gpuShared ? t('{size} shared', { size: gb(pc.gpuShared) }) : '']),
         ],
-        pct: pc.gpuVram && used ? Math.min(100, (used / pc.gpuVram) * 100) : null,
-        pctLabel: pc.gpuVram && used ? `${Math.round((used / pc.gpuVram) * 100)}%` : '',
+        // The card's % is the GPU's load (its 3D engines), like Task
+        // Manager; only when Windows won't say does it fall back to the
+        // share of video memory in use.
+        pct: typeof pc.gpuPercent === 'number' ? pc.gpuPercent
+          : pc.gpuVram && used ? Math.min(100, (used / pc.gpuVram) * 100) : null,
+        pctLabel: typeof pc.gpuPercent === 'number' ? `${Math.round(pc.gpuPercent)}%`
+          : pc.gpuVram && used ? `${Math.round((used / pc.gpuVram) * 100)}%` : '',
       });
     }
     if (pc.ramTotal) {

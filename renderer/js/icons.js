@@ -49,6 +49,10 @@ const P = {
     '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M15.5 3.2a2.9 2.9 0 0 1 2.9 2.9v5.2a2.9 2.9 0 0 1-5.8 0V6.1a2.9 2.9 0 0 1 2.9-2.9z"/><path d="M21 11.3a5.5 5.5 0 0 1-11 0M15.5 16.8v3.6M2.5 9.5h6.3M6.2 6.6l2.9 2.9-2.9 2.9" stroke-width="2"/>',
   qmOutput:
     '<path d="M14.5 5.2A7.4 7.4 0 1 0 14.5 18.8M9.5 12h11.6M17.3 8.2 21.1 12l-3.8 3.8" stroke-width="2.1"/>',
+  // Appearance shortcut: a solid artist's palette, dots and thumb hole cut out.
+  qmPalette:
+    '<mask id="qm-palette"><rect width="24" height="24" fill="#fff"/><g fill="#000"><circle cx="13.5" cy="6.5" r="1.35"/><circle cx="17.5" cy="10.5" r="1.35"/><circle cx="8.5" cy="7.5" r="1.35"/><circle cx="6.5" cy="12.5" r="1.35"/><circle cx="16.6" cy="17.4" r="1.7"/></g></mask>' +
+    '<path fill="currentColor" stroke="none" mask="url(#qm-palette)" d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/>',
   qmUser:
     '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 3.2a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4zM4.2 19.6c.4-3.9 3.6-6.3 7.8-6.3s7.4 2.4 7.8 6.3c.1.7-.4 1.2-1 1.2H5.2c-.6 0-1.1-.5-1-1.2z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',

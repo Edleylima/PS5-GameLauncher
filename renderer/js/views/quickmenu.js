@@ -15,6 +15,7 @@ import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
+import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } from '../ui/quickorder.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t } from '../i18n.js';
 import { mainBattery, modelName, powerLabel, batteryIcon } from '../dualsense.js';
@@ -119,6 +120,7 @@ const SOLID = {
   gamepad: 'qmPad',
   display: 'qmDisplay',
   settings: 'tbSettings',
+  appearance: 'qmPalette',
   power: 'qmPower',
   mic: 'qmMic',
   user: 'qmUser',
@@ -196,7 +198,7 @@ export class QuickMenu {
       if (!this.customizing && !this.panel) this.refreshBar();
       if (!this.panel) this.renderCards(false);
     });
-    on('settings', (k) => (k === null || k === 'qmHidden') && this.ctl && !this.customizing && !this.panel && this.refreshBar());
+    on('settings', (k) => (k === null || k === 'qmHidden' || k === 'qmOrder') && this.ctl && !this.customizing && !this.panel && this.refreshBar());
     on('notifications', () => this.ctl && this.updateBadge());
     // Per-game settings (controller) changed from a menu: show them in the open panel.
     on('games', () => this.ctl && this.panel && this.panel.nav.els.forEach((el) => this.renderRow(el)));
@@ -291,6 +293,9 @@ export class QuickMenu {
       { id: 'accessories', icon: 'gamepad', label: 'Accessories', panel: () => this.accessoriesPanel() },
       { id: 'display', icon: 'display', label: 'Screen', panel: () => this.displayPanel() },
       { id: 'settings', icon: 'settings', label: 'Settings', run: () => (close(), this.router.open('settings')) },
+      // Appearance shortcut: themes, effects and colours in one press
+      // (System › Appearance), instead of digging through Settings.
+      { id: 'appearance', icon: 'appearance', label: 'Appearance', run: () => (close(), this.router.open('settings', { category: 'system', section: 'Appearance' })) },
       { id: 'closestores', icon: 'bag', label: 'Close Stores', run: () => this.closeStores() },
       { id: 'power', icon: 'power', label: 'Power', panel: () => this.powerPanel() },
     ].filter(Boolean);
@@ -303,9 +308,14 @@ export class QuickMenu {
     return r && r.width ? { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight } : null;
   }
 
+  /** Every control in the user's saved bar order (Customize › L1/R1). */
+  orderedItems() {
+    return applyQuickOrder(this.allItems(), state.settings.qmOrder);
+  }
+
   barItems(hiddenList = state.settings.qmHidden) {
     const hidden = new Set(hiddenList || []);
-    return this.allItems().filter((it) => FIXED.has(it.id) || !hidden.has(it.id));
+    return this.orderedItems().filter((it) => FIXED.has(it.id) || !hidden.has(it.id));
   }
 
   /** (Re)build the icon bar for this.items, keeping focus on the same control. */
@@ -334,7 +344,10 @@ export class QuickMenu {
         it.id === 'music' ? h('span', { class: 'qm-eq', html: '<i></i><i></i><i></i>' }) : null,
         it.id === 'party' ? h('span', { class: 'qm-online' }) : null,
         it.id === 'accessories' ? h('span', { class: 'qm-batt', html: '<i></i>' }) : null,
-        this.customizing && !FIXED.has(it.id) ? h('span', { class: `qm-check${hidden.has(it.id) ? '' : ' on'}`, html: icon('check') }) : null
+        this.customizing && !FIXED.has(it.id) ? h('span', { class: `qm-check${hidden.has(it.id) ? '' : ' on'}`, html: icon('check') }) : null,
+        // Movable shortcuts wear little arrows while customizing: L1/R1 slides them.
+        this.customizing && !isAnchored(it.id) ? h('span', { class: 'qm-move qm-move-l', 'aria-hidden': 'true', text: '‹' }) : null,
+        this.customizing && !isAnchored(it.id) ? h('span', { class: 'qm-move qm-move-r', 'aria-hidden': 'true', text: '›' }) : null
       );
       return el;
     });
@@ -367,7 +380,7 @@ export class QuickMenu {
     this.customizing = true;
     this.customHidden = new Set(state.settings.qmHidden || []);
     const id = this.items[this.barNav.index] && this.items[this.barNav.index].id;
-    this.items = this.allItems();
+    this.items = this.orderedItems();
     this.zone = 'bar';
     this.el.classList.add('customizing');
     // As on the PS5: no button prompts while customizing.
@@ -394,6 +407,27 @@ export class QuickMenu {
     el.querySelector('.qm-check')?.classList.toggle('on', !off);
   }
 
+  /** L1/R1 while customizing: slide the focused shortcut along the bar. */
+  moveCustom(dir) {
+    const i = this.barNav.index;
+    const next = moveQuickItem(this.items, i, dir);
+    if (!next) {
+      sfx.bump();
+      bump(this.barNav.els[i], dir < 0 ? 'left' : 'right');
+      return;
+    }
+    const id = this.items[i].id;
+    this.items = next;
+    sfx.move();
+    this.renderBar(id);
+    const el = this.barNav.els[this.barNav.index];
+    if (el) {
+      el.classList.remove('press');
+      void el.offsetWidth;
+      el.classList.add('press');
+    }
+  }
+
   exitCustomize({ quiet = false } = {}) {
     if (!this.customizing) return;
     const hidden = [...this.customHidden];
@@ -409,6 +443,7 @@ export class QuickMenu {
     this.customizing = false;
     this.customHidden = null;
     if (!quiet) sfx.back();
+    setSetting('qmOrder', quickOrderIds(all));
     this.items = this.barItems(hidden);
     setSetting('qmHidden', hidden);
     this.el.classList.remove('customizing');
@@ -716,7 +751,7 @@ export class QuickMenu {
       h('div', { class: 'qm-top' }, h('div', { class: 'qm-clock', dataset: { clock: '' } })),
       this.cardRow,
       this.panelHost,
-      h('div', { class: 'qm-custom-msg', text: t('You can customize your control center. Select which controls you want to access quickly.') }),
+      h('div', { class: 'qm-custom-msg', text: t('You can customize your control center. Use L1 and R1 to move a shortcut, and Confirm to show or hide it.') }),
       h('div', { class: 'qm-bar' }, this.barRow),
       this.hints
     );
@@ -2350,7 +2385,8 @@ export class QuickMenu {
       if (action === 'left' || action === 'right') {
         if (this.barNav.move(action === 'left' ? -1 : 1)) sfx.move();
         else sfx.bump();
-      } else if (action === 'confirm') this.toggleCustom(this.barNav.index);
+      } else if (action === 'l1' || action === 'r1') this.moveCustom(action === 'l1' ? -1 : 1);
+      else if (action === 'confirm') this.toggleCustom(this.barNav.index);
       else if (action === 'back' || action === 'options') this.exitCustomize();
       else sfx.bump();
       return true;

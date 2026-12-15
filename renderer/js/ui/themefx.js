@@ -3,7 +3,7 @@
 // canvas, capped at 30 fps (20 on low quality), paused while asleep/hidden.
 
 import { on, state } from '../state.js';
-import { appearance, APPEARANCES, gameThemeForGame } from '../appearance.js';
+import { appearance, APPEARANCES, derivedGameEffect, gameThemeForGame } from '../appearance.js';
 
 const root = document.getElementById('hero-bg');
 const canvas = document.createElement('canvas');
@@ -35,16 +35,23 @@ function theme() {
   return APPEARANCES.find((a) => a.value === appearance()) || null;
 }
 
+// Console-signature effects: the classic PS3/PS4/PS5 ones plus the newer
+// double/vertical waves, light grid, rings and beams. Picked by hand they
+// still follow the selected game's palette, like the classics always did.
+const CONSOLE = ['ps3', 'ps4', 'ps5', 'waves2', 'vwaves', 'grid', 'rings', 'beams'];
+
 function effectTheme() {
   const t = theme();
-  if (!t || !t.game) return null;
-  // Automatic follows the selected library game when it has a theme of its
-  // own; Explore/stores/Library/unknown games keep the active theme's effect.
+  const gameTheme = t && t.game ? t : null;
   const choice = state.settings?.themeEffect || 'auto';
-  // Automatic, and the classic PS3/PS4/PS5 effects picked by hand, follow
-  // the selected game's palette; other manual effects keep natural colours.
-  if (choice === 'auto' || choice === 'ps3' || choice === 'ps4' || choice === 'ps5') return gameThemeForGame(selectedGame) || t;
-  return t;
+  // Automatic follows the selected library game: its own theme when it has
+  // one, else a derived effect of its own (dark games like Limbo get
+  // graphite tones), else the active game theme. Manual natural effects
+  // (leaves, snow…) keep their own colours and don't follow the game.
+  if (choice === 'auto' || CONSOLE.includes(choice)) {
+    return gameThemeForGame(selectedGame) || derivedGameEffect(selectedGame) || gameTheme;
+  }
+  return gameTheme;
 }
 
 // Every effect can also be picked by hand in Settings. A manual pick keeps
@@ -75,6 +82,11 @@ const CLASSIC = {
   ps3: ['120,190,255', '70,140,240', '190,225,255', '90,165,250'],
   ps4: ['140,200,255', '200,230,255', '100,170,245', '230,245,255'],
   ps5: ['220,235,255', '160,200,250', '255,255,255', '190,220,255'],
+  waves2: ['110,200,240', '80,160,235', '180,230,252', '130,215,245'],
+  vwaves: ['150,140,250', '110,105,235', '205,198,252', '175,168,248'],
+  grid: ['80,220,230', '255,90,200', '140,240,248', '200,120,250'],
+  rings: ['160,210,255', '110,175,250', '215,238,255', '185,225,252'],
+  beams: ['200,225,255', '150,195,250', '240,248,255', '175,212,252'],
 };
 
 // "Effect Colour" in Settings: shades of one chosen colour over any
@@ -167,47 +179,10 @@ function waveY(u, t, band, h) {
     + Math.sin(u * 1.7 + t * 0.07 + band) * amp * 0.5;
 }
 
-function drawWaves(t, dt, now) {
+function drawMotes(t, dt, now) {
   const w = canvas.width;
   const h = canvas.height;
   const fade = fadeScale(now);
-  ctx.globalCompositeOperation = 'lighter';
-  // Ribbons back to front: a filled translucent band under each crest with a
-  // soft vertical falloff, then the bright crest line itself.
-  for (let band = 4; band >= 0; band--) {
-    const c = colors[band % colors.length];
-    const depth = 1 - band / 5; // front ribbons brighter
-    ctx.beginPath();
-    for (let x = 0; x <= w; x += 8) {
-      const y = waveY(x / w, t, band, h);
-      if (x === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    const crest = ctx.createLinearGradient(0, h * 0.3, 0, h);
-    crest.addColorStop(0, `rgba(${c},${0.16 * depth * fade})`);
-    crest.addColorStop(0.55, `rgba(${c},${0.07 * depth * fade})`);
-    crest.addColorStop(1, `rgba(${c},0)`);
-    ctx.save();
-    ctx.lineTo(w, h);
-    ctx.lineTo(0, h);
-    ctx.closePath();
-    ctx.fillStyle = crest;
-    ctx.fill();
-    ctx.restore();
-    // Wide soft glow under a thin bright crest: light, not a drawn line.
-    for (const [width, alpha] of [[h * 0.035, 0.05], [h * 0.014, 0.12], [Math.max(1.2, h * 0.0035), 0.5]]) {
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 8) {
-        const y = waveY(x / w, t, band, h);
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = `rgba(${c},${alpha * depth * fade})`;
-      ctx.lineWidth = width;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-    }
-  }
   // XMB light motes rising gently through the ribbons.
   for (const p of particles) {
     p.x += (p.vx * 0.35 + Math.sin(t * 0.7 + p.ph) * 5) * dt;
@@ -223,6 +198,180 @@ function drawWaves(t, dt, now) {
     ctx.arc(p.x, p.y, glow, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+// One XMB ribbon family. flip mirrors it to the top of the screen (double
+// waves: two families breathing toward each other), vertical turns the
+// ribbons upright along the sides.
+function drawRibbons(t, now, { bands = 5, flip = false, vertical = false } = {}) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const span = vertical ? h : w;
+  const depth0 = vertical ? w : h;
+  const point = (u, band) => {
+    let d = waveY(u, t, band, depth0);
+    if (flip) d = depth0 - d;
+    return vertical ? [d, u * span] : [u * span, d];
+  };
+  // Ribbons back to front: a filled translucent band under each crest with
+  // a soft falloff, then the bright crest line itself.
+  for (let band = bands - 1; band >= 0; band--) {
+    const c = colors[(band + (flip ? 2 : 0)) % colors.length];
+    const depth = 1 - band / bands; // front ribbons brighter
+    const path = () => {
+      ctx.beginPath();
+      for (let i = 0; i <= span; i += 8) {
+        const [x, y] = point(i / span, band);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+    };
+    const edge = flip ? 0 : depth0;
+    const crest = vertical
+      ? ctx.createLinearGradient(flip ? w : w * 0.55, 0, edge, 0)
+      : ctx.createLinearGradient(0, flip ? h * 0.7 : h * 0.3, 0, edge);
+    crest.addColorStop(0, `rgba(${c},${0.16 * depth * fade})`);
+    crest.addColorStop(0.55, `rgba(${c},${0.07 * depth * fade})`);
+    crest.addColorStop(1, `rgba(${c},0)`);
+    ctx.save();
+    path();
+    if (vertical) { ctx.lineTo(edge, h); ctx.lineTo(edge, 0); }
+    else { ctx.lineTo(w, edge); ctx.lineTo(0, edge); }
+    ctx.closePath();
+    ctx.fillStyle = crest;
+    ctx.fill();
+    ctx.restore();
+    // Wide soft glow under a thin bright crest: light, not a drawn line.
+    for (const [width, alpha] of [[h * 0.035, 0.05], [h * 0.014, 0.12], [Math.max(1.2, h * 0.0035), 0.5]]) {
+      path();
+      ctx.strokeStyle = `rgba(${c},${alpha * depth * fade})`;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+}
+
+function drawWaves(t, dt, now) {
+  ctx.globalCompositeOperation = 'lighter';
+  if (kind === 'waves2') {
+    // Double waves: the XMB family below and its mirror above, meeting in
+    // the middle of the screen.
+    drawRibbons(t, now, { bands: 4 });
+    drawRibbons(t, now, { bands: 4, flip: true });
+  } else if (kind === 'vwaves') {
+    // Vertical waves: ribbons standing upright, drifting in from both
+    // sides like curtains of light.
+    drawRibbons(t, now, { bands: 4, vertical: true });
+    drawRibbons(t, now, { bands: 4, vertical: true, flip: true });
+  } else {
+    drawRibbons(t, now, { bands: 5 });
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Light grid: a perspective floor of glowing lines running to a horizon,
+// like a retro console dashboard, scrolling slowly toward the viewer.
+function drawGrid(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const horizon = h * 0.64;
+  ctx.globalCompositeOperation = 'lighter';
+  // Horizon glow.
+  const glow = ctx.createLinearGradient(0, horizon - h * 0.16, 0, horizon + h * 0.05);
+  glow.addColorStop(0, `rgba(${colors[0]},0)`);
+  glow.addColorStop(0.8, `rgba(${colors[0]},${0.16 * fade})`);
+  glow.addColorStop(1, `rgba(${colors[0]},0)`);
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, horizon - h * 0.16, w, h * 0.21);
+  ctx.lineCap = 'round';
+  // Rails converging to the vanishing point.
+  for (let i = -10; i <= 10; i++) {
+    const c = colors[Math.abs(i) % colors.length];
+    ctx.beginPath();
+    ctx.moveTo(w / 2 + i * w * 0.012, horizon);
+    ctx.lineTo(w / 2 + i * w * 0.14, h);
+    ctx.strokeStyle = `rgba(${c},${0.30 * fade})`;
+    ctx.lineWidth = Math.max(1, h * 0.0022);
+    ctx.stroke();
+  }
+  // Cross lines rushing toward the viewer (exponential spacing).
+  const rows = 14;
+  for (let i = 0; i < rows; i++) {
+    const u = ((i / rows) + (t * 0.055) % (1 / rows)) ** 2.1;
+    const y = horizon + u * (h - horizon);
+    const c = colors[i % colors.length];
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.strokeStyle = `rgba(${c},${(0.06 + u * 0.4) * fade})`;
+    ctx.lineWidth = Math.max(1, h * (0.0015 + u * 0.004));
+    ctx.stroke();
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Light rings: soft ellipses expanding from low centre, like ripples of
+// light on a console home screen, each fading as it grows.
+function drawRings(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const cx = w / 2;
+  const cy = h * 0.60;
+  ctx.globalCompositeOperation = 'lighter';
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, h * 0.30);
+  core.addColorStop(0, `rgba(${colors[0]},${0.14 * fade})`);
+  core.addColorStop(1, `rgba(${colors[0]},0)`);
+  ctx.fillStyle = core;
+  ctx.fillRect(cx - h * 0.3, cy - h * 0.3, h * 0.6, h * 0.6);
+  const rings = 6;
+  for (let i = 0; i < rings; i++) {
+    const u = ((t * 0.07) + i / rings) % 1;
+    const rx = (0.06 + u * 0.62) * w;
+    const c = colors[i % colors.length];
+    const alpha = Math.sin(u * Math.PI) * 0.5 * fade;
+    for (const [width, a] of [[h * 0.016, alpha * 0.25], [Math.max(1.2, h * 0.003), alpha]]) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, rx * 0.40, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${c},${a})`;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Light beams: broad diagonal shafts sweeping slowly across the art, like
+// stage light over a console dashboard.
+function drawBeams(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.rotate(-0.42);
+  const span = w * 1.7;
+  for (let i = 0; i < 5; i++) {
+    const u = (((t * 0.016) + i / 5) % 1.25) - 0.125;
+    const x = (u - 0.5) * span;
+    const bw = w * (0.05 + (i % 3) * 0.035);
+    const c = colors[i % colors.length];
+    const beam = ctx.createLinearGradient(x - bw, 0, x + bw, 0);
+    beam.addColorStop(0, `rgba(${c},0)`);
+    beam.addColorStop(0.5, `rgba(${c},${0.13 * fade})`);
+    beam.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = beam;
+    ctx.fillRect(x - bw, -h, bw * 2, h * 2);
+  }
+  ctx.restore();
+  drawMotes(t, dt, now);
   ctx.globalCompositeOperation = 'source-over';
 }
 
@@ -469,7 +618,10 @@ function frame(now) {
   last = now;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const t = now / 1000;
-  if (kind === 'ps3') drawWaves(t, dt, now);
+  if (kind === 'ps3' || kind === 'waves2' || kind === 'vwaves') drawWaves(t, dt, now);
+  else if (kind === 'grid') drawGrid(t, dt, now);
+  else if (kind === 'rings') drawRings(t, dt, now);
+  else if (kind === 'beams') drawBeams(t, dt, now);
   else drawParticles(t, dt, now);
   timer = setTimeout(() => {
     timer = 0;

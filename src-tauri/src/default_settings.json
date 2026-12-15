@@ -45,6 +45,7 @@
   "overlayHotkey": true,
   "pauseGames": true,
   "qmHidden": [],
+  "qmOrder": [],
   "restoreOnExit": true,
   "welcomeScreen": true,
   "setupDone": false,

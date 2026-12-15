@@ -99,15 +99,16 @@ fn cpu_arch() -> String {
 }
 
 /// The graphics card with the most dedicated memory (the RX 580, not the
-/// Microsoft Basic Render Driver): name, dedicated/shared bytes and how
-/// much dedicated memory is in use right now, via DXGI.
-fn gpu() -> (String, u64, u64, u64) {
+/// Microsoft Basic Render Driver): name, dedicated/shared bytes, how much
+/// dedicated memory DXGI says is in use, and the adapter LUID in the
+/// "luid_0x........_0x........" form the GPU performance counters use.
+fn gpu() -> (String, u64, u64, u64, String) {
     use windows::core::Interface;
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
         DXGI_QUERY_VIDEO_MEMORY_INFO,
     };
-    let mut best = (String::new(), 0u64, 0u64, 0u64);
+    let mut best = (String::new(), 0u64, 0u64, 0u64, String::new());
     unsafe {
         if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
             let mut i = 0;
@@ -137,7 +138,11 @@ fn gpu() -> (String, u64, u64, u64) {
                                 used = info.CurrentUsage;
                             }
                         }
-                        best = (name, vram, desc.SharedSystemMemory as u64, used);
+                        let luid = format!(
+                            "luid_0x{:08x}_0x{:08x}",
+                            desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart
+                        );
+                        best = (name, vram, desc.SharedSystemMemory as u64, used, luid);
                     }
                 }
                 i += 1;
@@ -299,7 +304,7 @@ fn specs() -> Specs {
                 .map(|n| n.get() as u32)
                 .unwrap_or(0);
             let (cpu_cores, cpu_cache_l2, cpu_cache_l3) = cpu_topology();
-            let (gpu_name, gpu_vram, gpu_shared, _) = gpu();
+            let (gpu_name, gpu_vram, gpu_shared, _, _) = gpu();
             let gpu_driver = gpu_driver(&gpu_name);
             let (ram_type, ram_speed, ram_sticks, ram_slots) = ram_sticks();
             // ProductName still says "Windows 10" on Windows 11; the build
@@ -386,6 +391,124 @@ fn cpu_percent() -> Option<f64> {
     out
 }
 
+
+/// Live GPU load from Windows' "GPU Engine" counters (the same source Task
+/// Manager uses): the busiest 3D engine of the chosen adapter, summed over
+/// processes, plus dedicated VRAM in use from "GPU Adapter Memory" (DXGI's
+/// CurrentUsage reads 0 on some drivers, the RX 580's included). The query
+/// stays open between calls — the card asks every few seconds while Explore
+/// is expanded — and the first call primes it with a short interval so the
+/// percentage shows straight away. (None, 0) when Windows won't say.
+fn gpu_usage(luid: &str) -> (Option<f64>, u64) {
+    use windows::core::w;
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+        PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
+        PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    };
+    struct Counters {
+        query: PDH_HQUERY,
+        engine: PDH_HCOUNTER,
+        memory: PDH_HCOUNTER,
+    }
+    // Only ever touched under the Mutex below.
+    unsafe impl Send for Counters {}
+    static COUNTERS: Mutex<Option<Counters>> = Mutex::new(None);
+    let mut slot = COUNTERS.lock().unwrap();
+    if slot.is_none() {
+        unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+                return (None, 0);
+            }
+            let (mut engine, mut memory) = (PDH_HCOUNTER::default(), PDH_HCOUNTER::default());
+            let ok = PdhAddEnglishCounterW(
+                query,
+                w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"),
+                0,
+                &mut engine,
+            ) == 0
+                && PdhAddEnglishCounterW(
+                    query,
+                    w!("\\GPU Adapter Memory(*)\\Dedicated Usage"),
+                    0,
+                    &mut memory,
+                ) == 0;
+            if !ok {
+                let _ = PdhCloseQuery(query);
+                return (None, 0);
+            }
+            PdhCollectQueryData(query);
+            // Utilization is a rate: it needs an interval between collects.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            *slot = Some(Counters { query, engine, memory });
+        }
+    }
+    let counters = slot.as_ref().unwrap();
+    // (instance name, value) rows of one wildcard counter.
+    let rows = |counter: PDH_HCOUNTER| -> Vec<(String, f64)> {
+        let mut out = Vec::new();
+        unsafe {
+            let (mut size, mut count) = (0u32, 0u32);
+            PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+            if size == 0 {
+                return out;
+            }
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut size,
+                &mut count,
+                Some(items),
+            ) != 0
+            {
+                return out;
+            }
+            for i in 0..count as usize {
+                let it = &*items.add(i);
+                if let Ok(name) = it.szName.to_string() {
+                    out.push((name.to_lowercase(), it.FmtValue.Anonymous.doubleValue));
+                }
+            }
+        }
+        out
+    };
+    if unsafe { PdhCollectQueryData(counters.query) } != 0 {
+        return (None, 0);
+    }
+    // Instances look like pid_1234_luid_0x.._0x.._phys_0_eng_0_engtype_3D:
+    // keep the chosen adapter's, sum per engine, busiest engine wins (a
+    // card can expose several 3D engines; Task Manager shows the busiest).
+    let mut engines: std::collections::HashMap<String, f64> = Default::default();
+    for (name, value) in rows(counters.engine) {
+        if !luid.is_empty() && !name.contains(luid) {
+            continue;
+        }
+        let eng = name
+            .split('_')
+            .collect::<Vec<_>>()
+            .windows(2)
+            .find(|w| w[0] == "eng")
+            .map(|w| w[1].to_string())
+            .unwrap_or_default();
+        *engines.entry(eng).or_insert(0.0) += value.max(0.0);
+    }
+    let percent = engines
+        .values()
+        .fold(None::<f64>, |best, v| Some(best.map_or(*v, |b| b.max(*v))))
+        .map(|v| v.clamp(0.0, 100.0));
+    // Adapter-memory instances are just luid_0x.._0x.._phys_0.
+    let vram_used = rows(counters.memory)
+        .into_iter()
+        .filter(|(name, _)| luid.is_empty() || name.contains(luid))
+        .map(|(_, v)| v.max(0.0) as u64)
+        .max()
+        .unwrap_or(0);
+    (percent, vram_used)
+}
+
 /// Primary display's current mode: (width, height, Hz), zeros when unknown.
 fn display() -> (u32, u32, u32) {
     use windows::core::PCWSTR;
@@ -407,7 +530,9 @@ fn display() -> (u32, u32, u32) {
 pub fn info() -> Value {
     let s = specs();
     let (ram_total, ram_free) = memory();
-    let (_, _, _, gpu_vram_used) = gpu();
+    let (_, _, _, dxgi_vram_used, gpu_luid) = gpu();
+    let (gpu_percent, pdh_vram_used) = gpu_usage(&gpu_luid);
+    let gpu_vram_used = if dxgi_vram_used > 0 { dxgi_vram_used } else { pdh_vram_used };
     let (display_w, display_h, display_hz) = display();
     let uptime_secs = unsafe {
         windows::Win32::System::SystemInformation::GetTickCount64() / 1000
@@ -424,6 +549,7 @@ pub fn info() -> Value {
         "gpuName": s.gpu_name,
         "gpuVram": s.gpu_vram,
         "gpuVramUsed": gpu_vram_used,
+        "gpuPercent": gpu_percent,
         "gpuShared": s.gpu_shared,
         "gpuDriver": s.gpu_driver,
         "ramTotal": ram_total,

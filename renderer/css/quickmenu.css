@@ -2488,3 +2488,24 @@ html[data-appearance^="game-"][data-theme-icons] .qp-head svg{
   filter:var(--ic-fx,none);
 }
 html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--ic-r,50%)}
+
+/* Customize: movable shortcuts wear little arrows; L1/R1 slides the focused one. */
+.qm.customizing .qm-btn { position: relative; }
+.qm-move {
+  position: absolute;
+  top: 2.4rem;
+  font-size: 2.6rem;
+  line-height: 1;
+  opacity: 0.35;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.qm-move-l { left: 0.3rem; }
+.qm-move-r { right: 0.3rem; }
+.qm.customizing .qm-btn.focused .qm-move { opacity: 1; }
+.qm-custom-msg {
+  max-width: 130rem;
+  margin: 0 auto;
+  padding: 0 6rem;
+  line-height: 1.35;
+}

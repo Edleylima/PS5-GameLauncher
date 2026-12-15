@@ -33,21 +33,21 @@ export const APPEARANCES = [
   { value: 'game-breakpoint', label: 'Ghost Recon Breakpoint', light: 8, game: true, art: steamHero(2231380), artHigh: steamHero(2231380, true), steamAppId: 2231380, aliases: ['Ghost Recon Breakpoint',"Tom Clancy's Ghost Recon Breakpoint"], effect: 'rain', effectColors: ['168,190,205','138,164,184','196,214,226','154,176,194'] },
   { value: 'game-gta', label: 'Grand Theft Auto V', light: 9, game: true, art: steamHero(271590), artHigh: steamHero(271590, true), steamAppId: 271590, aliases: ['Grand Theft Auto V','GTA V','GTA 5'], effect: 'leaves', effectColors: ['176,72,52','216,124,52','224,176,72','112,144,72','196,92,44'] },
   { value: 'game-rdr2', label: 'Red Dead Redemption 2', light: 10, game: true, art: steamHero(1174180), artHigh: steamHero(1174180, true), steamAppId: 1174180, aliases: ['Red Dead Redemption 2','Red Dead Redemption II','RDR2'], effect: 'dust', effectColors: ['232,124,52','204,72,36','244,176,84','250,214,150'] },
-  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030), artHigh: steamHero(292030, true), steamAppId: 292030, aliases: ['The Witcher 3','The Witcher 3: Wild Hunt'], effect: 'fireflies', effectColors: ['196,220,112','232,220,128','164,204,116','220,232,150'] },
+  { value: 'game-witcher', label: 'The Witcher 3', light: 11, game: true, art: steamHero(292030), artHigh: steamHero(292030, true), steamAppId: 292030, aliases: ['The Witcher 3','The Witcher 3: Wild Hunt'], effect: 'embers', effectColors: ['232,140,64','196,220,112','244,176,84','164,204,116'] },
   { value: 'game-cyberpunk', label: 'Cyberpunk 2077', light: 12, game: true, art: steamHero(1091500), artHigh: steamHero(1091500, true), steamAppId: 1091500, aliases: ['Cyberpunk 2077'], effect: 'neonrain', effectColors: ['255,45,170','0,225,255','150,70,255','255,225,45'] },
   { value: 'game-elden', label: 'Elden Ring', light: 13, game: true, art: steamHero(1245620), artHigh: steamHero(1245620, true), steamAppId: 1245620, aliases: ['Elden Ring'], effect: 'goldleaves', effectColors: ['216,172,76','196,140,52','238,208,132','224,188,96'] },
   { value: 'game-minecraft', label: 'Minecraft', light: 14, game: true, art: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/NewKeyArt_Header.jpg?v=1721399004773', artHigh: 'https://minecraft.wiki/images/MC_key_art_2024.jpg?d8807', steamAppId: null, aliases: ['Minecraft','Minecraft Launcher'], effect: 'pixels', effectColors: ['96,172,72','88,196,190','224,184,72','196,72,64','88,128,196','238,238,232'] },
   { value: 'game-tlou', label: 'The Last of Us Part I', light: 15, game: true, art: steamHero(1888930), artHigh: steamHero(1888930, true), steamAppId: 1888930, aliases: ['The Last of Us Part I','The Last of Us Part 1','The Last of Us'], effect: 'spores', effectColors: ['154,196,132','116,168,104','196,220,164','136,184,116'] },
-  { value: 'game-spiderman', label: "Marvel's Spider-Man Remastered", light: 16, game: true, art: steamHero(1817070), artHigh: steamHero(1817070, true), steamAppId: 1817070, aliases: ['Marvel’s Spider-Man Remastered',"Marvel's Spider-Man Remastered",'Marvel’s Spider-Man',"Marvel's Spider-Man"], effect: 'fireflies', effectColors: ['216,72,80','92,132,196','238,240,244','176,52,64'] },
-  { value: 'game-ratchet', label: 'Ratchet & Clank: Rift Apart', light: 17, game: true, art: steamHero(1895880), artHigh: steamHero(1895880, true), steamAppId: 1895880, aliases: ['Ratchet & Clank: Rift Apart','Ratchet and Clank: Rift Apart'], effect: 'dust', effectColors: ['176,116,220','232,156,84','112,196,220','238,204,128'] },
-  { value: 'game-tsushima', label: 'Ghost of Tsushima', light: 18, game: true, art: steamHero(2215430), artHigh: steamHero(2215430, true), steamAppId: 2215430, aliases: ['Ghost of Tsushima','Ghost of Tsushima: Director’s Cut',"Ghost of Tsushima: Director's Cut"], effect: 'leaves', effectColors: ['204,72,56','176,44,44','220,116,72','188,60,52'] },
-  { value: 'game-uncharted', label: 'Uncharted: Legacy of Thieves', light: 19, game: true, art: steamHero(1659420), artHigh: steamHero(1659420, true), steamAppId: 1659420, aliases: ['Uncharted: Legacy of Thieves','Uncharted: Legacy of Thieves Collection'], effect: 'dust', effectColors: ['232,196,132','216,172,104','244,224,180','204,160,96'] },
+  { value: 'game-spiderman', label: "Marvel's Spider-Man Remastered", light: 16, game: true, art: steamHero(1817070), artHigh: steamHero(1817070, true), steamAppId: 1817070, aliases: ['Marvel’s Spider-Man Remastered',"Marvel's Spider-Man Remastered",'Marvel’s Spider-Man',"Marvel's Spider-Man"], effect: 'rings', effectColors: ['216,72,80','92,132,196','238,240,244','176,52,64'] },
+  { value: 'game-ratchet', label: 'Ratchet & Clank: Rift Apart', light: 17, game: true, art: steamHero(1895880), artHigh: steamHero(1895880, true), steamAppId: 1895880, aliases: ['Ratchet & Clank: Rift Apart','Ratchet and Clank: Rift Apart'], effect: 'sparks', effectColors: ['176,116,220','232,156,84','112,196,220','238,204,128'] },
+  { value: 'game-tsushima', label: 'Ghost of Tsushima', light: 18, game: true, art: steamHero(2215430), artHigh: steamHero(2215430, true), steamAppId: 2215430, aliases: ['Ghost of Tsushima','Ghost of Tsushima: Director’s Cut',"Ghost of Tsushima: Director's Cut"], effect: 'maple', effectColors: ['204,72,56','176,44,44','220,116,72','188,60,52'] },
+  { value: 'game-uncharted', label: 'Uncharted: Legacy of Thieves', light: 19, game: true, art: steamHero(1659420), artHigh: steamHero(1659420, true), steamAppId: 1659420, aliases: ['Uncharted: Legacy of Thieves','Uncharted: Legacy of Thieves Collection'], effect: 'golddust', effectColors: ['232,196,132','216,172,104','244,224,180','204,160,96'] },
   { value: 'game-ac-shadows', label: "Assassin's Creed Shadows", light: 20, game: true, art: steamHero(3159330), artHigh: steamHero(3159330, true), steamAppId: 3159330, aliases: ['Assassin’s Creed Shadows',"Assassin's Creed Shadows"], effect: 'petals', effectColors: ['246,188,204','238,156,184','252,226,234','232,172,196'] },
   { value: 'game-hogwarts', label: 'Hogwarts Legacy', light: 21, game: true, art: steamHero(990080), artHigh: steamHero(990080, true), steamAppId: 990080, aliases: ['Hogwarts Legacy'], effect: 'fireflies', effectColors: ['238,204,128','168,196,232','250,236,196','204,188,232'] },
-  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), steamAppId: 1086940, aliases: ['Baldur’s Gate 3',"Baldur's Gate 3",'BG3'], effect: 'dust', effectColors: ['176,128,220','148,100,204','216,184,240','220,148,188'] },
+  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), steamAppId: 1086940, aliases: ['Baldur’s Gate 3',"Baldur's Gate 3",'BG3'], effect: 'ps5', effectColors: ['176,128,220','148,100,204','216,184,240','220,148,188'] },
   { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), steamAppId: 2050650, aliases: ['Resident Evil 4','Resident Evil 4 Remake'], effect: 'rain', effectColors: ['164,188,204','132,160,180','196,216,228','148,176,196'] },
   { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), steamAppId: 1716740, aliases: ['Starfield'], effect: 'stars', effectColors: ['255,255,255','226,236,248','244,238,224','204,220,240'] },
-  { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', steamAppId: 2420110, aliases: ['Horizon Forbidden West','Horizon Forbidden West Complete Edition'], effect: 'petals', effectColors: ['232,150,96','112,196,188','244,204,152','236,164,172','156,216,208'] },
+  { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', steamAppId: 2420110, aliases: ['Horizon Forbidden West','Horizon Forbidden West Complete Edition'], effect: 'waves2', effectColors: ['112,196,188','232,150,96','156,216,208','244,204,152','236,164,172'] },
 ];
 
 /** A library game's name, folded for matching a game theme's aliases. */
@@ -77,6 +77,96 @@ export function gameThemeForGame(game) {
   const name = normalizeGameName(game.name);
   if (!name) return null;
   return APPEARANCES.find((a) => a.game && (a.aliases || [a.label]).some((alias) => normalizeGameName(alias) === name)) || null;
+}
+
+/**
+ * Automatic effect for a library game with no theme of its own. Before
+ * this, every unknown game kept the active theme's effect — Limbo,
+ * Wreckfest and Forza all showed the same petals. Now each game gets its
+ * own effect and palette, stable per game (hashed from its name/appid):
+ * well-known titles get a fitting one, dark games (Limbo and friends,
+ * whose art is near-black) get graphite shades that don't wash the
+ * screen out, and the rest spread over the whole effect pool so
+ * neighbours rarely repeat. Returns { effect, effectColors, dark }.
+ */
+const GRAPHITE = ['64,68,80', '88,94,110', '44,47,58', '112,118,134'];
+const DARK_TITLES = /\b(limbo|inside|little nightmares|dead space|outlast|amnesia|hollow knight|dark souls|bloodborne|alien isolation|layers of fear|visage|madison|evil within|silent hill|alan wake|resident evil|devil may cry|doom|control|prey|system shock|soma|observer|hellblade|plague tale|stray)\b/;
+const KNOWN_EFFECTS = {
+  limbo: ['ps3', GRAPHITE],
+  inside: ['ps3', GRAPHITE],
+  'little nightmares': ['dust', GRAPHITE],
+  wreckfest: ['embers', ['232,140,64', '204,92,44', '244,188,110', '180,72,40']],
+  'hollow knight': ['spores', ['148,164,180', '104,124,146', '196,208,220', '128,148,168']],
+  'dead space': ['sparks', ['96,140,146', '64,104,112', '140,180,182', '80,120,128']],
+  outlast: ['rain', GRAPHITE],
+  'alan wake': ['beams', ['150,160,178', '104,116,138', '196,204,216', '128,140,160']],
+  'silent hill': ['dust', ['140,146,150', '104,110,116', '176,182,186', '122,128,134']],
+  'dark souls': ['embers', ['216,120,56', '172,84,40', '240,170,96', '196,104,52']],
+  bloodborne: ['embers', ['196,96,72', '150,66,54', '226,150,112', '172,84,64']],
+  'alien isolation': ['grid', ['72,160,156', '44,116,114', '124,200,194', '60,140,136']],
+  control: ['rings', ['196,72,72', '150,52,58', '226,130,124', '172,64,68']],
+  doom: ['embers', ['232,92,44', '196,56,32', '250,150,80', '216,76,40']],
+  cuphead: ['confetti', ['232,196,92', '216,92,72', '92,164,204', '244,224,160']],
+  'stardew valley': ['petals', ['244,180,196', '168,216,140', '250,220,160', '196,232,180']],
+  terraria: ['pixels', ['96,196,120', '88,172,220', '232,200,92', '196,116,72']],
+  fortnite: ['confetti', ['120,200,240', '244,150,196', '160,230,140', '250,220,110']],
+  'rocket league': ['beams', ['96,168,250', '250,150,64', '160,210,255', '244,120,52']],
+  'fall guys': ['confetti', ['248,150,196', '120,220,220', '250,220,110', '170,150,246']],
+  'among us': ['stars', ['220,230,244', '180,200,226', '248,240,220', '200,216,238']],
+  'the sims': ['petals', ['140,220,160', '120,200,240', '250,220,160', '196,240,200']],
+  'need for speed': ['beams', ['250,150,64', '96,200,240', '244,92,120', '250,210,110']],
+  'street fighter': ['sparks', ['250,200,72', '232,92,64', '120,180,250', '250,230,160']],
+  'mortal kombat': ['embers', ['232,124,52', '204,72,36', '244,176,84', '250,214,150']],
+  tekken: ['sparks', ['150,110,240', '96,200,240', '240,150,90', '210,190,250']],
+  'final fantasy': ['ps5', ['150,190,250', '200,226,255', '238,214,160', '180,210,248']],
+  'persona 5': ['rings', ['232,56,64', '40,40,48', '250,150,150', '200,44,54']],
+  'yakuza': ['neonrain', ['255,90,150', '70,220,240', '250,210,90', '170,120,255']],
+  'like a dragon': ['neonrain', ['255,90,150', '70,220,240', '250,210,90', '170,120,255']],
+};
+const EFFECT_POOL = [
+  'leaves', 'snow', 'rain', 'petals', 'embers', 'sparks', 'golddust',
+  'fireflies', 'spores', 'stars', 'pixels', 'maple', 'goldleaves', 'dust',
+  'ps3', 'ps4', 'ps5', 'waves2', 'vwaves', 'grid', 'rings', 'beams',
+];
+const DARK_POOL = ['ps3', 'ps4', 'dust', 'rain', 'embers', 'spores', 'rings', 'beams', 'grid', 'vwaves'];
+const EFFECT_PALETTES = [
+  ['120,190,255', '70,140,240', '190,225,255', '90,165,250'],
+  ['250,170,90', '232,120,60', '252,210,150', '240,145,80'],
+  ['140,220,170', '90,190,140', '200,242,214', '116,206,156'],
+  ['248,160,200', '238,110,172', '252,208,230', '244,136,188'],
+  ['184,140,246', '150,100,232', '218,192,252', '168,120,242'],
+  ['96,220,230', '52,190,214', '168,242,248', '76,206,224'],
+  ['240,214,120', '222,182,76', '250,236,180', '232,200,100'],
+  ['160,220,120', '116,196,88', '206,242,176', '140,210,106'],
+  ['250,130,110', '232,92,80', '252,182,164', '242,112,96'],
+  ['170,200,240', '128,168,226', '214,232,252', '150,186,236'],
+];
+
+export function derivedGameEffect(game) {
+  if (!game) return null;
+  const name = normalizeGameName(game.name);
+  if (!name) return null;
+  for (const [title, [effect, effectColors]] of Object.entries(KNOWN_EFFECTS)) {
+    if (name === title || name.startsWith(title + ' ')) {
+      return { effect, effectColors, dark: DARK_TITLES.test(name) };
+    }
+  }
+  // FNV-1a over name + appid: stable per game, spread over the pool.
+  let hash = 0x811c9dc5;
+  const seed = name + '|' + (game.steamAppId || '');
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const dark = DARK_TITLES.test(name);
+  const pool = dark ? DARK_POOL : EFFECT_POOL;
+  return {
+    effect: pool[hash % pool.length],
+    // Dark art keeps graphite tones whatever the shape, so the effect
+    // never brightens a near-black background (Limbo's lesson).
+    effectColors: dark ? GRAPHITE : EFFECT_PALETTES[(hash >>> 8) % EFFECT_PALETTES.length],
+    dark,
+  };
 }
 
 /** The chosen design's id (ps1-ps5, or a game theme). */

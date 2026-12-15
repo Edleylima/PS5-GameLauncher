@@ -327,7 +327,7 @@ test('twenty-one game themes, each with art, light and effect', async () => {
   assert.ok(games.some((a) => a.value === 'game-tlou' && a.effect === 'spores'));
   assert.ok(games.some((a) => a.value === 'game-starfield' && a.effect === 'stars'));
   const horizon = games.find((a) => a.value === 'game-horizon');
-  assert.ok(horizon && horizon.effect === 'petals');
+  assert.ok(horizon && horizon.effect === 'waves2');
   assert.match(horizon.artHigh, /gmedia\.playstation\.com.*wid=3840/);
 });
 
@@ -343,12 +343,34 @@ test('automatic effect follows the selected game (appid, then exact name)', asyn
   assert.equal(gameThemeForGame({ name: 'Grand Theft Auto V' }).effect, 'leaves');
   assert.equal(gameThemeForGame({ name: 'Minecraft' }).effect, 'pixels');
   assert.equal(gameThemeForGame({ name: 'Ghost of Tsushima: Director’s Cut' }).value, 'game-tsushima');
-  assert.equal(gameThemeForGame({ name: 'Horizon Forbidden West Complete Edition' }).effect, 'petals');
+  assert.equal(gameThemeForGame({ name: 'Horizon Forbidden West Complete Edition' }).effect, 'waves2');
   // Unknown games and non-games fall back to the active theme (null here).
   assert.equal(gameThemeForGame({ name: 'Limbo', steamAppId: 48000 }), null);
   assert.equal(gameThemeForGame({ name: 'God of War' }), null);
   assert.equal(gameThemeForGame(null), null);
   assert.equal(normalizeGameName('  Marvel’s Spider-Man:  Remastered '), 'marvel s spider man remastered');
+});
+
+test('unknown games get their own automatic effect, dark ones graphite', async () => {
+  const { APPEARANCES, derivedGameEffect } = await import('../renderer/js/appearance.js');
+  // Limbo's near-black art: graphite waves, never the active theme's petals.
+  const limbo = derivedGameEffect({ name: 'Limbo', steamAppId: 48000 });
+  assert.equal(limbo.effect, 'ps3');
+  assert.equal(limbo.dark, true);
+  const lum = (c) => c.split(',').reduce((a, v) => a + Number(v), 0) / 3;
+  assert.ok(limbo.effectColors.every((c) => lum(c) < 130));
+  assert.equal(derivedGameEffect({ name: 'Wreckfest' }).effect, 'embers');
+  // Stable per game, and spread out: neighbours don't all share one effect.
+  const names = ['Hades', 'Celeste', 'Portal 2', 'Half-Life 2', 'Stardew Valley', 'Terraria', 'Cuphead', 'Doom Eternal', 'Control', 'Inside'];
+  const effects = names.map((name) => derivedGameEffect({ name }).effect);
+  assert.deepEqual(names.map((name) => derivedGameEffect({ name }).effect), effects);
+  assert.ok(new Set(effects).size >= 6, effects.join(','));
+  assert.equal(derivedGameEffect(null), null);
+  assert.equal(derivedGameEffect({ name: '' }), null);
+  // The 21 game themes no longer pile onto a few effects.
+  const counts = {};
+  for (const a of APPEARANCES.filter((x) => x.game)) counts[a.effect] = (counts[a.effect] || 0) + 1;
+  assert.ok(Math.max(...Object.values(counts)) <= 2, JSON.stringify(counts));
 });
 
 test('L1/R1 step through Games, Apps, Media one tab at a time', async () => {
@@ -391,7 +413,7 @@ test('theme icons and background motion defaults', async () => {
   assert.equal(defaults.startupScreen, true);
 });
 
-test('What\'s New keeps 30 big non-indie deals in Steam order', async () => {
+test('What\'s New keeps 60 big non-indie deals in Steam order', async () => {
   const { orderNewsItems, NEWS_LIMIT } = await import('../renderer/js/ui/explore.js');
   const deal = (appid, extra = {}) => ({ appid, name: 'Game ' + appid, tags: [19], review: { count: 50000, percent: 85 }, ...extra });
   const items = [
@@ -400,11 +422,11 @@ test('What\'s New keeps 30 big non-indie deals in Steam order', async () => {
     deal(3, { review: { count: 120, percent: 90 } }), // obscure: out
     deal(4, { review: { count: 90000, percent: 55 } }), // poorly reviewed: out
     deal(1), // duplicate: out
-    ...Array.from({ length: 40 }, (_, i) => deal(100 + i)),
+    ...Array.from({ length: 80 }, (_, i) => deal(100 + i)),
   ];
   const kept = orderNewsItems(items);
-  assert.equal(NEWS_LIMIT, 30);
-  assert.equal(kept.length, 30);
+  assert.equal(NEWS_LIMIT, 60);
+  assert.equal(kept.length, 60);
   assert.deepEqual(kept.slice(0, 3).map((it) => it.appid), [1, 100, 101]);
 });
 
@@ -419,4 +441,26 @@ test('download info line carries %, size, speed and time left', async () => {
   // Parts a source doesn't report are left out, not shown as zeroes.
   assert.equal(infoLine({ status: 'queued', total: 0, done: 0, speed: 0, eta: null }), '');
   assert.equal(infoLine(null), '');
+});
+
+test('quick-menu shortcuts reorder with L1/R1, anchors stay put', async () => {
+  const { applyQuickOrder, quickOrderIds, moveQuickItem } = await import('../renderer/js/ui/quickorder.js');
+  const items = ['home', 'library', 'notifications', 'settings', 'appearance', 'closestores', 'power'].map((id) => ({ id }));
+  // No saved order: canonical. Saved order: movable ones follow it, new ones after.
+  assert.deepEqual(applyQuickOrder(items, []).map((i) => i.id), items.map((i) => i.id));
+  assert.deepEqual(
+    applyQuickOrder(items, ['appearance', 'library']).map((i) => i.id),
+    ['home', 'appearance', 'library', 'notifications', 'settings', 'closestores', 'power']
+  );
+  // Sliding Appearance left twice, then it stops at Home; Power never moves.
+  let cur = items;
+  cur = moveQuickItem(cur, 4, -1);
+  cur = moveQuickItem(cur, 3, -1);
+  cur = moveQuickItem(cur, 2, -1);
+  assert.deepEqual(cur.map((i) => i.id), ['home', 'appearance', 'library', 'notifications', 'settings', 'closestores', 'power']);
+  assert.equal(moveQuickItem(cur, 1, -1), null);
+  assert.equal(moveQuickItem(cur, 0, 1), null);
+  assert.equal(moveQuickItem(cur, 5, 1), null);
+  assert.equal(moveQuickItem(cur, 6, -1), null);
+  assert.deepEqual(quickOrderIds(cur), ['appearance', 'library', 'notifications', 'settings', 'closestores']);
 });
