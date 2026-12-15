@@ -2,7 +2,7 @@
 // the game hub content beneath it.
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
-import { icon } from '../icons.js';
+import { icon, ps5Icon } from '../icons.js';
 import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api, HOME_TABS, adjacentHomeTab } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
@@ -21,7 +21,8 @@ import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
 import { exploreBackground } from '../ps5media.js';
-import { designArt, designBannerOn, gameThemeArt } from '../appearance.js';
+import { designArt, designBannerOn, gameThemeArt, customBackgroundArt } from '../appearance.js';
+import { batterySummary, batteryIcon, modelName, powerLabel } from '../dualsense.js';
 import { storeFeatured, heroOf } from './store.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
@@ -98,11 +99,39 @@ export class HomeView {
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
-      else if (k === 'exploreBackground' || k === 'themeQuality') this.updateHero();
+      else if (k === 'exploreBackground' || k === 'themeQuality' || k === 'customBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
     });
     on('appearance-art', () => this.updateBanner());
+    on('dualsense', () => this.updateBattery());
     this.updateBanner();
+    this.updateBattery();
+  }
+
+  /** The controller battery at the top, beside the profile and the clock. */
+  updateBattery() {
+    const el = this.batteryEl;
+    if (!el) return;
+    const { kind, pad } = batterySummary();
+    if (kind === 'none' || kind === 'unknown') {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const glyph = ps5Icon(batteryIcon(pad)) || icon('gamepad');
+    if (kind === 'level') {
+      const level = typeof pad.battery === 'number' ? `${pad.battery}%` : t(powerLabel(pad));
+      el.innerHTML = `<span class="tb-batt-ic">${glyph}</span><span class="tb-batt-lvl">${level}</span>`;
+      el.title = `${t(modelName(pad))} · ${level} · ${t(powerLabel(pad))}`;
+      el.classList.toggle('low', typeof pad.battery === 'number' && pad.battery <= 15 && pad.power === 'discharging');
+      el.classList.toggle('charging', pad.power === 'charging' || pad.power === 'full');
+    } else {
+      // Connected, but the pad reports no battery (DS4Windows' virtual Xbox
+      // pad, or a wired one): a dash, never an invented percentage.
+      el.innerHTML = `<span class="tb-batt-ic">${glyph}</span><span class="tb-batt-lvl">—</span>`;
+      el.title = t('Controller connected, but its battery is not reported with Xbox emulation.');
+      el.classList.remove('low', 'charging');
+    }
   }
 
   /*
@@ -145,6 +174,11 @@ export class HomeView {
     this.searchBtn = fn('', 'tbSearch', 'Search');
     this.settingsBtn = fn('', 'tbSettings', 'Settings');
     this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: t('Profile') });
+    // The controller's battery beside the profile/clock (updateBattery):
+    // its level when the pad reports one (a DualShock 4 tells the helper
+    // over HID even behind DS4Windows), a dash when a pad is connected but
+    // reports none (Xbox emulation hides it), gone with no pad at all.
+    this.batteryEl = h('div', { class: 'tb-battery', hidden: true });
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
     this.topItems = [...this.tabs, this.searchBtn, this.settingsBtn, this.profileBtn];
     this.topNav = new FocusList(this.topItems);
@@ -161,7 +195,7 @@ export class HomeView {
       'header',
       { class: 'topbar' },
       h('nav', { class: 'tb-tabs' }, ...this.tabs),
-      h('div', { class: 'tb-right' }, this.searchBtn, this.settingsBtn, this.profileBtn, this.clockEl)
+      h('div', { class: 'tb-right' }, this.searchBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl)
     );
 
     this.carousel = h('div', { class: 'carousel' });
@@ -451,8 +485,9 @@ export class HomeView {
     // A game theme's official key art stands behind Home's non-game tiles,
     // like a PS4 theme, with the same Background Motion drift a selected
     // game's hero gets (Edley: the zoom worked on games, not Home).
-    // A selected game's own hero still wins below.
-    const themeArt = gameThemeArt();
+    // A selected game's own hero still wins below. The user's own Home
+    // Background (Appearance) stands in the theme art's place, effect over it.
+    const themeArt = customBackgroundArt() || gameThemeArt();
     if (themeArt && (!it || it.type !== 'game')) {
       heroBg.set(themeArt, { dir });
       return;

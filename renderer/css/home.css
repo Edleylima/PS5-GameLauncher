@@ -150,6 +150,39 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   top: -0.15rem;
 }
 
+/* The controller's battery between the profile and the clock (home.js
+   updateBattery): glyph and level, red when low, green while charging. */
+.tb-battery {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  font-size: 2.9rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-left: 1rem;
+  position: relative;
+  top: -0.1rem;
+}
+.tb-battery[hidden] {
+  display: none;
+}
+.tb-batt-ic {
+  display: grid;
+  place-items: center;
+  font-size: 3.4rem;
+}
+.tb-batt-ic svg {
+  width: 3.6rem;
+  height: 3.6rem;
+}
+.tb-battery.low .tb-batt-lvl {
+  color: #ff6b5e;
+}
+.tb-battery.charging .tb-batt-lvl {
+  color: #7ee2a0;
+}
+
 /* ------------------------------------------------------------------ */
 /* A 30th Anniversary design's band across the top (System › Appearance, */
 /* js/views/home.js updateBanner), placed as the PS5's HomeBanner: from  */
@@ -451,6 +484,18 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   background: linear-gradient(150deg, #3a3f4a, #101216);
 }
 
+.xbox-store-art {
+  background: linear-gradient(150deg, #16a34a, #14532d);
+}
+
+.ubisoft-store-art {
+  background: linear-gradient(150deg, #2563eb, #111827);
+}
+
+.ea-store-art {
+  background: linear-gradient(150deg, #dc2626, #450a0a);
+}
+
 .media-art {
   background: linear-gradient(150deg, #0d9488, #1e3a8a);
 }
@@ -464,6 +509,14 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   width: 0.62em;
   height: 0.62em;
   stroke-width: 1.4;
+}
+
+/* A store's own mark, bigger than the generic glyphs and lifted off its
+   colour; its strokes keep the widths drawn in icons.js. */
+.tile-art.special svg.store-glyph {
+  width: 0.74em;
+  height: 0.74em;
+  filter: drop-shadow(0 0.25rem 0.7rem rgba(0, 0, 0, 0.45));
 }
 
 /* Title beside the selected tile ------------------------------------ */

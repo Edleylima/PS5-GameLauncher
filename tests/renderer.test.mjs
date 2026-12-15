@@ -464,3 +464,47 @@ test('quick-menu shortcuts reorder with L1/R1, anchors stay put', async () => {
   assert.equal(moveQuickItem(cur, 6, -1), null);
   assert.deepEqual(quickOrderIds(cur), ['appearance', 'library', 'notifications', 'settings', 'closestores']);
 });
+
+test('each store tile has its own mark, and This PC ticks every second', async () => {
+  const { icon } = await import('../renderer/js/icons.js');
+  const marks = ['storeSteam', 'storeEpic', 'storeXbox', 'storeUbisoft', 'storeEa'].map((name) => icon(name, 'store-glyph'));
+  // Five different drawings, none of them the generic shopping bag, and
+  // none fallen back to the info icon for a missing name.
+  assert.equal(new Set(marks).size, marks.length);
+  for (const mark of marks) {
+    assert.match(mark, /store-glyph/);
+    assert.notEqual(mark, icon('bag', 'store-glyph'));
+    assert.notEqual(mark, icon('no-such-icon', 'store-glyph'));
+  }
+  const { PC_LIVE_MS } = await import('../renderer/js/ui/explore.js');
+  assert.ok(PC_LIVE_MS <= 1000, PC_LIVE_MS);
+});
+
+test('a custom Home background stands in for the theme art, default when removed', async () => {
+  const { state } = await import('../renderer/js/state.js');
+  const { customBackground, customBackgroundArt } = await import('../renderer/js/appearance.js');
+  state.settings = { appearance: 'game-gta', customBackground: { url: 'app://art/theme-background/abc.jpg', name: 'abc.jpg', source: 'file' } };
+  assert.equal(customBackgroundArt(), 'app://art/theme-background/abc.jpg');
+  assert.equal(customBackground().name, 'abc.jpg');
+  // Back to Default (null), and a malformed saved value, both mean theme art.
+  state.settings.customBackground = null;
+  assert.equal(customBackgroundArt(), null);
+  state.settings.customBackground = { name: 'no url' };
+  assert.equal(customBackground(), null);
+  state.settings = {};
+});
+
+test('controller battery summary never invents a level for Xbox emulation', async () => {
+  const { batterySummary, modelName } = await import('../renderer/js/dualsense.js');
+  // A DualShock 4 read over HID (also behind DS4Windows) reports its level.
+  const ds4 = { model: 'dualshock4', battery: 80, power: 'discharging', connection: 'bluetooth' };
+  assert.equal(modelName(ds4), 'DualShock 4 Wireless Controller');
+  assert.deepEqual(batterySummary([ds4]), { kind: 'level', pad: ds4 });
+  // DS4Windows' virtual Xbox pad alone: connected, no level to show.
+  const virtual = { model: 'xbox', name: 'Xbox 360 Controller', battery: null, power: 'notReported' };
+  assert.deepEqual(batterySummary([virtual]), { kind: 'notReported', pad: virtual });
+  // Both visible: the real pad's level wins over the virtual pad's silence.
+  assert.deepEqual(batterySummary([virtual, ds4]), { kind: 'level', pad: ds4 });
+  assert.deepEqual(batterySummary([]), { kind: 'none', pad: null });
+  assert.equal(batterySummary([{ model: 'dualshock4', battery: null, power: 'unknown' }]).kind, 'unknown');
+});

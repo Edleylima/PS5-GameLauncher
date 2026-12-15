@@ -1175,6 +1175,15 @@ html.font-sst .qm-panel:not(.gamebase) .qp-head {
   color: #fff;
 }
 
+.qp-batt-pct {
+  flex: none;
+  margin-right: 1.2rem;
+  font-size: 2.6rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
 .qp-batt {
   position: relative;
   flex: none;

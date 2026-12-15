@@ -17,16 +17,23 @@ const KINDS = [
   { value: 'logo', label: 'Logos' },
 ];
 
-export async function steamGridDBPicker(game) {
+/**
+ * The artwork picker for a game. With { background: true } the same grid
+ * picks hero art for the theme/Home background instead (ui/themebackground.js):
+ * heroes only, game is just { name } to search by, and it resolves with
+ * { url, name } of the last picture applied (null when none was).
+ */
+export async function steamGridDBPicker(game, { background = false } = {}) {
   const initial = await chooseSteamGridDBGame(game.name);
-  if (!initial) return;
+  if (!initial) return null;
+  const kinds = background ? KINDS.filter(k => k.value === 'hero') : KINDS;
   return new Promise(resolve => {
-    let term = game.name, selected = initial, kind = 'grid';
+    let term = game.name, selected = initial, kind = background ? 'hero' : 'grid';
     let page = 0, items = [], loading = false, exhausted = false, error = '';
-    let generation = 0, busyId = null, editing = false;
+    let generation = 0, busyId = null, editing = false, result = null;
     const applied = new Map();
     let nav = new FocusList([], { onChange: reveal });
-    const tabs = KINDS.map(k => h('button', { class: 'ss-tab', text: t(k.label), onclick: () => switchTab(k.value) }));
+    const tabs = kinds.map(k => h('button', { class: 'ss-tab', text: t(k.label), onclick: () => switchTab(k.value) }));
     const status = h('div', { class: 'ss-status', role: 'status', 'aria-live': 'polite' });
     const grid = h('div', { class: 'ss-grid' });
     const scroller = h('div', { class: 'ss-scroll' }, grid);
@@ -57,11 +64,11 @@ export async function steamGridDBPicker(game) {
       } else if (action === 'x') askSearch();
       else if (action === 'options' && error) load(!items.length);
       else if (action === 'l1' || action === 'r1') {
-        const at = KINDS.findIndex(k => k.value === kind);
-        switchTab(KINDS[(at + (action === 'l1' ? -1 : 1) + KINDS.length) % KINDS.length].value);
+        const at = kinds.findIndex(k => k.value === kind);
+        switchTab(kinds[(at + (action === 'l1' ? -1 : 1) + kinds.length) % kinds.length].value);
       }
       return true;
-    }, { closeDelay: 320, onClose: () => { generation++; resolve(); } });
+    }, { closeDelay: 320, onClose: () => { generation++; resolve(result); } });
     scroller.addEventListener('scroll', () => {
       if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) more();
     });
@@ -79,8 +86,8 @@ export async function steamGridDBPicker(game) {
     }
     function updateStatus() {
       tabs.forEach((b, i) => {
-        b.classList.toggle('active', KINDS[i].value === kind);
-        b.setAttribute('aria-pressed', String(KINDS[i].value === kind));
+        b.classList.toggle('active', kinds[i].value === kind);
+        b.setAttribute('aria-pressed', String(kinds[i].value === kind));
       });
       status.textContent = error || (loading ? t('Loading…') : selected ? selected.name : `${t('Choose a game')} · ${term}`);
       retry.hidden = !error;
@@ -164,9 +171,16 @@ export async function steamGridDBPicker(game) {
           { label: 'Download and Use', icon: 'download', run: async () => {
             busyId = it.id; render(true);
             try {
-              await api.sgdbApply(game.id, chosenKind, it.id);
+              if (background) {
+                const saved = await api.backgroundFromSgdb(it.id);
+                if (!saved || !saved.url) throw new Error('The artwork could not be downloaded. Please try again.');
+                result = { url: saved.url, name: selected.name };
+                pushNotification({ title: 'Background updated', body: selected.name, icon: 'image', silent: false });
+              } else {
+                await api.sgdbApply(game.id, chosenKind, it.id);
+                pushNotification({ title: 'Artwork updated', body: game.name, icon: 'image', gameId: game.id, silent: false });
+              }
               applied.set(chosenKind, it.id);
-              pushNotification({ title: 'Artwork updated', body: game.name, icon: 'image', gameId: game.id, silent: false });
             } catch (e) {
               sfx.error();
               pushNotification({ error: true, title: "Can't download artwork", body: errorText(e), icon: 'info', template: 'A', gameId: game.id });

@@ -44,7 +44,7 @@ export const APPEARANCES = [
   { value: 'game-uncharted', label: 'Uncharted: Legacy of Thieves', light: 19, game: true, art: steamHero(1659420), artHigh: steamHero(1659420, true), steamAppId: 1659420, aliases: ['Uncharted: Legacy of Thieves','Uncharted: Legacy of Thieves Collection'], effect: 'golddust', effectColors: ['232,196,132','216,172,104','244,224,180','204,160,96'] },
   { value: 'game-ac-shadows', label: "Assassin's Creed Shadows", light: 20, game: true, art: steamHero(3159330), artHigh: steamHero(3159330, true), steamAppId: 3159330, aliases: ['Assassin’s Creed Shadows',"Assassin's Creed Shadows"], effect: 'petals', effectColors: ['246,188,204','238,156,184','252,226,234','232,172,196'] },
   { value: 'game-hogwarts', label: 'Hogwarts Legacy', light: 21, game: true, art: steamHero(990080), artHigh: steamHero(990080, true), steamAppId: 990080, aliases: ['Hogwarts Legacy'], effect: 'fireflies', effectColors: ['238,204,128','168,196,232','250,236,196','204,188,232'] },
-  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), steamAppId: 1086940, aliases: ['Baldur’s Gate 3',"Baldur's Gate 3",'BG3'], effect: 'ps5', effectColors: ['176,128,220','148,100,204','216,184,240','220,148,188'] },
+  { value: 'game-bg3', label: "Baldur's Gate 3", light: 22, game: true, art: steamHero(1086940), artHigh: steamHero(1086940, true), steamAppId: 1086940, aliases: ['Baldur’s Gate 3',"Baldur's Gate 3",'BG3'], effect: 'vortex', effectColors: ['176,128,220','148,100,204','216,184,240','220,148,188'] },
   { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), steamAppId: 2050650, aliases: ['Resident Evil 4','Resident Evil 4 Remake'], effect: 'rain', effectColors: ['164,188,204','132,160,180','196,216,228','148,176,196'] },
   { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), steamAppId: 1716740, aliases: ['Starfield'], effect: 'stars', effectColors: ['255,255,255','226,236,248','244,238,224','204,220,240'] },
   { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', steamAppId: 2420110, aliases: ['Horizon Forbidden West','Horizon Forbidden West Complete Edition'], effect: 'waves2', effectColors: ['112,196,188','232,150,96','156,216,208','244,204,152','236,164,172'] },
@@ -122,13 +122,22 @@ const KNOWN_EFFECTS = {
   'persona 5': ['rings', ['232,56,64', '40,40,48', '250,150,150', '200,44,54']],
   'yakuza': ['neonrain', ['255,90,150', '70,220,240', '250,210,90', '170,120,255']],
   'like a dragon': ['neonrain', ['255,90,150', '70,220,240', '250,210,90', '170,120,255']],
+  portal: ['vortex', ['96,200,240', '250,150,64', '170,225,250', '244,180,110']],
+  returnal: ['vortex', ['120,220,210', '90,160,240', '190,248,238', '150,120,240']],
+  celeste: ['aurora', ['120,230,190', '150,140,250', '250,170,200', '170,248,220']],
+  'no man s sky': ['aurora', ['96,230,170', '250,170,110', '120,210,250', '240,140,180']],
+  halo: ['xbeams', ['140,220,160', '110,190,250', '210,248,220', '160,230,190']],
+  destiny: ['fanbeams', ['240,220,190', '140,190,250', '250,240,220', '190,170,240']],
+  hades: ['fanbeams', ['250,180,90', '232,92,64', '252,220,150', '200,120,200']],
+  'mass effect': ['sonar', ['96,200,250', '250,150,80', '180,228,252', '140,180,240']],
 };
 const EFFECT_POOL = [
   'leaves', 'snow', 'rain', 'petals', 'embers', 'sparks', 'golddust',
   'fireflies', 'spores', 'stars', 'pixels', 'maple', 'goldleaves', 'dust',
   'ps3', 'ps4', 'ps5', 'waves2', 'vwaves', 'grid', 'rings', 'beams',
+  'xbeams', 'fanbeams', 'aurora', 'vortex', 'sonar',
 ];
-const DARK_POOL = ['ps3', 'ps4', 'dust', 'rain', 'embers', 'spores', 'rings', 'beams', 'grid', 'vwaves'];
+const DARK_POOL = ['ps3', 'ps4', 'dust', 'rain', 'embers', 'spores', 'rings', 'beams', 'grid', 'vwaves', 'aurora', 'sonar', 'xbeams'];
 const EFFECT_PALETTES = [
   ['120,190,255', '70,140,240', '190,225,255', '90,165,250'],
   ['250,170,90', '232,120,60', '252,210,150', '240,145,80'],
@@ -209,6 +218,23 @@ export function gameThemeArt(id = appearance()) {
   if (!a || !a.art) return null;
   const q = state.settings?.themeQuality || 'high';
   return (q === 'high' || q === 'original') && a.artHigh ? a.artHigh : a.art;
+}
+
+/**
+ * The user's own Home background (System › Appearance › Home Background,
+ * ui/themebackground.js): { url, name, source } or null for the theme's own.
+ * It stands where the theme's art would (Home's first screen and non-game
+ * tiles), with the theme effect still over it; a selected game's own hero
+ * still wins on its tile.
+ */
+export function customBackground() {
+  const c = state.settings && state.settings.customBackground;
+  return c && typeof c.url === 'string' && c.url ? c : null;
+}
+
+export function customBackgroundArt() {
+  const c = customBackground();
+  return c ? c.url : null;
 }
 
 export function designPreview(id = appearance()) {

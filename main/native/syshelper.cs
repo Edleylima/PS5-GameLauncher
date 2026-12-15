@@ -6012,7 +6012,7 @@ namespace PS5GameLauncher
     }
 
     /* ------------------------------------------------------------------ */
-    /* DualSense info (Settings › Accessories, the quick menu's battery)   */
+    /* PlayStation pad info (Settings › Accessories, the battery)          */
     /* ------------------------------------------------------------------ */
 
     /// <summary>
@@ -6020,6 +6020,12 @@ namespace PS5GameLauncher
     /// battery and connection state from its input reports (status bytes 52 and
     /// 53 of the payload), how many reports a second it sends, and its firmware
     /// and MAC address from feature reports 0x20 and 0x09 (read once it connects).
+    /// A DualShock 4 is read the same way for its battery (byte 30 of the USB
+    /// report, 32 of Bluetooth's full report: level 0-10 in the low nibble,
+    /// USB cable in bit 4, as hid-sony reads it) — including behind DS4Windows
+    /// emulating an Xbox pad, whose virtual pad itself reports no battery.
+    /// Only DS4Windows' exclusive mode (HidHide) hides the real pad from us;
+    /// then no level is shown, never an invented one.
     /// </summary>
     static class PadInfo
     {
@@ -6032,6 +6038,7 @@ namespace PS5GameLauncher
             public string Path, Pid;
             public bool Bluetooth;
             public int Battery = -1, Status = -1; // the raw status bytes (-1: not reported yet)
+            public bool DongleGone; // DS4 USB dongle (0ba0) with no pad on it
             public int Count, RateStart = Environment.TickCount, Rate;
             public Dictionary<string, object> Firmware;
             public string Mac;
@@ -6044,10 +6051,11 @@ namespace PS5GameLauncher
         static readonly Dictionary<string, Info> Pads = new Dictionary<string, Info>();
 
         static bool IsDualSense(string pid) { return pid == "0ce6" || pid == "0df2"; }
+        static bool IsDualShock4(string pid) { return pid == "05c4" || pid == "09cc" || pid == "0ba0"; }
 
         public static void OnConnected(string path, string pid, bool bluetooth)
         {
-            if (!IsDualSense(pid)) return;
+            if (!IsDualSense(pid) && !IsDualShock4(pid)) return;
             var p = new Info { Path = path, Pid = pid, Bluetooth = bluetooth };
             lock (Gate) Pads[path] = p;
             new Thread(() =>
@@ -6071,14 +6079,33 @@ namespace PS5GameLauncher
             Info p;
             lock (Gate) Pads.TryGetValue(path, out p);
             if (p == null) return;
-            int o = -1;
-            if (!p.Bluetooth && b[0] == 0x01 && n >= 64) o = 1;
-            else if (p.Bluetooth && b[0] == 0x31 && n >= 65) o = 2;
-            else if (p.Bluetooth && b[0] == 0x01) AskFullReports(p);
-            if (o > 0)
+            if (IsDualShock4(p.Pid))
             {
-                if (b[o + 52] != p.Battery) { p.Battery = b[o + 52]; p.Dirty = true; }
-                if (b[o + 53] != p.Status) { p.Status = b[o + 53]; p.Dirty = true; }
+                // Byte 30 (USB 0x01) / 32 (Bluetooth full 0x11): battery level
+                // and cable state. Bluetooth's short 0x01 report has neither,
+                // until the full report is asked for (AskFullReports).
+                int at = b[0] == 0x11 && n > 32 ? 32 : b[0] == 0x01 && n > 30 ? 30 : -1;
+                if (at > 0)
+                {
+                    if (b[at] != p.Battery) { p.Battery = b[at]; p.Dirty = true; }
+                    // The DS4 USB dongle says in byte 31 bit 2 whether a pad
+                    // is actually on it (always 0 for a pad itself).
+                    var gone = p.Pid == "0ba0" && n > 31 && (b[31] & 0x04) != 0;
+                    if (gone != p.DongleGone) { p.DongleGone = gone; p.Dirty = true; }
+                }
+                else if (p.Bluetooth && b[0] == 0x01) AskFullReports(p);
+            }
+            else
+            {
+                int o = -1;
+                if (!p.Bluetooth && b[0] == 0x01 && n >= 64) o = 1;
+                else if (p.Bluetooth && b[0] == 0x31 && n >= 65) o = 2;
+                else if (p.Bluetooth && b[0] == 0x01) AskFullReports(p);
+                if (o > 0)
+                {
+                    if (b[o + 52] != p.Battery) { p.Battery = b[o + 52]; p.Dirty = true; }
+                    if (b[o + 53] != p.Status) { p.Status = b[o + 53]; p.Dirty = true; }
+                }
             }
             p.Count++;
             var now = Environment.TickCount;
@@ -6101,9 +6128,11 @@ namespace PS5GameLauncher
         }
 
         /// <summary>
-        /// A DualSense on Bluetooth sends short reports (no battery, motion or
-        /// touchpad) until its calibration report (0x05) is read, as Steam and
-        /// games do. Tried a few times, a second apart.
+        /// A PlayStation pad on Bluetooth sends short reports (no battery,
+        /// motion or touchpad) until its Bluetooth calibration report (0x05
+        /// for both DualSense and DualShock 4) is read, as Steam and games
+        /// do. Tried a few times, a second apart. (DS4Windows has usually
+        /// asked already, so a DS4 behind it sends full reports anyway.)
         /// </summary>
         static void AskFullReports(Info p)
         {
@@ -6132,7 +6161,7 @@ namespace PS5GameLauncher
         public static bool SetMuteLed(bool muted)
         {
             List<KeyValuePair<string, bool>> targets;
-            lock (Gate) targets = Pads.Values.Select(p => new KeyValuePair<string, bool>(p.Path, p.Bluetooth)).ToList();
+            lock (Gate) targets = Pads.Values.Where(p => IsDualSense(p.Pid)).Select(p => new KeyValuePair<string, bool>(p.Path, p.Bluetooth)).ToList();
             if (targets.Count == 0) return false;
             var ok = false;
             foreach (var t in targets)
@@ -6159,6 +6188,7 @@ namespace PS5GameLauncher
         /// <summary>Firmware (0x20) and pairing (0x09) reports, the same fields DualSense Client shows.</summary>
         static void ReadFeatures(Info p)
         {
+            if (!IsDualSense(p.Pid)) return; // 0x20/0x09 are the DualSense's reports
             var fw = Feature(p.Path, 0x20);
             if (fw != null)
             {
@@ -6196,18 +6226,32 @@ namespace PS5GameLauncher
             List<Info> all;
             lock (Gate) all = Pads.Values.ToList();
             if (refresh) foreach (var p in all) ReadFeatures(p);
-            return all.Select(p =>
+            return all.Where(p => !p.DongleGone).Select(p =>
             {
                 var d = new Dictionary<string, object>
                 {
                     { "path", p.Path },
-                    { "model", p.Pid == "0df2" ? "edge" : "dualsense" },
+                    { "model", p.Pid == "0df2" ? "edge" : IsDualShock4(p.Pid) ? "dualshock4" : "dualsense" },
                     { "connection", p.Bluetooth ? "bluetooth" : "usb" },
                     { "rate", p.Rate },
                     { "mac", p.Mac },
                     { "firmware", p.Firmware },
                 };
-                if (p.Battery >= 0)
+                if (p.Battery >= 0 && IsDualShock4(p.Pid))
+                {
+                    int level = p.Battery & 0x0F;
+                    bool cable = (p.Battery & 0x10) != 0;
+                    // hid-sony: 0-10 in units of 10%; on cable 11 is full,
+                    // 14 not charging (voltage/temperature), 15 charge error.
+                    int? percent = cable && level == 11 ? 100
+                        : level <= 10 ? Math.Min(level * 10, 100) : (int?)null;
+                    d["battery"] = percent;
+                    d["power"] = cable && level == 11 ? "full"
+                        : cable && level == 15 ? "error"
+                        : level > 10 ? "unknown"
+                        : cable ? "charging" : "discharging";
+                }
+                else if (p.Battery >= 0)
                 {
                     int level = p.Battery & 0x0F, power = p.Battery >> 4;
                     // As DualSense Client reads the level nibble (0-10).
@@ -6231,7 +6275,7 @@ namespace PS5GameLauncher
             }).Concat(XboxPads.List()).ToArray();
         }
 
-        /// <summary>Something changed outside the DualSense reports (an Xbox controller's battery).</summary>
+        /// <summary>Something changed outside the PlayStation reports (an Xbox controller's battery).</summary>
         public static void Changed() { Emit(); }
 
         static void Emit()

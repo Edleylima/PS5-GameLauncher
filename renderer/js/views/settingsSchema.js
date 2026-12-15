@@ -19,6 +19,7 @@ import { LANGUAGES } from '../i18n.js';
 import { activeProfileId, pickProfileImage, updateProfile } from '../profiles.js';
 import { connectedPads } from '../input.js';
 import { refreshDualsense, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
+import { chooseCustomBackground, customBackgroundLabel } from '../ui/themebackground.js';
 import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
 import { browseFiles, addGameFolder, addGameFiles, showFolder } from '../ui/filebrowser.js';
 import { loadEmulators, emulatorItems } from './emulators.js';
@@ -472,22 +473,31 @@ function achievementItems() {
   return items;
 }
 
-/* DualSense info ---------------------------------------------------- */
-// The same details DualSense Client shows on its device page.
+/* PlayStation controller info --------------------------------------- */
+// The same details DualSense Client shows on its device page; a DualShock 4
+// (read over HID, also behind DS4Windows) shows its battery and connection.
 function dualsenseItems() {
   const pads = (state.dualsense || []).filter((p) => p.model !== 'xbox');
-  if (!pads.length) return [{ type: 'info', label: 'No DualSense connected', value: 'Connect it with USB or Bluetooth' }];
+  if (!pads.length)
+    return [
+      { type: 'info', label: 'No PlayStation controller connected', value: 'Connect it with USB or Bluetooth' },
+      { type: 'note', label: 'With DS4Windows emulating an Xbox controller in exclusive mode, the real DualShock 4 is hidden and its battery cannot be read here. Turning exclusive mode off in DS4Windows lets the launcher read the battery from the controller itself.' },
+    ];
   const yes = (v, on, off) => (v === undefined ? 'Unknown' : v ? on : off);
   const items = [];
   pads.forEach((p, i) => {
     const fw = p.firmware || {};
+    const ds4 = p.model === 'dualshock4';
     items.push(
       { type: 'header', label: pads.length > 1 ? `${t(modelName(p))} ${i + 1}` : modelName(p) },
       { type: 'info', label: 'Connection', value: connectionLabel(p) },
-      { type: 'info', label: 'Controller MAC', value: p.mac || 'Unknown' },
+      ...(ds4 ? [] : [{ type: 'info', label: 'Controller MAC', value: p.mac || 'Unknown' }]),
       { type: 'info', label: 'Battery Level', value: batteryText(p) },
       { type: 'info', label: 'Power State', value: p.power ? powerLabel(p) : 'Unknown' },
-      { type: 'info', label: 'Polling Rate', value: p.rate ? `${p.rate} Hz` : 'Measuring…' },
+      { type: 'info', label: 'Polling Rate', value: p.rate ? `${p.rate} Hz` : 'Measuring…' }
+    );
+    if (ds4) return;
+    items.push(
       { type: 'header', label: 'Connection Status' },
       { type: 'info', label: 'Headphones', value: yes(p.headphones, 'Connected', 'Not connected') },
       { type: 'info', label: 'Microphone', value: yes(p.mic, 'Connected', 'Not connected') },
@@ -1196,6 +1206,9 @@ export function buildSchema(router) {
               { type: 'header', label: 'Connected' },
               ...(pads.length ? pads.map((p) => ({ type: 'info', label: p.label, value: p.value })) : [{ type: 'info', label: 'No controllers detected', value: 'Press a button' }]),
               ...(xbox.length ? [{ type: 'header', label: 'Battery Level' }, ...xbox.map((p) => ({ type: 'info', label: modelName(p), value: typeof p.battery === 'number' ? `${batteryText(p)} · ${t(powerLabel(p))}` : t(powerLabel(p)) }))] : []),
+              ...(xbox.some((p) => p.power === 'notReported')
+                ? [{ type: 'note', label: 'A controller connected through Xbox emulation (such as DS4Windows) does not report its battery this way, so no level is shown for it. A DualShock 4 the launcher can see directly shows its real battery under PlayStation Controller.' }]
+                : []),
               {
                 type: 'choice',
                 key: 'prompts',
@@ -1222,7 +1235,7 @@ export function buildSchema(router) {
             ];
           },
         },
-        { label: 'DualSense', items: dualsenseItems, onEnter: () => refreshDualsense() },
+        { label: 'PlayStation Controller', items: dualsenseItems, onEnter: () => refreshDualsense() },
         {
           label: 'Shortcuts',
           items: () => [
@@ -1272,6 +1285,14 @@ export function buildSchema(router) {
               desc: 'Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme with its official key art standing still behind Home. It also changes the background light and the colours. Sound effects stay as set in Sound › Sound Effects.',
             },
             {
+              type: 'action',
+              label: 'Home Background',
+              icon: 'image',
+              value: customBackgroundLabel(),
+              desc: 'Your own picture behind Home’s first screen, in place of the theme’s art, with the theme effect still over it. Pick an image already on this PC, or search a game name on SteamGridDB for its background art. A selected game’s own art still shows on its tile. Back to Default returns to the theme’s background.',
+              run: (el) => chooseCustomBackground(el),
+            },
+            {
               type: 'choice',
               key: 'themeEffect',
               label: 'Theme Effect',
@@ -1301,9 +1322,14 @@ export function buildSchema(router) {
                 { value: 'grid', label: 'Light Grid' },
                 { value: 'rings', label: 'Light Rings' },
                 { value: 'beams', label: 'Light Beams' },
+                { value: 'xbeams', label: 'Crossed Beams' },
+                { value: 'fanbeams', label: 'Beam Fan' },
+                { value: 'aurora', label: 'Aurora Waves' },
+                { value: 'vortex', label: 'Spiral Waves' },
+                { value: 'sonar', label: 'Sonar Waves' },
                 { value: 'off', label: 'Off' },
               ],
-              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. It pauses while a game is running.',
+              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams, aurora, spiral, sonar) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. It pauses while a game is running.',
             },
             {
               type: 'choice',

@@ -28,6 +28,8 @@ import { t, language } from '../i18n.js';
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
 export const NEWS_LIMIT = 60;
+export const PC_LIVE_MS = 1000; // This PC's live numbers, while its card shows
+const PC_FULL_MS = 60000; // the static specs are re-read at most this often
 const INDIE_TAG = 492; // Steam's community "Indie" tag
 const NEWS_MIN_REVIEWS = 5000; // a known game, not an obscure one
 
@@ -107,7 +109,11 @@ export class ExploreHub {
     this.capturesAt = 0;
     this.storageAt = 0;
     this.pc = null;
-    this.pcAt = 0;
+    this.pcAt = 0; // last full read attempted
+    this.pcFullAt = 0; // last full read that landed
+    this.pcLiveAt = 0; // last one-second tick started
+    this.pcLiveBusy = false;
+    this.pcLiveBroken = false; // an older backend without pc:live
     this.pcTimer = 0;
     this.newsItems = []; // Steam deals loaded so far for the What's New carousel
     this.newsItem = null; // the one showing now
@@ -185,9 +191,16 @@ export class ExploreHub {
         this.render();
         this.refocus();
         this.scrollTo(this.current);
+        this.loadPc(); // the PC card may just have been turned back on
       }
     });
     on('device', () => visible() && this.paint('storage'));
+    // This PC's one-second tick pauses asleep / with a game running / with
+    // the window hidden, and picks straight back up when that clears (the
+    // tick itself also checks, so a missed event only delays it a second).
+    on('sleep', (asleep) => (asleep ? clearTimeout(this.pcTimer) : this.loadPc()));
+    on('running', () => (state.running && state.running.size ? clearTimeout(this.pcTimer) : this.loadPc()));
+    document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(this.pcTimer) : this.loadPc()));
   }
 
   /** Pack the visible widgets into 3-row columns, first fit: tall cards
@@ -351,26 +364,125 @@ export class ExploreHub {
     else this.host.openView('settings', { category: 'system', section: 'System Software' });
   }
 
-  /** This PC's specs and use: read now, then every few seconds only while
-   *  Explore is expanded on screen and awake (never while a game runs). */
+  /** This PC: the full specs once (then at most once a minute), and the
+   *  live CPU/GPU/RAM numbers every second while the card is expanded on
+   *  screen and the launcher is awake — paused hidden, asleep or with a
+   *  game running. The tick asks the backend for only the moving numbers
+   *  (pc:live: performance counters + system times + memory status, the
+   *  static specs cached there) and paints them in place. */
   loadPc() {
     if (state.settings.explorePc === false) return;
     const now = Date.now();
-    if (now - this.pcAt < 2500) return;
-    this.pcAt = now;
-    if (api.pcInfo) {
+    if (api.pcInfo && (!this.pc || now - this.pcFullAt > PC_FULL_MS) && now - this.pcAt > 2500) {
+      this.pcAt = now;
       api.pcInfo().then((info) => {
-        if (info) {
-          this.pc = info;
-          this.paint('pc');
-        }
+        if (!info) return;
+        this.pc = info;
+        this.pcFullAt = Date.now();
+        this.paint('pc');
+        // The full read carries fresh live numbers too; the next tick is
+        // a second after it, not on top of it.
+        if (this.pcLiveVisible()) this.schedulePc(PC_LIVE_MS);
       }).catch(() => {});
     }
+    if (this.pc && this.pcLiveVisible()) {
+      // Straight away when the card has just come into view, then on the
+      // one-second beat (repeated loadPc calls don't add extra reads).
+      this.schedulePc(Math.max(0, PC_LIVE_MS - (now - this.pcLiveAt)));
+    }
+  }
+
+  schedulePc(delay) {
     clearTimeout(this.pcTimer);
-    this.pcTimer = setTimeout(() => {
-      const expanded = this.el.isConnected && !state.asleep && !!this.el.closest('.home-view.explore-deep');
-      if (expanded) this.loadPc();
-    }, 3000);
+    this.pcTimer = setTimeout(() => this.tickPc(), delay);
+  }
+
+  /** The card is expanded, on screen, and nothing says pause. */
+  pcLiveVisible() {
+    const w = this.widgets.find((x) => x.id === 'pc');
+    if (!w || !w.shown || !this.el.isConnected || state.asleep || document.hidden) return false;
+    if (state.running && state.running.size) return false;
+    if (!this.el.closest('.home-view.explore-deep') || !this.el.closest('.view.active')) return false;
+    const r = w.el.getBoundingClientRect();
+    return r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+  }
+
+  async tickPc() {
+    if (this.pcLiveBusy || !this.pc || !this.pcLiveVisible()) return;
+    this.pcLiveBusy = true;
+    const started = Date.now();
+    this.pcLiveAt = started;
+    try {
+      let live = null;
+      if (api.pcLive && !this.pcLiveBroken) {
+        live = await api.pcLive().catch(() => null);
+        if (!live) this.pcLiveBroken = true; // older backend: full reads below
+      }
+      if (!live && api.pcInfo) live = await api.pcInfo().catch(() => null);
+      if (live && this.pc) {
+        Object.assign(this.pc, live);
+        if (!this.paintPcLive()) this.paint('pc');
+      }
+    } finally {
+      this.pcLiveBusy = false;
+      // One second from this tick's start, however long the read took.
+      if (this.pcLiveVisible()) this.schedulePc(Math.max(0, PC_LIVE_MS - (Date.now() - started)));
+    }
+  }
+
+  /** The live numbers into the card already on screen — the % labels, the
+   *  bars and the two lines that move (video memory, RAM used/free) — so
+   *  a tick never rebuilds the card. False when the card's shape no
+   *  longer matches the data (a % appeared or vanished), and the caller
+   *  repaints it whole. */
+  paintPcLive() {
+    const w = this.widgets.find((x) => x.id === 'pc');
+    const pc = this.pc;
+    if (!w || !pc || !w.el.querySelector('[data-pc]')) return false;
+    const gb = (n) => {
+      const v = (n || 0) / 1073741824;
+      return v >= 10 ? `${Math.round(v)} GB` : `${v.toFixed(1).replace('.', ',')} GB`;
+    };
+    const row = (key) => w.el.querySelector(`[data-pc="${key}"]`);
+    const setPct = (key, pct) => {
+      const el = row(key);
+      if (!el) return true; // no such row in the specs; live data won't add one
+      const label = el.querySelector('.ex-pc-pct');
+      const bar = el.querySelector('.ex-bar i');
+      if (pct === null) return !label && !bar;
+      if (!label || !bar) return false;
+      const text = `${Math.round(pct)}%`;
+      if (label.textContent !== text) label.textContent = text;
+      bar.style.width = `${Math.max(1, Math.min(100, pct))}%`;
+      return true;
+    };
+    const gpuUsed = pc.gpuVramUsed || 0;
+    const gpuPct = typeof pc.gpuPercent === 'number' ? pc.gpuPercent
+      : pc.gpuVram && gpuUsed ? Math.min(100, (gpuUsed / pc.gpuVram) * 100) : null;
+    const ramUsed = pc.ramTotal ? Math.max(0, pc.ramTotal - (pc.ramFree || 0)) : 0;
+    let ok = setPct('cpu', typeof pc.cpuPercent === 'number' ? pc.cpuPercent : null);
+    ok = setPct('gpu', gpuPct) && ok;
+    ok = setPct('ram', pc.ramTotal ? (ramUsed / pc.ramTotal) * 100 : null) && ok;
+    if (!ok) return false;
+    const vram = w.el.querySelector('[data-pc-sub="vram"]');
+    if (vram && pc.gpuVram) {
+      const text = gpuUsed
+        ? t('{used} of {total} of video memory', { used: gb(gpuUsed), total: gb(pc.gpuVram) })
+        : t('{size} of video memory', { size: gb(pc.gpuVram) });
+      if (vram.textContent !== text) vram.textContent = text;
+    } else if (pc.gpuName && pc.gpuVram) return false;
+    const ram = row('ram');
+    if (ram && pc.ramTotal) {
+      const value = ram.querySelector('.ex-pc-value');
+      const free = ram.querySelector('[data-pc-sub="free"]');
+      if (!value || !free) return false;
+      const usedText = t('{used} of {total}', { used: gb(ramUsed), total: gb(pc.ramTotal) });
+      if (value.textContent !== usedText) value.textContent = usedText;
+      const freeText = t('{size} free', { size: gb(pc.ramFree || 0) });
+      if (free.textContent !== freeText) free.textContent = freeText;
+    }
+    w.el._html = null; // the DOM moved on; the next paint rebuilds whole
+    return true;
   }
 
   paintWelcome() {
@@ -486,7 +598,7 @@ export class ExploreHub {
   buildPad() {
     const ds = state.dualsense.find((p) => typeof p.battery === 'number') || state.dualsense[0] || null;
     const pads = connectedPads();
-    const name = ds ? (ds.model === 'xbox' ? ds.name || 'Controller' : ds.model === 'edge' ? 'DualSense Edge' : 'DualSense') : pads[0] ? pads[0].id.replace(/\s*\(.*\)\s*$/, '') : t('No Controller');
+    const name = ds ? (ds.model === 'xbox' ? ds.name || 'Controller' : ds.model === 'edge' ? 'DualSense Edge' : ds.model === 'dualshock4' ? 'DualShock 4' : 'DualSense') : pads[0] ? pads[0].id.replace(/\s*\(.*\)\s*$/, '') : t('No Controller');
     const level = ds && typeof ds.battery === 'number' ? clamp(ds.battery, 0, 100) : null;
     const lit = level === null ? (ds || pads.length ? 100 : 0) : level;
     const charging = ds && (ds.power === 'charging' || ds.power === 'full');
@@ -495,7 +607,7 @@ export class ExploreHub {
         <span class="ex-ring-in"><small>1</small>${icon('gamepad')}</span>
       </span>
       <span class="ex-pad-text"><span class="ex-pad-name">${escapeHtml(name)}</span>
-        ${level !== null ? `<span class="ex-batt${level <= 15 && !charging ? ' low' : ''}${charging ? ' charging' : ''}"><i style="width:${level}%"></i></span><span class="ex-batt-pct">${level}%</span>` : `<span class="ex-dim">${escapeHtml(t(ds || pads.length ? 'Connected' : 'Connect a controller to play'))}</span>`}
+        ${level !== null ? `<span class="ex-batt${level <= 15 && !charging ? ' low' : ''}${charging ? ' charging' : ''}"><i style="width:${level}%"></i></span><span class="ex-batt-pct">${level}%</span>` : `<span class="ex-dim">${escapeHtml(t(ds && ds.power === 'notReported' ? 'Connected · battery not reported with Xbox emulation' : ds || pads.length ? 'Connected' : 'Connect a controller to play'))}</span>`}
       </span>`;
   }
 
@@ -725,8 +837,9 @@ export class ExploreHub {
         pc.cpuCacheL3 ? `L3 ${mb(pc.cpuCacheL3)}` : '',
       ]);
       rows.push({
+        key: 'cpu',
         label: t('Processor'), value: cleanCpu(pc.cpuName),
-        subs: [join([cores, ghz]), join([cache ? t('Cache {size}', { size: cache }) : '', clean(pc.cpuArch)])],
+        subs: [{ text: join([cores, ghz]) }, { text: join([cache ? t('Cache {size}', { size: cache }) : '', clean(pc.cpuArch)]) }],
         pct: typeof pc.cpuPercent === 'number' ? pc.cpuPercent : null,
         pctLabel: typeof pc.cpuPercent === 'number' ? `${Math.round(pc.cpuPercent)}%` : '',
       });
@@ -734,10 +847,11 @@ export class ExploreHub {
     if (pc.gpuName) {
       const used = pc.gpuVramUsed || 0;
       rows.push({
+        key: 'gpu',
         label: t('Graphics card'), value: clean(pc.gpuName),
         subs: [
-          pc.gpuVram ? (used ? t('{used} of {total} of video memory', { used: gb(used), total: gb(pc.gpuVram) }) : t('{size} of video memory', { size: gb(pc.gpuVram) })) : '',
-          join([pc.gpuDriver ? t('Driver {v}', { v: clean(pc.gpuDriver) }) : '', pc.gpuShared ? t('{size} shared', { size: gb(pc.gpuShared) }) : '']),
+          { sub: 'vram', text: pc.gpuVram ? (used ? t('{used} of {total} of video memory', { used: gb(used), total: gb(pc.gpuVram) }) : t('{size} of video memory', { size: gb(pc.gpuVram) })) : '' },
+          { text: join([pc.gpuDriver ? t('Driver {v}', { v: clean(pc.gpuDriver) }) : '', pc.gpuShared ? t('{size} shared', { size: gb(pc.gpuShared) }) : '']) },
         ],
         // The card's % is the GPU's load (its 3D engines), like Task
         // Manager; only when Windows won't say does it fall back to the
@@ -756,11 +870,12 @@ export class ExploreHub {
           : t('{n} sticks', { n: pc.ramSticks }))
         : '';
       rows.push({
+        key: 'ram',
         label: t('Memory'),
         value: t('{used} of {total}', { used: gb(used), total: gb(pc.ramTotal) }),
         subs: [
-          join([clean(pc.ramType), pc.ramSpeed ? `${pc.ramSpeed} MHz` : '', sticks]),
-          t('{size} free', { size: gb(pc.ramFree || 0) }),
+          { text: join([clean(pc.ramType), pc.ramSpeed ? `${pc.ramSpeed} MHz` : '', sticks]) },
+          { sub: 'free', text: t('{size} free', { size: gb(pc.ramFree || 0) }) },
         ],
         pct: (used / pc.ramTotal) * 100,
         pctLabel: `${Math.round((used / pc.ramTotal) * 100)}%`,
@@ -777,15 +892,16 @@ export class ExploreHub {
         ? `${pc.displayW}×${pc.displayH}${pc.displayHz ? ` · ${pc.displayHz} Hz` : ''}`
         : '';
       rows.push({
+        key: 'os',
         label: t('System'), value: clean(pc.osName),
-        subs: [join([clean(pc.osVersion), clean(pc.board)]), join([screen, uptime])],
+        subs: [{ text: join([clean(pc.osVersion), clean(pc.board)]) }, { text: join([screen, uptime]) }],
         pct: null, pctLabel: '',
       });
     }
-    return `${head}<span class="ex-pc-rows">${rows.map((r) => `<span class="ex-pc-row">
-        <span class="ex-pc-label">${escapeHtml(r.label)}${r.pctLabel ? `<b>${escapeHtml(r.pctLabel)}</b>` : ''}</span>
+    return `${head}<span class="ex-pc-rows">${rows.map((r) => `<span class="ex-pc-row" data-pc="${r.key}">
+        <span class="ex-pc-label">${escapeHtml(r.label)}${r.pctLabel ? `<b class="ex-pc-pct">${escapeHtml(r.pctLabel)}</b>` : ''}</span>
         <span class="ex-pc-value">${escapeHtml(r.value)}</span>
-        ${r.subs.filter(Boolean).map((sub) => `<span class="ex-pc-sub">${escapeHtml(sub)}</span>`).join('')}
+        ${r.subs.filter((sub) => sub.text).map((sub) => `<span class="ex-pc-sub"${sub.sub ? ` data-pc-sub="${sub.sub}"` : ''}>${escapeHtml(sub.text)}</span>`).join('')}
         ${r.pct !== null ? `<span class="ex-bar"><i style="width:${Math.max(1, Math.min(100, r.pct))}%"></i></span>` : ''}
       </span>`).join('')}</span>`;
   }
@@ -806,6 +922,7 @@ export class ExploreHub {
 
   set(i, how = '') {
     this.loadNews(); // focus in the widgets means Explore is expanded
+    this.loadPc(); // and This PC's live numbers start ticking
     i = clamp(i, 0, this.widgets.length - 1);
     if (!this.widgets[i].shown) i = this.widgets.findIndex((w) => w.shown);
     this.index = Math.max(0, i);
@@ -840,6 +957,7 @@ export class ExploreHub {
       this.index = this.widgets.indexOf(best);
       this.refocus();
       this.scrollTo(best);
+      this.loadPc(); // This PC may have scrolled back into view
       return true;
     }
     const cands = this.widgets.filter((w) => w.shown && overlapCols(w, cur) && (dir === 'down' ? w.row >= cur.row + cur.rs : w.row + w.rs <= cur.row));

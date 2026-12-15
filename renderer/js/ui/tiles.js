@@ -147,11 +147,18 @@ export function specialArt(kind) {
   if (kind === 'explore') {
     return h('div', { class: 'tile-art special explore-art', html: icon('explore') });
   }
-  if (kind === 'store') {
-    return h('div', { class: 'tile-art special store-art', html: icon('bag') });
-  }
-  if (kind === 'epicstore') {
-    return h('div', { class: 'tile-art special epic-store-art', html: icon('bag') });
+  // Each store tile its own drawing on its own colour (icons.js), so Steam
+  // and Epic no longer share the generic shopping bag.
+  const stores = {
+    store: ['store-art', 'storeSteam'],
+    epicstore: ['epic-store-art', 'storeEpic'],
+    xboxstore: ['xbox-store-art', 'storeXbox'],
+    ubisoftstore: ['ubisoft-store-art', 'storeUbisoft'],
+    eastore: ['ea-store-art', 'storeEa'],
+  };
+  if (stores[kind]) {
+    const [cls, glyph] = stores[kind];
+    return h('div', { class: `tile-art special ${cls}`, html: icon(glyph, 'store-glyph') });
   }
   if (kind === 'media') {
     return h('div', { class: 'tile-art special media-art', html: icon('music') });

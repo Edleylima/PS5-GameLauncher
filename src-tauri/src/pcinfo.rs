@@ -1,9 +1,11 @@
 //! "This PC" card on Home's Explore: CPU, GPU, RAM and Windows, read
 //! straight from Windows (registry + DXGI + SMBIOS + a few kernel32 calls).
-//! The renderer asks only while Explore is expanded, a few seconds apart,
-//! so this stays a handful of cheap reads; the static parts (names, core
-//! counts, totals, driver, board) are cached after the first call. Anything
-//! Windows won't say is simply left out of the card.
+//! The static parts (names, core counts, totals, driver, board) are cached
+//! after the first call; while Explore is expanded the renderer asks
+//! `live()` every second for just the moving numbers (CPU/GPU/RAM use),
+//! which is only the already-open performance counters, the system times
+//! and the memory status — no registry, DXGI or SMBIOS reads per tick.
+//! Anything Windows won't say is simply left out of the card.
 
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
@@ -23,6 +25,7 @@ struct Specs {
     cpu_cache_l2: u64,
     cpu_cache_l3: u64,
     gpu_name: String,
+    gpu_luid: String,
     gpu_vram: u64,
     gpu_shared: u64,
     gpu_driver: String,
@@ -304,7 +307,7 @@ fn specs() -> Specs {
                 .map(|n| n.get() as u32)
                 .unwrap_or(0);
             let (cpu_cores, cpu_cache_l2, cpu_cache_l3) = cpu_topology();
-            let (gpu_name, gpu_vram, gpu_shared, _, _) = gpu();
+            let (gpu_name, gpu_vram, gpu_shared, _, gpu_luid) = gpu();
             let gpu_driver = gpu_driver(&gpu_name);
             let (ram_type, ram_speed, ram_sticks, ram_slots) = ram_sticks();
             // ProductName still says "Windows 10" on Windows 11; the build
@@ -339,6 +342,7 @@ fn specs() -> Specs {
                 cpu_cache_l2,
                 cpu_cache_l3,
                 gpu_name,
+                gpu_luid,
                 gpu_vram,
                 gpu_shared,
                 gpu_driver,
@@ -396,7 +400,7 @@ fn cpu_percent() -> Option<f64> {
 /// Manager uses): the busiest 3D engine of the chosen adapter, summed over
 /// processes, plus dedicated VRAM in use from "GPU Adapter Memory" (DXGI's
 /// CurrentUsage reads 0 on some drivers, the RX 580's included). The query
-/// stays open between calls — the card asks every few seconds while Explore
+/// stays open between calls — the card asks every second while Explore
 /// is expanded — and the first call primes it with a short interval so the
 /// percentage shows straight away. (None, 0) when Windows won't say.
 fn gpu_usage(luid: &str) -> (Option<f64>, u64) {
@@ -527,11 +531,29 @@ fn display() -> (u32, u32, u32) {
     }
 }
 
+/// Only the numbers that move, for the card's one-second tick while
+/// Explore is expanded: CPU and GPU load, video memory in use and RAM
+/// free. The static specs come from the cache (the first call fills it),
+/// so a tick is the performance counters, GetSystemTimes and
+/// GlobalMemoryStatusEx and nothing heavier.
+pub fn live() -> Value {
+    let s = specs();
+    let (ram_total, ram_free) = memory();
+    let (gpu_percent, gpu_vram_used) = gpu_usage(&s.gpu_luid);
+    json!({
+        "cpuPercent": cpu_percent(),
+        "gpuPercent": gpu_percent,
+        "gpuVramUsed": gpu_vram_used,
+        "ramTotal": ram_total,
+        "ramFree": ram_free,
+    })
+}
+
 pub fn info() -> Value {
     let s = specs();
     let (ram_total, ram_free) = memory();
-    let (_, _, _, dxgi_vram_used, gpu_luid) = gpu();
-    let (gpu_percent, pdh_vram_used) = gpu_usage(&gpu_luid);
+    let (_, _, _, dxgi_vram_used, _) = gpu();
+    let (gpu_percent, pdh_vram_used) = gpu_usage(&s.gpu_luid);
     let gpu_vram_used = if dxgi_vram_used > 0 { dxgi_vram_used } else { pdh_vram_used };
     let (display_w, display_h, display_hz) = display();
     let uptime_secs = unsafe {

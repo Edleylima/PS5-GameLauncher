@@ -66,6 +66,20 @@ const P = {
   power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/>',
   display: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   bag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>',
+  // Home's store tiles: one original drawing per store (not the official
+  // logos), each recalling the store's mark so the tiles tell apart at a
+  // glance. Steam: a piston arm with two joints in a ring. Epic: a shield
+  // with a bold E. Xbox: a sphere with a curved X. Ubisoft: a spiral.
+  // EA: the two letters.
+  storeSteam:
+    '<circle cx="12" cy="12" r="9.3" stroke-width="1.8"/><circle cx="15.4" cy="8.6" r="3.6" stroke-width="2.1"/><circle cx="15.4" cy="8.6" r="1.25" fill="currentColor" stroke="none"/><path d="M12.9 11.1 9.6 13.9" stroke-width="2.7"/><circle cx="7.4" cy="16.2" r="2.9" stroke-width="2.1"/><circle cx="7.4" cy="16.2" r="0.95" fill="currentColor" stroke="none"/><path d="M2.9 13.2 5 14.9" stroke-width="2.4"/>',
+  storeEpic:
+    '<path d="M12 2.6 19.6 5v6.1c0 4.9-3.1 8.3-7.6 10.3C7.5 19.4 4.4 16 4.4 11.1V5z" stroke-width="2"/><path d="M15.3 7.6H9.2v8.8h6.1M9.2 12h5" stroke-width="2.4"/>',
+  storeXbox:
+    '<circle cx="12" cy="12" r="9.3" stroke-width="1.9"/><path d="M7.2 6.2c2.8 3.4 6.8 8.2 9.6 11.6M16.8 6.2c-2.8 3.4-6.8 8.2-9.6 11.6" stroke-width="2.5"/>',
+  storeUbisoft:
+    '<path d="M12 10.9L12.8 10.8L13.6 11.3L14 12.4L13.7 13.7L12.5 14.6L10.9 14.8L9.2 13.8L8.4 12L8.7 9.8L10.4 8.1L12.9 7.5L15.5 8.5L17.1 11L17.1 14.1L15.3 16.9L12 18.2L8.4 17.4L5.7 14.6L5 10.6L6.7 6.7L10.5 4.4L15.1 4.5L19 7.3L20.7 12" stroke-width="2.2"/>',
+  storeEa: '<path d="M8.6 5.8H3.8v12.4h4.8M3.8 12h4.2M11.2 18.2 15.6 5.8l4.4 12.4M13 13.9h5.2" stroke-width="2.4"/>',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   play: '<path d="M7 4.5v15a.8.8 0 0 0 1.2.7l12-7.5a.8.8 0 0 0 0-1.4l-12-7.5A.8.8 0 0 0 7 4.5z" fill="currentColor" stroke="none"/>',
   more: '<circle cx="5" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.8" fill="currentColor" stroke="none"/>',

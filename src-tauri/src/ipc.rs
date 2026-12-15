@@ -398,6 +398,36 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "sgdb:search" => sgdb::search(setting(&app, "sgdbKey").as_str().unwrap_or(""), &s_or_empty(&arg(&args, 0))).await,
         "sgdb:list" => sgdb::list(setting(&app, "sgdbKey").as_str().unwrap_or(""), &arg(&args, 0), &arg_str(&args, 1), &arg(&args, 2)).await,
         "sgdb:apply" => library::set_steamgriddb_art(&app, &arg_str(&args, 0), &arg_str(&args, 1), &arg(&args, 2)).await,
+        // The user's own Home background (Appearance): copied/downloaded into
+        // artwork/theme-background under a fresh name (never a stale cached
+        // picture); the renderer keeps { url, name, source } in settings.
+        "background:fromFile" => {
+            let src = arg_str(&args, 0);
+            if !IMAGE.is_match(&src) || files::kind(&src) != Some("file") {
+                return Ok(Value::Null);
+            }
+            let dir = l.dirs.art.join("theme-background");
+            tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+            let name = format!("{}{}", radix36(now_ms() as u64), crate::util::extname(&src));
+            tokio::fs::copy(&src, dir.join(&name)).await.map_err(|e| e.to_string())?;
+            Ok(json!({ "url": format!("app://art/theme-background/{name}"), "name": crate::util::basename(&src) }))
+        }
+        "background:fromSgdb" => {
+            let url = sgdb::artwork(setting(&app, "sgdbKey").as_str().unwrap_or(""), "hero", &arg(&args, 0)).await?;
+            let dir = l.dirs.art.join("theme-background");
+            tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+            let Some(name) = metadata::download(&[url], &dir.join(format!("sgdb-{}", now_ms()))).await else {
+                return Err("The artwork could not be downloaded. Please try again.".into());
+            };
+            Ok(json!({ "url": format!("app://art/theme-background/{name}") }))
+        }
+        "background:remove" => {
+            static BG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^app://art/theme-background/([\w.-]+)$").unwrap());
+            if let Some(c) = BG.captures(&s_or_empty(&arg(&args, 0))) {
+                let _ = tokio::fs::remove_file(l.dirs.art.join("theme-background").join(&c[1])).await;
+            }
+            Ok(Value::Null)
+        }
         "game:customArt" => {
             let (id, kind, file) = (arg_str(&args, 0), arg_str(&args, 1), arg_str(&args, 2));
             if !IMAGE.is_match(&file) || files::kind(&file) != Some("file") {
@@ -1085,6 +1115,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
         "storage:info" => Ok(storage::info(&app).await),
         "pc:info" => Ok(crate::pcinfo::info()),
+        // The This PC card's one-second tick: only CPU/GPU/RAM use (pcinfo::live).
+        "pc:live" => Ok(crate::pcinfo::live()),
         "storage:delete" => {
             let ids = match arg(&args, 0) {
                 Value::Array(a) => a,

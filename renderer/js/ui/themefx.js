@@ -36,9 +36,12 @@ function theme() {
 }
 
 // Console-signature effects: the classic PS3/PS4/PS5 ones plus the newer
-// double/vertical waves, light grid, rings and beams. Picked by hand they
-// still follow the selected game's palette, like the classics always did.
-const CONSOLE = ['ps3', 'ps4', 'ps5', 'waves2', 'vwaves', 'grid', 'rings', 'beams'];
+// double/vertical waves, light grid, rings and beams, and the beams/waves
+// family after them (crossed beams, beam fan, aurora, spiral, sonar).
+// Picked by hand they still follow the selected game's palette, like the
+// classics always did.
+const CONSOLE = ['ps3', 'ps4', 'ps5', 'waves2', 'vwaves', 'grid', 'rings', 'beams',
+  'xbeams', 'fanbeams', 'aurora', 'vortex', 'sonar'];
 
 function effectTheme() {
   const t = theme();
@@ -87,6 +90,11 @@ const CLASSIC = {
   grid: ['80,220,230', '255,90,200', '140,240,248', '200,120,250'],
   rings: ['160,210,255', '110,175,250', '215,238,255', '185,225,252'],
   beams: ['200,225,255', '150,195,250', '240,248,255', '175,212,252'],
+  xbeams: ['170,150,250', '120,170,250', '215,200,252', '150,130,240'],
+  fanbeams: ['250,214,140', '160,200,250', '252,236,196', '200,225,255'],
+  aurora: ['96,230,170', '64,200,220', '150,120,250', '140,242,200'],
+  vortex: ['190,130,250', '120,160,250', '240,170,220', '160,110,240'],
+  sonar: ['80,230,210', '96,200,250', '170,248,232', '64,190,200'],
 };
 
 // "Effect Colour" in Settings: shades of one chosen colour over any
@@ -375,6 +383,233 @@ function drawBeams(t, dt, now) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
+// Crossed beams: two beam families sweeping against each other, crossing
+// in a slow X over the art — Light Beams with a second, mirrored stage.
+function drawCrossedBeams(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [angle, phase, dir] of [[-0.42, 0, 1], [0.42, 0.37, -1]]) {
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(angle);
+    const span = w * 1.7;
+    for (let i = 0; i < 4; i++) {
+      const u = ((((t * 0.014 * dir) + phase + i / 4) % 1.25) + 1.25) % 1.25 - 0.125;
+      const x = (u - 0.5) * span;
+      const bw = w * (0.04 + (i % 3) * 0.03);
+      const c = colors[(i + (dir < 0 ? 2 : 0)) % colors.length];
+      const beam = ctx.createLinearGradient(x - bw, 0, x + bw, 0);
+      beam.addColorStop(0, `rgba(${c},0)`);
+      beam.addColorStop(0.5, `rgba(${c},${0.145 * fade})`);
+      beam.addColorStop(1, `rgba(${c},0)`);
+      ctx.fillStyle = beam;
+      ctx.fillRect(x - bw, -h, bw * 2, h * 2);
+    }
+    ctx.restore();
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Beam fan: shafts of light fanning out of the bottom-left corner, each
+// swaying at its own pace like searchlights over a console dashboard.
+function drawBeamFan(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const ox = -w * 0.04;
+  const oy = h * 1.04;
+  const reach = Math.hypot(w, h) * 1.15;
+  ctx.globalCompositeOperation = 'lighter';
+  const core = ctx.createRadialGradient(ox, oy, 0, ox, oy, h * 0.55);
+  core.addColorStop(0, `rgba(${colors[0]},${0.20 * fade})`);
+  core.addColorStop(1, `rgba(${colors[0]},0)`);
+  ctx.fillStyle = core;
+  ctx.fillRect(0, h * 0.45, w * 0.6, h * 0.55);
+  for (let i = 0; i < 7; i++) {
+    const sway = Math.sin(t * (0.10 + i * 0.017) + i * 1.3) * 0.045;
+    const a = -1.42 + i * 0.185 + sway; // from near-vertical to shallow
+    const half = 0.030 + (i % 3) * 0.012;
+    const c = colors[i % colors.length];
+    const beam = ctx.createRadialGradient(ox, oy, 0, ox, oy, reach);
+    beam.addColorStop(0, `rgba(${c},${0.16 * fade})`);
+    beam.addColorStop(0.55, `rgba(${c},${0.07 * fade})`);
+    beam.addColorStop(1, `rgba(${c},0)`);
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.arc(ox, oy, reach, a - half, a + half);
+    ctx.closePath();
+    ctx.fillStyle = beam;
+    ctx.fill();
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Aurora: wavy curtains of light hanging from the top of the screen,
+// their lower edge rippling and vertical streaks shimmering through them,
+// like a dynamic theme's northern lights.
+function drawAurora(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  ctx.globalCompositeOperation = 'lighter';
+  const topY = (u, band) => h * (0.02 + band * 0.075)
+    + Math.sin(u * 4.2 + t * (0.14 + band * 0.04) + band * 1.6) * h * 0.035
+    + Math.sin(u * 9.0 - t * 0.09 + band) * h * 0.014;
+  const depth = (u, band) => h * (0.30 - band * 0.045)
+    * (0.72 + 0.28 * Math.sin(u * 5.5 - t * 0.11 + band * 2.2));
+  for (let band = 2; band >= 0; band--) {
+    const c = colors[band % colors.length];
+    const curtain = ctx.createLinearGradient(0, 0, 0, h * 0.52);
+    curtain.addColorStop(0, `rgba(${c},${0.05 * fade})`);
+    curtain.addColorStop(0.35, `rgba(${c},${0.15 * fade})`);
+    curtain.addColorStop(1, `rgba(${c},0)`);
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 10) {
+      const y = topY(x / w, band);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    for (let x = w; x >= 0; x -= 10) ctx.lineTo(x, topY(x / w, band) + depth(x / w, band));
+    ctx.closePath();
+    ctx.fillStyle = curtain;
+    ctx.fill();
+    // Bright rippling lower edge, the aurora's signature line.
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 10) {
+      const y = topY(x / w, band) + depth(x / w, band);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = `rgba(${c},${0.30 * fade})`;
+    ctx.lineWidth = Math.max(1.2, h * 0.003);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  // Vertical streaks shimmering down through the front curtain.
+  ctx.lineCap = 'round';
+  for (let x = 6; x < w; x += Math.max(12, w / 110)) {
+    const u = x / w;
+    const shimmer = 0.5 + 0.5 * Math.sin(u * 46 - t * 1.7 + Math.sin(u * 7 + t * 0.3) * 2.4);
+    const c = colors[Math.floor(u * 9) % colors.length];
+    ctx.beginPath();
+    ctx.moveTo(x, topY(u, 0));
+    ctx.lineTo(x, topY(u, 0) + depth(u, 0) * (0.55 + shimmer * 0.45));
+    ctx.strokeStyle = `rgba(${c},${0.10 * shimmer * fade})`;
+    ctx.lineWidth = Math.max(1, w * 0.0022);
+    ctx.stroke();
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Spiral waves: three glowing arms turning slowly out of a bright core,
+// like a galaxy/vortex dynamic theme, flattened a little to sit on the art.
+function drawVortex(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const cx = w * 0.66;
+  const cy = h * 0.44;
+  ctx.globalCompositeOperation = 'lighter';
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, h * 0.34);
+  core.addColorStop(0, `rgba(${colors[0]},${0.18 * fade})`);
+  core.addColorStop(1, `rgba(${colors[0]},0)`);
+  ctx.fillStyle = core;
+  ctx.fillRect(cx - h * 0.34, cy - h * 0.34, h * 0.68, h * 0.68);
+  ctx.lineCap = 'round';
+  for (let arm = 0; arm < 3; arm++) {
+    const c = colors[arm % colors.length];
+    const path = () => {
+      ctx.beginPath();
+      for (let th = 0; th <= Math.PI * 4.4; th += 0.14) {
+        const r = 10 + th * h * 0.052;
+        const a = th + arm * (Math.PI * 2 / 3) + t * 0.07;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r * 0.62;
+        if (th === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+    };
+    for (const [width, alpha] of [[h * 0.030, 0.045], [h * 0.012, 0.11], [Math.max(1.2, h * 0.0032), 0.42]]) {
+      path();
+      ctx.strokeStyle = `rgba(${c},${alpha * fade})`;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Sonar waves: full circles pinging out of a point low on the art, with a
+// rotating sweep and blips that flare as it passes — a radar dashboard.
+function drawSonar(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const cx = w * 0.72;
+  const cy = h * 0.80;
+  ctx.globalCompositeOperation = 'lighter';
+  const rings = 5;
+  for (let i = 0; i < rings; i++) {
+    const u = ((t * 0.055) + i / rings) % 1;
+    const r = (0.04 + u * 0.78) * w;
+    const c = colors[i % colors.length];
+    const alpha = Math.sin(u * Math.PI) * 0.42 * fade;
+    for (const [width, a] of [[h * 0.014, alpha * 0.25], [Math.max(1.2, h * 0.003), alpha]]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${c},${a})`;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+  // The sweep: a soft wedge with a bright leading edge, turning slowly.
+  const sweep = t * 0.32;
+  const reach = w * 0.82;
+  const wedge = ctx.createRadialGradient(cx, cy, 0, cx, cy, reach);
+  wedge.addColorStop(0, `rgba(${colors[0]},${0.13 * fade})`);
+  wedge.addColorStop(1, `rgba(${colors[0]},0)`);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, reach, sweep - 0.55, sweep);
+  ctx.closePath();
+  ctx.fillStyle = wedge;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(sweep) * reach, cy + Math.sin(sweep) * reach);
+  ctx.strokeStyle = `rgba(${colors[0]},${0.35 * fade})`;
+  ctx.lineWidth = Math.max(1.2, h * 0.003);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  // Blips flare when the sweep crosses them, then fade until the next pass.
+  const blips = [[0.30, -2.4], [0.52, -1.5], [0.40, -0.6], [0.66, -2.9], [0.24, 2.6], [0.58, 1.9]];
+  blips.forEach(([dist, ang], i) => {
+    let behind = (sweep - ang) % (Math.PI * 2);
+    if (behind < 0) behind += Math.PI * 2;
+    const flare = Math.max(0, 1 - behind / 2.2);
+    if (flare <= 0.02) return;
+    const x = cx + Math.cos(ang) * dist * w;
+    const y = cy + Math.sin(ang) * dist * w;
+    const c = colors[(i + 1) % colors.length];
+    const glow = h * 0.022 * (0.6 + flare);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, glow);
+    g.addColorStop(0, `rgba(${c},${0.8 * flare * fade})`);
+    g.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, glow, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  drawMotes(t, dt, now);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
 function drawParticles(t, dt, now) {
   const w = canvas.width;
   const h = canvas.height;
@@ -622,6 +857,11 @@ function frame(now) {
   else if (kind === 'grid') drawGrid(t, dt, now);
   else if (kind === 'rings') drawRings(t, dt, now);
   else if (kind === 'beams') drawBeams(t, dt, now);
+  else if (kind === 'xbeams') drawCrossedBeams(t, dt, now);
+  else if (kind === 'fanbeams') drawBeamFan(t, dt, now);
+  else if (kind === 'aurora') drawAurora(t, dt, now);
+  else if (kind === 'vortex') drawVortex(t, dt, now);
+  else if (kind === 'sonar') drawSonar(t, dt, now);
   else drawParticles(t, dt, now);
   timer = setTimeout(() => {
     timer = 0;

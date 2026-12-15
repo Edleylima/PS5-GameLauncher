@@ -19,6 +19,7 @@
   "background": "animated",
   "heroMotion": true,
   "exploreBackground": "",
+  "customBackground": null,
   "showClock": true,
   "clock24": false,
   "uiSounds": true,

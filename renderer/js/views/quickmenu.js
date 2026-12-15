@@ -127,17 +127,19 @@ const SOLID = {
 };
 const solid = (name) => SOLID[name] || name;
 
-/** A DualSense's battery as the PS5 draws it (dualsense.js batteryIcon). */
+/** A controller's battery as the PS5 draws it (dualsense.js batteryIcon), with its level. */
 function batteryHtml(p) {
-  // (A pad that doesn't report one: no battery icon at all.)
+  // (A pad that doesn't report one: no battery icon at all; the row's
+  // sub-line says why instead of inventing a level.)
   if (p.power === 'notReported') return '';
   const n = typeof p.battery === 'number' && p.battery >= 0 && p.battery <= 100 ? p.battery : null;
   const tip = escapeHtml(n === null ? t(powerLabel(p)) : `${n}% · ${t(powerLabel(p))}`);
+  const pct = n === null ? '' : `<span class="qp-batt-pct">${n}%</span>`;
   const ps = ps5Icon(batteryIcon(p));
-  if (ps) return `<span class="qp-batt-ic" title="${tip}">${ps}</span>`;
+  if (ps) return `${pct}<span class="qp-batt-ic" title="${tip}">${ps}</span>`;
   if (n === null && p.power !== 'full') return '';
   const lvl = p.power === 'full' ? 100 : Math.max(8, n);
-  return `<span class="qp-batt${p.power === 'charging' ? ' charging' : n <= 15 ? ' low' : ''}" style="--lvl:${lvl}%" title="${tip}"><i></i></span>`;
+  return `${pct}<span class="qp-batt${p.power === 'charging' ? ' charging' : n <= 15 ? ' low' : ''}" style="--lvl:${lvl}%" title="${tip}"><i></i></span>`;
 }
 
 function sessionText(g) {
@@ -2152,12 +2154,15 @@ export class QuickMenu {
     const rows = ds.map((p) => ({
       icon: p.connection === 'usb' ? 'controllerUsb' : 'controller',
       label: modelName(p),
+      // Connected through Xbox emulation (DS4Windows' virtual pad): it
+      // reports no battery, and the row says so rather than guessing one.
+      sub: p.power === 'notReported' ? 'Connected · battery not reported with Xbox emulation' : undefined,
       rightHtml: () => batteryHtml(p),
       run: settings,
     }));
     // (An Xbox controller with its battery is in ds already: not again from the browser's list.)
     const xbox = ds.some((p) => p.model === 'xbox');
-    const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2)/i.test(p.id)) && !(xbox && /xinput|xbox/i.test(p.id)));
+    const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2|5c4|9cc)/i.test(p.id)) && !(xbox && /xinput|xbox/i.test(p.id)));
     rows.push(
       ...pads.map((p) => ({
         icon: 'controller',

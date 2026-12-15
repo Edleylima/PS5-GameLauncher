@@ -7,7 +7,7 @@ const { Readable } = require('stream');
 const { JsonStore } = require('./store');
 const { Library } = require('./library');
 const { launchGame } = require('./launcher');
-const { searchSteam } = require('./metadata');
+const { searchSteam, download: downloadArt } = require('./metadata');
 const sgdb = require('./sgdb');
 const { ThemeMusic, sanitizeChoice: themeChoice } = require('./thememusic');
 const { YtDlp } = require('./ytdlp');
@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS = {
   background: 'animated',
   heroMotion: true,
   exploreBackground: '',
+  customBackground: null,
   showClock: true,
   clock24: false,
   // Sound
@@ -1070,6 +1071,26 @@ function start() {
   ipcMain.handle('sgdb:search', (_e, term) => sgdb.search(settings.data.sgdbKey, term));
   ipcMain.handle('sgdb:list', (_e, gameId, kind, page) => sgdb.list(settings.data.sgdbKey, gameId, kind, page));
   ipcMain.handle('sgdb:apply', (_e, id, kind, artworkId) => library.setSteamGridDBArt(id, kind, artworkId));
+  // The user's own Home background (Appearance), as in src-tauri/src/ipc.rs.
+  const bgDir = path.join(artDir, 'theme-background');
+  ipcMain.handle('background:fromFile', async (_e, src) => {
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(String(src)) || (await files.kind(src)) !== 'file') return null;
+    const name = `${Date.now().toString(36)}${path.extname(src).toLowerCase()}`;
+    await fs.promises.mkdir(bgDir, { recursive: true });
+    await fs.promises.copyFile(src, path.join(bgDir, name));
+    return { url: `app://art/theme-background/${name}`, name: path.basename(src) };
+  });
+  ipcMain.handle('background:fromSgdb', async (_e, artworkId) => {
+    const url = await sgdb.artwork(settings.data.sgdbKey, 'hero', artworkId);
+    await fs.promises.mkdir(bgDir, { recursive: true });
+    const name = await downloadArt([url], path.join(bgDir, `sgdb-${Date.now()}`));
+    if (!name) throw new Error('The artwork could not be downloaded. Please try again.');
+    return { url: `app://art/theme-background/${name}` };
+  });
+  ipcMain.handle('background:remove', async (_e, url) => {
+    const m = /^app:\/\/art\/theme-background\/([\w.-]+)$/.exec(String(url || ''));
+    if (m) await fs.promises.rm(path.join(bgDir, m[1]), { force: true }).catch(() => {});
+  });
   const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
   ipcMain.handle('game:customArt', async (_e, id, kind, file) => {
     if (!IMAGE.test(String(file)) || (await files.kind(file)) !== 'file') return null;
