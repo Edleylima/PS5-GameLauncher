@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: "O que mudou nesta versão (notas da release)"
+        description: "Complemento opcional (as novidades já vêm da versão; pode deixar vazio)"
         required: false
         default: ""
 
@@ -67,13 +67,20 @@ jobs:
           $tag = "v$version"
           $assets = @(Get-ChildItem dist/rust/*.zip, dist/rust/*Setup*.exe, dist/rust/latest.yml -ErrorAction SilentlyContinue | ForEach-Object FullName)
           if (-not $assets) { throw "No release assets in dist/rust" }
-          if (-not $env:NOTES) { $env:NOTES = "Versão $label do nosso launcher." }
+          # The notes come from the version itself (build-rust.js generates
+          # release-notes.md from patchnotes.js); the optional field only
+          # complements them, never replaces them with generic text.
+          $notesFile = "dist/rust/release-notes.md"
+          if (-not (Test-Path $notesFile)) { throw "No release-notes.md in dist/rust" }
+          if ($env:NOTES) {
+            Add-Content -Path $notesFile -Value "`n$env:NOTES" -Encoding utf8
+          }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
-            gh release edit $tag --title $label --notes $env:NOTES
+            gh release edit $tag --title $label --notes-file $notesFile
           } else {
-            gh release create $tag @assets --title $label --notes $env:NOTES
+            gh release create $tag @assets --title $label --notes-file $notesFile
           }
 
       - name: Upload build artifact (backup copy)
