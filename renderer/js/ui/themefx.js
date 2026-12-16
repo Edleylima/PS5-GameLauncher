@@ -42,7 +42,7 @@ function theme() {
 // Picked by hand they still follow the selected game's palette, like the
 // classics always did.
 const CONSOLE = ['ps3', 'ps4', 'ps5', 'waves2', 'vwaves', 'grid', 'rings', 'beams',
-  'xbeams', 'fanbeams', 'aurora', 'vortex', 'sonar'];
+  'xbeams', 'fanbeams', 'aurora', 'vortex', 'sonar', 'ps5fx'];
 
 function effectTheme() {
   const t = theme();
@@ -885,7 +885,7 @@ function stop() {
 // the same ones Home's Explore stage shows, without its light, so the
 // art underneath stays. All GPU; paused asleep/hidden like every effect.
 let ps5Fx = null; // { canvas, particles } once made; false without WebGL2
-function syncPs5Fx(on) {
+function syncPs5Fx(on, autoColors = null) {
   if (on && ps5Fx === null) {
     const el = document.createElement('canvas');
     el.className = 'theme-fx-ps5';
@@ -899,8 +899,14 @@ function syncPs5Fx(on) {
   }
   if (!ps5Fx) return false;
   if (on) {
-    const tint = EFFECT_COLORS[state.settings?.themeEffectColor]?.[0];
-    ps5Fx.particles.setTint(tint ? tint.split(',').map((v) => Number(v) / 255) : null);
+    // A hand-picked Effect Colour wins; Automatic (no colour picked)
+    // tints in the selected game's/theme's palette, like every other
+    // console effect, and only with no game or theme colour at all do
+    // the particles keep the console's own golden/blue.
+    const shades = EFFECT_COLORS[state.settings?.themeEffectColor] || autoColors;
+    ps5Fx.particles.setTint(shades
+      ? shades.map((c) => c.split(',').map((v) => Number(v) / 255))
+      : null);
     ps5Fx.el.classList.add('on');
     ps5Fx.particles.start();
   } else {
@@ -928,13 +934,13 @@ export function syncThemeFx() {
   if (next === 'ps5fx') {
     // The console's particles replace the 2D field; without WebGL2 the
     // PS5 Light below is the closest thing, so fall through to it.
-    if (syncPs5Fx(true)) {
+    if (syncPs5Fx(true, t && t.effectColors)) {
       kind = 'ps5fx';
       stop();
       return;
     }
     next = 'ps5';
-    if (!EFFECT_COLORS[state.settings?.themeEffectColor]) colors = CLASSIC.ps5;
+    if (!EFFECT_COLORS[state.settings?.themeEffectColor] && !(t && t.effectColors)) colors = CLASSIC.ps5;
   } else syncPs5Fx(false);
   const changed = next !== kind || colors.join() !== palette;
   const wasOn = kind !== 'off' && canvas.classList.contains('on');

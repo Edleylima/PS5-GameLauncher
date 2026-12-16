@@ -420,7 +420,7 @@ uniform vec4 uDark;   // begin, end, intensity, on
 uniform vec3 uDarkW;
 uniform int uGroup;
 uniform int uPattern;
-uniform vec4 uTint; // rgb + mix: the manual PS5 Effect's Effect Colour (0 = the console's own)
+uniform vec4 uTint[4]; // palette + mix: the manual PS5 Effect's colours (a = 0: the console's own)
 uniform float uGain; // brightness over a picture (0/1 = as drawn into the light)
 
 const vec3 PS[4] = vec3[4](vec3(0.913725, 0.329412, 0.435294), vec3(0.788235, 0.498039, 0.701961), vec3(0.0, 0.627451, 0.533333), vec3(0.345098, 0.501961, 0.756863));
@@ -459,7 +459,8 @@ void main() {
   }
   int k3 = vId % 3;
   vec3 col = uPattern != 0 ? PS[vId % 4] : (uGroup == 6 && k3 == 2 ? vec3(0.420054, 0.2549, 0.142295) : WARM[k3]);
-  if (uTint.a > 0.0) col = mix(col, uTint.rgb * (0.55 + 0.9 * length(col)), uTint.a);
+  vec4 tint = uTint[vId % 4];
+  if (tint.a > 0.0) col = mix(col, tint.rgb * (0.55 + 0.9 * length(col)), tint.a);
   // The disc's edge: the flake's outline when sharp, the soft boundary when blurred.
   vec2 dir = r < 1e-6 ? vec2(0.0) : uv / r;
   float eSharp = inversesqrt(dot(abs(vUV.zw) * dir, abs(vUV.zw) * dir) + 1e-6);
@@ -542,7 +543,7 @@ export class Ps5Particles {
     this.respawn = true;
     this.fadeAt = Infinity;
     this.alpha = 1; // the particles' strength in the light
-    this.tint = null; // [r, g, b] 0-1 or null: Effect Colour over the manual PS5 Effect
+    this.tint = null; // [[r, g, b], …] 0-1 or null: the manual PS5 Effect's palette
     this.gain = 1; // over a picture the light's gamma is missing; the manual effect turns this up
     this.alphaFade = null;
     // The cold boot (ui/coldboot.js): its particles drawn in with these, and
@@ -640,9 +641,10 @@ export class Ps5Particles {
     this.layer = layer;
   }
 
-  /** Tint every particle toward one colour ([r, g, b] 0-1), or null for the console's own bronze/blue. */
-  setTint(rgb) {
-    this.tint = rgb || null;
+  /** Tint the particles toward a palette ([[r, g, b], …] 0-1, cycled per
+   * particle), or null for the console's own bronze/blue. */
+  setTint(colors) {
+    this.tint = colors && colors.length ? colors : null;
   }
 
   /** Hold this preset's particles back (none drawn) until release(), which starts their intro then. */
@@ -872,7 +874,14 @@ export class Ps5Particles {
     // designs (its login screen's particles take the symbols' colours).
     gl.uniform1i(p.u('uPattern'), currentLightTheme() > 0 ? 1 : 0);
     const tint = this.tint;
-    gl.uniform4f(p.u('uTint'), tint ? tint[0] : 0, tint ? tint[1] : 0, tint ? tint[2] : 0, tint ? 0.85 : 0);
+    const flat = new Float32Array(16);
+    if (tint) {
+      for (let i = 0; i < 4; i++) {
+        const c = tint[i % tint.length];
+        flat.set([c[0], c[1], c[2], 0.85], i * 4);
+      }
+    }
+    gl.uniform4fv(p.u('uTint[0]'), flat);
     gl.uniform1f(p.u('uGain'), this.gain || 1);
     gl.bindVertexArray(this.drawVao);
     DRAW.forEach((d, i) => {

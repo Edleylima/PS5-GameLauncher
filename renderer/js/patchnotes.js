@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.32.0': {
+    from: '2.31.0',
+    sections: [
+      {
+        id: 'appearance',
+        icon: 'image',
+        title: 'Appearance',
+        items: [
+          ['The PS5 Effect Follows the Game', 'With Effect Colour on Automatic, the PS5 Effect now takes the colours of the game or theme you are on, changing as you move between games, just like the other console effects. Pick a colour by hand and it still wins; with no game colour to follow, the flakes keep the console’s own golden and blue.'],
+        ],
+      },
+    ],
+  },
   '2.31.0': {
     from: '2.30.0',
     sections: [

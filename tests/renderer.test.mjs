@@ -799,10 +799,10 @@ test('V31 PS5 Effect is a manual effect over any theme or background', async () 
   assert.match(fx, /next === 'ps5fx'/);
   assert.match(fx, /syncPs5Fx\(false\)/);
   // Effect Colour tints it; Automatic keeps the golden/blue original.
-  assert.match(fx, /setTint\(tint \?/);
+  assert.match(fx, /setTint\(shades/);
   const particles = await readFile(new URL('../renderer/js/ui/ps5particles.js', import.meta.url), 'utf8');
   assert.match(particles, /uniform vec4 uTint/);
-  assert.match(particles, /uTint\.a > 0\.0/);
+  assert.match(particles, /tint\.a > 0\.0/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.31.0'), /O Efeito PS5, em qualquer lugar/);
 });
@@ -862,4 +862,20 @@ test('V31 Performance Mode frees the processor and puts everything back', async 
   assert.match(steamLegacy, /pauseActive\(excludeAppid\)/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.31.0'), /Modo desempenho, se tu quiser/);
+});
+
+test('V32 PS5 Effect on Automatic follows the selected game colours', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const fx = await readFile(new URL('../renderer/js/ui/themefx.js', import.meta.url), 'utf8');
+  // ps5fx is a console effect: effectTheme follows the selected game.
+  assert.match(fx, /'sonar', 'ps5fx'\]/);
+  // Automatic tints in the game/theme palette; a hand-picked colour wins;
+  // no palette at all keeps the console's golden/blue (null tint).
+  assert.match(fx, /syncPs5Fx\(true, t && t\.effectColors\)/);
+  assert.match(fx, /EFFECT_COLORS\[state\.settings\?\.themeEffectColor\] \|\| autoColors/);
+  const particles = await readFile(new URL('../renderer/js/ui/ps5particles.js', import.meta.url), 'utf8');
+  assert.match(particles, /uniform vec4 uTint\[4\]/);
+  assert.match(particles, /uTint\[vId % 4\]/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.32.0'), /O Efeito PS5 segue o jogo/);
 });

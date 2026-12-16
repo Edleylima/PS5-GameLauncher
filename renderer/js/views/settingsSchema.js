@@ -1357,7 +1357,7 @@ export function buildSchema(router) {
                 { value: 'sonar', label: 'Sonar Waves' },
                 { value: 'off', label: 'Off' },
               ],
-              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams, aurora, spiral, sonar) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. PS5 Effect is the console’s own background particles — golden and blue flakes rising out of focus — over any theme or background, in their own colours unless Effect Colour tints them. It pauses while a game is running.',
+              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams, aurora, spiral, sonar) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. PS5 Effect is the console’s own background particles — golden and blue flakes rising out of focus — over any theme or background, in the selected game’s colours on Automatic, or the Effect Colour you pick. It pauses while a game is running.',
             },
             {
               type: 'choice',
