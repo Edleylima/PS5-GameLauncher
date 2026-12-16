@@ -593,12 +593,17 @@ fn gpu_temp_c() -> Option<i32> {
         fn LoadLibraryW(name: *const u16) -> isize;
         fn GetProcAddress(module: isize, name: *const u8) -> usize;
     }
-    #[link(name = "ucrtbase")]
-    extern "system" {
-        fn malloc(size: usize) -> *mut c_void;
-    }
+    // ADL allocates through this callback. No #[link(name = "ucrtbase")]
+    // for malloc: the Windows SDK ships no ucrtbase.lib import library
+    // (only ucrt.lib), so naming it fails the link with LNK1181. Rust's
+    // global allocator on MSVC is malloc underneath, so ADL freeing the
+    // block with free() stays compatible.
     unsafe extern "system" fn adl_malloc(size: i32) -> *mut c_void {
-        unsafe { malloc(size.max(1) as usize) }
+        let layout = std::alloc::Layout::from_size_align(size.max(1) as usize, 16);
+        match layout {
+            Ok(layout) => unsafe { std::alloc::alloc(layout) as *mut c_void },
+            Err(_) => std::ptr::null_mut(),
+        }
     }
     #[repr(C)]
     struct AdlTemperature {
@@ -636,7 +641,7 @@ fn gpu_temp_c() -> Option<i32> {
             if lib == 0 {
                 None
             } else {
-                let proc = |name: &[u8]| GetProcAddress(lib, name.as_ptr());
+                let proc = |name: &[u8]| unsafe { GetProcAddress(lib, name.as_ptr()) };
                 let create = proc(b"ADL2_Main_Control_Create\0");
                 let count = proc(b"ADL2_Adapter_NumberOfAdapters_Get\0");
                 let temp5 = proc(b"ADL2_Overdrive5_Temperature_Get\0");
@@ -831,7 +836,9 @@ fn cpu_temp_c() -> (Option<i32>, &'static str) {
             CloseHandle(mapping);
             return (None, "closed");
         }
-        let u32_at = |off: usize| u32::from_le_bytes(view.add(off).cast::<[u8; 4]>().read_unaligned());
+        let u32_at = |off: usize| unsafe {
+            u32::from_le_bytes(view.add(off).cast::<[u8; 4]>().read_unaligned())
+        };
         // 'MAHM' valid, 0xDEAD marked for deallocation (Afterburner closing).
         let signature = u32_at(0);
         let header_size = u32_at(8) as usize;
@@ -857,7 +864,7 @@ fn cpu_temp_c() -> (Option<i32>, &'static str) {
                 // Entry: five MAX_PATH strings (name, units, localized
                 // name, localized units, format), then the float data.
                 let text = |off: usize| {
-                    let bytes = std::slice::from_raw_parts(view.add(off), 260);
+                    let bytes = unsafe { std::slice::from_raw_parts(view.add(off), 260) };
                     let end = bytes.iter().position(|&b| b == 0).unwrap_or(260);
                     String::from_utf8_lossy(&bytes[..end]).to_lowercase()
                 };
