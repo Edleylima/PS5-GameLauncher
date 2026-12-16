@@ -1428,6 +1428,7 @@ function start() {
 
   // In-game overlay
   ipcMain.handle('overlay:closed', () => overlay.hideNow());
+  ipcMain.handle('overlay:opened', () => { overlay.opened = true; });
   ipcMain.handle('overlay:navigate', async (_e, nav) => {
     await overlay.hideNow({ restoreFocus: false });
     await showLauncher(nav);

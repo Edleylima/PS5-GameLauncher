@@ -364,6 +364,29 @@ function cleanNewsText(raw) {
   return cleaned.length > 900 ? cleaned.slice(0, 900) + '…' : cleaned;
 }
 
+// ISteamNews has no language parameter (announcements come back in
+// whatever language the publisher posted, almost always English), so a
+// non-English launcher translates title and summary itself through the
+// free, keyless endpoint the Translate web page uses, cached like every
+// other store answer. An item that cannot be translated is dropped,
+// never shown in English.
+const NEWS_TARGETS = { brazilian: 'pt', german: 'de', french: 'fr', spanish: 'es', russian: 'ru', vietnamese: 'vi', schinese: 'zh-CN' };
+function looksLocalised(text, target) {
+  if (target !== 'pt') return false;
+  const lower = ` ${String(text || '').toLowerCase()} `;
+  const accented = [...lower].filter((c) => 'áàâãéêíóôõúç'.includes(c)).length;
+  return accented >= 2 && [' de ', ' do ', ' da ', ' para ', ' com ', ' uma ', ' jogo', ' atualização', ' novo', ' nova'].some((w) => lower.includes(w));
+}
+async function translateNews(text, target) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  if (looksLocalised(clean, target)) return clean;
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(clean)}`;
+  const v = await get(url, 30 * 60 * 1000).catch(() => null);
+  const joined = ((v && v[0]) || []).map((seg) => (seg && seg[0]) || '').join('').trim();
+  return joined || null;
+}
+
 /** Real news about games in general (ISteamNews, no key), newest first. */
 async function gameNews(l) {
   const top = await query({ start: 0, count: 40, sort: 10 }, l);
@@ -386,17 +409,26 @@ async function gameNews(l) {
       }));
   }));
   const seen = new Set();
-  return {
-    items: perGame.flat()
-      .sort((a, b) => b.date - a.date)
-      .filter((n) => {
-        const key = `${n.appid}|${n.title}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .slice(0, 20),
-  };
+  let items = perGame.flat()
+    .sort((a, b) => b.date - a.date)
+    .filter((n) => {
+      const key = `${n.appid}|${n.title}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 20);
+  const target = NEWS_TARGETS[lang(l)];
+  if (target) {
+    // Title and summary travel together under a marker: one request each.
+    items = (await Promise.all(items.map(async (n) => {
+      const joined = await translateNews(`${n.title}\n@@@\n${n.summary}`, target);
+      if (!joined || !joined.includes('@@@')) return null;
+      const [title, summary] = joined.split('@@@');
+      return { ...n, title: title.trim(), summary: summary.trim() };
+    }))).filter(Boolean);
+  }
+  return { items };
 }
 
-module.exports = { query, items, featured, search, tags, app, htmlText, moviesOf, gameNews, newsCandidates, cleanNewsText };
+module.exports = { query, items, featured, search, tags, app, htmlText, moviesOf, gameNews, newsCandidates, cleanNewsText, looksLocalised, NEWS_TARGETS };

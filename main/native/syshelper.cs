@@ -61,7 +61,7 @@ namespace PS5GameLauncher
         {
             "suspend", "resume", "procQos",
             "passthrough", "passthroughMute", "passthroughConfig", "passthroughRate", "padGain",
-            "padForward", "captureButton", "padMuteLed",
+            "captureButton", "padMuteLed",
             "setVolume", "setMute", "setAppVolume", "setAppMute", "setAudioOutput", "setAudioInput",
             "setBrightness", "setNightLight", "setHdr", "fgSet", "focusProc",
         };
@@ -282,7 +282,7 @@ namespace PS5GameLauncher
                         return w == IntPtr.Zero ? null : WindowShot.Capture(w.ToInt64(), Int(req, "width", 1920));
                     }
                 case "dirWindows": return Fg.DirWindows(req.ContainsKey("dirs") ? ((System.Collections.ArrayList)req["dirs"]).Cast<object>().Select(o => Convert.ToString(o)).ToList() : new List<string>());
-                case "padForward": Pad.Forward = Bool(req, "value"); return true;
+                case "padForward": return Pad.SetForward(Bool(req, "value"), Long(req, "seq"));
                 case "padInfo": return Pad.Info();
                 case "passthroughRate": return Passthrough.SetRate(Int(req, "usb", 0), Int(req, "bt", 0));
                 case "passthrough":
@@ -5221,6 +5221,28 @@ namespace PS5GameLauncher
         static readonly string[] Names = { "up", "down", "left", "right", "confirm", "back", "x", "y", "options", "select", "l1", "r1", "guide", "l2", "r2", "l3", "r3", "mute" };
 
         public static volatile bool Forward;
+        static long forwardSeq;
+
+        /// <summary>
+        /// Controller buttons forwarded to the launcher/menu or not. Applied
+        /// at once on the caller's thread (never queued behind a suspend or
+        /// a focus change: a menu that opens before this flips on looks
+        /// frozen on the pad), and a sequence number keeps a late "off"
+        /// from a menu that just closed from landing after the "on" of the
+        /// menu that just opened — that left the open menu with no pad at
+        /// all, frozen until it was closed and reopened.
+        /// </summary>
+        public static bool SetForward(bool on, long seq)
+        {
+            lock (Gate)
+            {
+                if (seq != 0 && seq < forwardSeq) return Forward;
+                if (seq != 0) forwardSeq = seq;
+                Forward = on;
+                if (!on) { HoldSince.Clear(); NextRepeat.Clear(); RepeatCount.Clear(); }
+                return Forward;
+            }
+        }
         static readonly object Gate = new object();
         static readonly Dictionary<string, int> Prev = new Dictionary<string, int>();
         static readonly Dictionary<string, long> HoldSince = new Dictionary<string, long>();

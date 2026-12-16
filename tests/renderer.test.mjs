@@ -879,3 +879,45 @@ test('V32 PS5 Effect on Automatic follows the selected game colours', async () =
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.32.0'), /O Efeito PS5 segue o jogo/);
 });
+
+test('V33 game news translated, quick menu never open frozen', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { createRequire } = await import('node:module');
+  // News: ISteamNews has no language parameter, so both backends translate
+  // title+summary and drop what cannot be translated.
+  const steam = createRequire(import.meta.url)('../main/steamstore.js');
+  assert.equal(steam.NEWS_TARGETS.brazilian, 'pt');
+  assert.equal(steam.NEWS_TARGETS.english, undefined);
+  assert.ok(steam.looksLocalised('Nova atualização do jogo já está disponível', 'pt'));
+  assert.ok(!steam.looksLocalised('New update is now live for the game', 'pt'));
+  const steamJs = await readFile(new URL('../main/steamstore.js', import.meta.url), 'utf8');
+  assert.match(steamJs, /translate\.googleapis\.com\/translate_a\/single\?client=gtx&sl=auto&tl=/);
+  assert.match(steamJs, /if \(!joined \|\| !joined\.includes\('@@@'\)\) return null;/);
+  const steamRs = await readFile(new URL('../src-tauri/src/steamstore.rs', import.meta.url), 'utf8');
+  assert.match(steamRs, /"brazilian" => Some\("pt"\)/);
+  assert.match(steamRs, /translate_news\(&format!\("\{title\}\\n@@@\\n\{summary\}"\), target\)/);
+  // Pad forwarding: sequenced, applied at once in the helper (never queued
+  // behind suspend/focus), a late "off" cannot kill an open menu's pad.
+  const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
+  assert.match(helper, /case "padForward": return Pad\.SetForward\(Bool\(req, "value"\), Long\(req, "seq"\)\);/);
+  assert.doesNotMatch(helper, /"padForward", "captureButton"/);
+  assert.match(helper, /if \(seq != 0 && seq < forwardSeq\) return Forward;/);
+  const systemRs = await readFile(new URL('../src-tauri/src/system.rs', import.meta.url), 'utf8');
+  assert.match(systemRs, /"padForward", json!\(\{ "value": value, "seq": seq \}\)/);
+  const systemJs = await readFile(new URL('../main/system.js', import.meta.url), 'utf8');
+  assert.match(systemJs, /seq: this\.forwardSeq/);
+  // Watchdog: page acks overlay:open; host wakes once, then closes instead
+  // of leaving a frozen menu up. Refreeze on close is untouched.
+  const page = await readFile(new URL('../renderer/js/overlay.js', import.meta.url), 'utf8');
+  assert.match(page, /api\.overlayOpened\(\)/);
+  const overlayRs = await readFile(new URL('../src-tauri/src/overlay.rs', import.meta.url), 'utf8');
+  assert.match(overlayRs, /pageAsleep/);
+  assert.match(overlayRs, /hide_now\(&app, true\)\.await;/);
+  assert.match(overlayRs, /games::refreeze_after_menu\(app\);/);
+  const overlayJs = await readFile(new URL('../main/overlay.js', import.meta.url), 'utf8');
+  assert.match(overlayJs, /this\.opened/);
+  assert.match(overlayJs, /watchdog\(0\)/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.33.0'), /Notícias dos jogos no teu idioma/);
+  assert.match(releaseNotes('2.33.0'), /O menu rápido responde de novo/);
+});

@@ -772,6 +772,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             overlay::set_covered(&app);
             Ok(Value::Null)
         }
+        "overlay:opened" => {
+            overlay::set_opened(&app);
+            Value::Null
+        }
         "overlay:backdrop" => {
             overlay::set_backdrop_up(&app);
             Ok(Value::Null)

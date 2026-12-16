@@ -148,10 +148,15 @@ async function main() {
           },
         });
       }
+      if (api.overlayOpened) api.overlayOpened().catch(() => {});
       return;
     }
     if (!quick.ctl) quick.open();
     startClock();
+    // Tell the host the page is awake and the menu navigable; its watchdog
+    // wakes/closes a menu whose page never answers instead of leaving it
+    // open and frozen over the game.
+    if (api.overlayOpened) api.overlayOpened().catch(() => {});
   });
   api.on('overlay:toast', (n) => toast({ ...n, sound: true }));
   // Controller passthrough (the quick menu's controller rows show it).

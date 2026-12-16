@@ -4,6 +4,27 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.33.0': {
+    from: '2.32.0',
+    sections: [
+      {
+        id: 'explore',
+        icon: 'image',
+        title: 'Explore',
+        items: [
+          ['Game News in Your Language', 'The Game News card was coming through all in English, because Steam only sends those announcements in the language the publisher posted them. Now the title and summary are translated into your language before the card shows, and anything that cannot be translated is left out instead of showing in English.'],
+        ],
+      },
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['The Quick Menu Answers Again', 'Pressing the PS button during a game could open the quick menu frozen, with the controller doing nothing in it. The controller buttons now reach the menu the moment it shows, and the launcher checks the menu page actually woke up: if it does not answer, it wakes it again, and failing that closes the menu and hands the game back instead of leaving it open and frozen. Closing the menu still freezes the launcher again at once, so the game keeps the whole processor.'],
+        ],
+      },
+    ],
+  },
   '2.32.0': {
     from: '2.31.0',
     sections: [

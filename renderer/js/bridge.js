@@ -122,6 +122,7 @@
     launcherDrawn: 'launcher:drawn',
     overlayCovered: 'overlay:covered',
     overlayBackdrop: 'overlay:backdrop',
+    overlayOpened: 'overlay:opened',
     overlayLeft: 'overlay:left',
     gameFrame: 'game:frame',
     overlayToggle: 'overlay:toggle',

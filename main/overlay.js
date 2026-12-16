@@ -139,6 +139,7 @@ class OverlayManager {
     this.toastShown = false;
     this.win.setIgnoreMouseEvents(false);
     this.visible = true;
+    this.opened = false;
     const fg = await this.system.foreground();
     this.prevForeground = fg && fg.hwnd ? fg.hwnd : null;
     const display = fg && fg.w > 0 ? screen.getDisplayMatching({ x: fg.x, y: fg.y, width: fg.w, height: fg.h }) : screen.getPrimaryDisplay();
@@ -173,6 +174,24 @@ class OverlayManager {
         return;
       }
     }
+    // Watchdog: the page must answer overlay:open. A menu on screen whose
+    // page never woke looks frozen and swallows the pad; wake it once
+    // more, ask again, and if it still does not answer, close it and hand
+    // the game back — navigable or not at all, never open and frozen.
+    clearTimeout(this.openTimer);
+    const watchdog = (attempt) => {
+      this.openTimer = setTimeout(async () => {
+        if (!this.visible || this.opened) return;
+        if (attempt === 0) {
+          this.awake(true);
+          this.send('overlay:open', info);
+          watchdog(1);
+        } else {
+          await this.hideNow({ restoreFocus: true });
+        }
+      }, 1500);
+    };
+    watchdog(0);
     clearInterval(this.focusTimer);
     this.focusTimer = setInterval(async () => {
       if (!this.visible || !this.win) return clearInterval(this.focusTimer);
@@ -194,6 +213,7 @@ class OverlayManager {
 
   async hideNow({ restoreFocus = true } = {}) {
     clearTimeout(this.hideTimer);
+    clearTimeout(this.openTimer);
     if (!this.win || !this.visible) return;
     this.visible = false;
     clearInterval(this.focusTimer);

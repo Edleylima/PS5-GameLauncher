@@ -636,9 +636,64 @@ fn clean_news_text(raw: &str) -> String {
     summary
 }
 
+/// Steam language name -> translation target code. ISteamNews has no
+/// language parameter at all (announcements come back in whatever language
+/// the publisher posted, almost always English), so a non-English launcher
+/// translates the title and summary itself.
+fn news_target(l: &str) -> Option<&'static str> {
+    match lang(l).as_str() {
+        "brazilian" => Some("pt"),
+        "german" => Some("de"),
+        "french" => Some("fr"),
+        "spanish" => Some("es"),
+        "russian" => Some("ru"),
+        "vietnamese" => Some("vi"),
+        "schinese" => Some("zh-CN"),
+        _ => None,
+    }
+}
+
+/// Already in the target language, roughly: accented letters plus a common
+/// word. Only used to skip translating a post the publisher already
+/// localised; a miss just translates it anyway.
+fn looks_localised(text: &str, target: &str) -> bool {
+    if target != "pt" {
+        return false;
+    }
+    let lower = format!(" {} ", text.to_lowercase());
+    let accented = lower.chars().filter(|c| "áàâãéêíóôõúç".contains(*c)).count();
+    accented >= 2 && [" de ", " do ", " da ", " para ", " com ", " uma ", " jogo", " atualização", " novo", " nova"].iter().any(|w| lower.contains(w))
+}
+
+/// One text through the free, keyless translation endpoint the Translate
+/// web page itself uses (cached like every other store answer, so a card
+/// refresh inside half an hour costs nothing). None on any failure: the
+/// caller then drops the item rather than showing it in English.
+async fn translate_news(text: &str, target: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(String::new());
+    }
+    if looks_localised(text, target) {
+        return Some(text.to_string());
+    }
+    // Title and summary travel together under a marker, so one request per
+    // news item covers both; the marker survives translation as-is.
+    let url = format!(
+        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&q={}",
+        encode_uri_component(text)
+    );
+    let v = get(&url, Duration::from_secs(1800)).await.ok()?;
+    let joined: String = v[0].as_array()?.iter().filter_map(|seg| seg[0].as_str()).collect();
+    let joined = joined.trim().to_string();
+    (!joined.is_empty()).then_some(joined)
+}
+
 /// Real news about games in general (ISteamNews, no key): announcements for
 /// current top sellers, newest first. Cached; a dozen small requests at most,
-/// and only when Explore asks.
+/// and only when Explore asks. On a non-English launcher the title and
+/// summary are translated (ISteamNews itself has no language parameter);
+/// an item that cannot be translated is dropped, never shown in English.
 pub async fn game_news(l: &str) -> Result<Value, String> {
     let top = query(&json!({ "start": 0, "count": 40, "sort": 10 }), l).await?;
     let candidates = news_candidates(top["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
@@ -688,6 +743,28 @@ pub async fn game_news(l: &str) -> Result<Value, String> {
         }
     });
     items.truncate(20);
+    if let Some(target) = news_target(l) {
+        let mut tasks = Vec::new();
+        for item in items {
+            tasks.push(tokio::spawn(async move {
+                let title = item["title"].as_str().unwrap_or("");
+                let summary = item["summary"].as_str().unwrap_or("");
+                let joined = translate_news(&format!("{title}\n@@@\n{summary}"), target).await?;
+                let (title, summary) = joined.split_once("@@@")?;
+                let mut item = item;
+                item["title"] = json!(title.trim());
+                item["summary"] = json!(summary.trim());
+                Some(item)
+            }));
+        }
+        let mut translated = Vec::new();
+        for task in tasks {
+            if let Ok(Some(item)) = task.await {
+                translated.push(item);
+            }
+        }
+        items = translated;
+    }
     Ok(json!({ "items": items }))
 }
 
@@ -739,6 +816,12 @@ mod tests {
         assert_eq!(picked, vec!["1", "4"]);
         let text = clean_news_text("{STEAM_CLAN_LOC_IMAGE}/abc/def.jpg [b]Update[/b] is live!<br>[img]https://x/y.jpg[/img] See [url=https://example.com]notes[/url].");
         assert_eq!(text, "Update is live!\nSee notes.");
+        // News language: brazilian translates, english stays, an already
+        // Portuguese post is recognised and left alone.
+        assert_eq!(news_target("brazilian"), Some("pt"));
+        assert_eq!(news_target("english"), None);
+        assert!(looks_localised("Nova atualização do jogo já está disponível", "pt"));
+        assert!(!looks_localised("New update is now live for the game", "pt"));
     }
 
     #[test]

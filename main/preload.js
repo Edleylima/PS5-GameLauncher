@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('api', {
   launchCancel: invoke('game:launchCancel'),
   gamesRunning: invoke('games:running'),
   overlayClosed: invoke('overlay:closed'),
+  overlayOpened: invoke('overlay:opened'),
   overlayNavigate: invoke('overlay:navigate'),
   overlayToggle: invoke('overlay:toggle'),
   popupInGame: invoke('notify:popup'),

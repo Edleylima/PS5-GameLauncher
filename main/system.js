@@ -251,7 +251,12 @@ class SystemBridge extends EventEmitter {
 
   setPadForward(on) {
     this.forward = !!on;
-    return this.request('padForward', { value: this.forward || !!this.keepForward }).catch(() => {});
+    // Sequenced and applied at once in the helper, never queued behind a
+    // suspend/focus change: the quick menu must have the pad the moment it
+    // shows, and a closing menu's late "off" must not kill the pad of the
+    // menu that just opened (it looked frozen).
+    this.forwardSeq = (this.forwardSeq || 0) + 1;
+    return this.request('padForward', { value: this.forward || !!this.keepForward, seq: this.forwardSeq }).catch(() => {});
   }
 
   /** Keep controller buttons coming even without the overlay (controller passthrough). */

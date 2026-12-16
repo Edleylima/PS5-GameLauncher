@@ -29,6 +29,9 @@ pub struct OverlayState {
     toast_until: AtomicI64,
     /// Its page has loaded (and listens for the menu and notifications).
     ready: AtomicBool,
+    /// The page answered overlay:open for the menu now showing (it is awake
+    /// and navigable). The watchdog in show() checks it.
+    opened: AtomicBool,
     /// Bumped on every show / hide: a pending freeze checks it.
     sleep_gen: AtomicU64,
     /// Something chosen in the menu opens in the launcher: the window stays up
@@ -173,6 +176,22 @@ fn awake_window(win: &WebviewWindow, on: bool) {
     });
     if on {
         crate::webview2::memory_low(win, false);
+        // A TrySuspend from the last close can still be in flight and land
+        // after this reopen, freezing the page of a menu that is on screen
+        // (it showed, but nothing moved). Saying "visible" again a moment
+        // later resumes it either way.
+        let w = win.clone();
+        tauri::async_runtime::spawn(async move {
+            for ms in [350, 1200] {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                if state(w.app_handle()).sleep_gen.load(Ordering::SeqCst) != gen {
+                    return; // hidden again meanwhile
+                }
+                let _ = w.with_webview(move |wv| unsafe {
+                    let _ = wv.controller().SetIsVisible(true);
+                });
+            }
+        });
         return;
     }
     // Frozen a moment later, once the closing sound has played: frozen at
@@ -284,6 +303,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     let _ = win.set_ignore_cursor_events(false);
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
+    o.opened.store(false, Ordering::SeqCst);
     let (mut rect, mut prev) = target_rect(app).await;
     if !current() {
         return;
@@ -357,6 +377,7 @@ pub async fn show(app: &AppHandle, info: Value) {
         *o.backdrop.lock().unwrap() = frame;
         crate::debug::note("overlay", serde_json::json!({ "exclusive": true, "picture": o.backdrop.lock().unwrap().is_some() }));
     }
+    let info_again = info.clone();
     send_to(app, LABEL, "overlay:open", info);
     if exclusive {
         // Shown once the page has the picture up (0.3 s at most).
@@ -372,6 +393,9 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     winapi::show_topmost_at(hwnd, rect);
     winapi::move_top(hwnd);
+    // Awake again now the window is really up: resuming a suspended page
+    // only counts once it is visible.
+    awake(app, true);
     // Buttons must be forwarding before the menu is considered open: a menu
     // that shows before the helper flips this on looks frozen on the pad.
     // Bounded, so a slow helper never holds the menu hostage.
@@ -427,6 +451,34 @@ pub async fn show(app: &AppHandle, info: Value) {
         return;
     }
     crate::webview2::focus_page(&win);
+    // Watchdog: the page must answer overlay:open. A menu on screen whose
+    // page never woke (suspended, starved behind a game at 100% CPU) looks
+    // frozen and swallows the pad; wake it once more, ask again, and if it
+    // still does not answer, close it and hand the game back — a menu that
+    // opens navigable or not at all, never open and frozen.
+    {
+        let app = app.clone();
+        let info = info_again;
+        tauri::async_runtime::spawn(async move {
+            for attempt in 0..2 {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let o = state(&app);
+                if !visible(&app) || o.focus_gen.load(Ordering::SeqCst) != token || o.opened.load(Ordering::SeqCst) {
+                    return;
+                }
+                crate::debug::note("overlay", serde_json::json!({ "pageAsleep": attempt }));
+                if attempt == 0 {
+                    awake(&app, true);
+                    if let Some(w) = app.get_webview_window(LABEL) {
+                        crate::webview2::focus_page(&w);
+                    }
+                    send_to(&app, LABEL, "overlay:open", info.clone());
+                } else {
+                    hide_now(&app, true).await;
+                }
+            }
+        });
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -541,6 +593,11 @@ pub fn set_covered(app: &AppHandle) {
     state(app).covered.store(true, Ordering::SeqCst);
 }
 
+/// The page answered overlay:open: it is awake and the menu navigable.
+pub fn set_opened(app: &AppHandle) {
+    state(app).opened.store(true, Ordering::SeqCst);
+}
+
 /// The page has the exclusive-fullscreen game's picture up (overlay:backdrop).
 pub fn set_backdrop_up(app: &AppHandle) {
     state(app).backdrop_up.store(true, Ordering::SeqCst);
@@ -606,6 +663,7 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     let gen = o.hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
+    o.opened.store(false, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(LABEL) else { return };
     o.focus_gen.fetch_add(1, Ordering::SeqCst);
     {

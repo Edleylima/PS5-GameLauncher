@@ -54,6 +54,9 @@ pub struct SystemBridge {
     on_event: Mutex<Option<EventHandler>>,
     /// Re-sent when the helper (re)starts.
     pub forward: AtomicBool,
+    /// Order of padForward calls, so a late "off" can never land after a
+    /// newer "on" in the helper (see Pad.SetForward there).
+    forward_seq: AtomicU64,
     pub keep_forward: AtomicBool,
     pub passthrough_args: Mutex<Option<Value>>,
     pub capture_button: AtomicBool,
@@ -89,6 +92,7 @@ impl SystemBridge {
             stopped: AtomicBool::new(false),
             on_event: Mutex::new(None),
             forward: AtomicBool::new(false),
+            forward_seq: AtomicU64::new(0),
             keep_forward: AtomicBool::new(false),
             passthrough_args: Mutex::new(None),
             capture_button: AtomicBool::new(false),
@@ -339,7 +343,12 @@ impl SystemBridge {
     pub async fn set_pad_forward(self: &Arc<Self>, on: bool) {
         self.forward.store(on, Ordering::SeqCst);
         let value = on || self.keep_forward.load(Ordering::SeqCst);
-        let _ = self.request("padForward", json!({ "value": value }), 8000).await;
+        // Sequenced and applied at once in the helper, never queued behind
+        // a suspend/focus change: the quick menu must have the pad the
+        // moment it shows, and a closing menu's late "off" must not kill
+        // the pad of the menu that just opened.
+        let seq = self.forward_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.request("padForward", json!({ "value": value, "seq": seq }), 8000).await;
     }
 
     /// Keep controller buttons coming even without the overlay (controller passthrough).
