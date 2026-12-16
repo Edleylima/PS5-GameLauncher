@@ -4,7 +4,7 @@
 
 import { state, on, emit, loadState, api } from './state.js';
 import { initDualsense } from './dualsense.js';
-import { setHandler, setGamepadPolling, externalAction } from './input.js';
+import { setHandler, setGamepadPolling, useGamepadApi, externalAction } from './input.js';
 import { configureSound, unlockAudio, setSoundPacks, resetAudio, withBuiltinPacks } from './sound.js';
 import { topOverlay } from './ui/overlay.js';
 import { watchFocusRings } from './ui/focusfx.js';
@@ -65,9 +65,17 @@ async function main() {
   loadFriends();
   applySettings();
   startDebug('overlay');
-  // Controller input comes from the native helper (the browser only sees
-  // gamepads while this window is focused, which a game may not allow).
-  setGamepadPolling(false);
+  // Controller input comes by two roads: the native helper (always, even
+  // unfocused) and this page's own gamepad reading while the menu window
+  // has the focus — which it does whenever the menu is up, since the
+  // keyboard already works there. Either road alone moves the menu, so
+  // one going quiet cannot leave it open with a dead controller; input.js
+  // drops the same press arriving by both. Polling stops by itself while
+  // the window is hidden or asleep behind a game. With controller
+  // passthrough the browser never touches the Gamepad API (its virtual
+  // pad would cost CPU behind games), exactly like the launcher page.
+  if (!state.settings.controllerPassthrough) useGamepadApi();
+  setGamepadPolling(true);
 
   let clockTimer = 0;
   const startClock = () => {
@@ -95,6 +103,10 @@ async function main() {
 
   setHandler((action, meta) => {
     unlockAudio();
+    // The PS/Guide button is the host's: a short tap closes our menu, a
+    // hold belongs to Xbox. The browser road reports it on the press,
+    // which would close the menu before a hold could mean Xbox.
+    if (action === 'guide' && meta && meta.source === 'gamepad') return;
     if (action === 'guide' && !capture) {
       if (quick.ctl) quick.close();
       else api.overlayClosed();

@@ -394,6 +394,9 @@ pub async fn show(app: &AppHandle, info: Value) {
     // transparent, focused window over the game — no menu on screen, the
     // pad forwarded to a page with nothing open, the game dead under it.
     awake(app, true);
+    // The page must not still believe it is asleep behind the game (that
+    // stops its controller polling): said again here, idempotent there.
+    crate::util::send_to(app, LABEL, "app:sleep", false);
     // Pad forwarding on before the menu is even asked to open, so the
     // controller works the moment it shows (keyboard working and pad dead
     // was this landing late). Bounded; the focus loop re-asserts it.

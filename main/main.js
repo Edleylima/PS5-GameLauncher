@@ -475,8 +475,14 @@ function start() {
     if (!win) return;
     if (win.isMinimized()) win.restore();
     win.show();
-    const ok = await system.focusWindow(overlay.hwndOf(win));
-    if (!ok) win.focus();
+    // Claim focus and verify it landed: one refused try left the launcher
+    // showing without input focus when coming back from a game.
+    for (let i = 0; i < 5 && !win.isFocused(); i++) {
+      const ok = await system.focusWindow(overlay.hwndOf(win));
+      if (!ok) win.focus();
+      if (!win.isFocused()) await new Promise((r) => setTimeout(r, 160));
+    }
+    win.webContents.focus();
     if (nav) send('navigate', nav);
   }
 
@@ -791,6 +797,12 @@ function start() {
     let lastPlaytimeRefresh = 0;
     win.on('focus', () => {
       setSleep(false);
+      // Said again even when nothing changed on this side, and the page
+      // itself focused: coming back from a game the window can be in
+      // front while the page has no input focus, and the controller
+      // stays dead in the launcher until a mouse click.
+      send('app:sleep', false);
+      win.webContents.focus();
       updatePassthroughMute();
       pushState();
       schedulePause();

@@ -181,12 +181,17 @@ fn on_win_event(kind: winapi::WinEvent, hwnd: isize) {
     match kind {
         winapi::WinEvent::Foreground => {
             let focused = main_focused(app);
-            if launcher(app).games.main_focused.swap(focused, Ordering::SeqCst) != focused {
-                if focused {
-                    on_focus(app);
-                } else {
-                    on_blur(app);
-                }
+            let changed = launcher(app).games.main_focused.swap(focused, Ordering::SeqCst) != focused;
+            if focused {
+                // Every time, not only on a change: coming back from a game
+                // through the Xbox switcher can find the remembered state
+                // already "focused" (the hook missed the way out), and then
+                // nothing woke the page or gave it the keyboard/gamepad
+                // focus — the launcher showed but the controller did not
+                // move in it until a mouse click. on_focus is idempotent.
+                on_focus(app);
+            } else if changed {
+                on_blur(app);
             }
         }
         winapi::WinEvent::MinimizeStart | winapi::WinEvent::MinimizeEnd => {
@@ -221,6 +226,18 @@ fn on_focus(app: &AppHandle) {
     crate::debug::note("focus", serde_json::json!({ "focused": true }));
     set_occluded(app, false);
     set_sleep(app, false);
+    // Said again even when the host thinks nothing changed: a page that
+    // was suspended when sleep/occlusion last flipped can still believe
+    // it is asleep behind the game, and then it neither polls the
+    // controller nor animates. Both are idempotent on the page.
+    crate::util::send_to(app, "main", "app:sleep", false);
+    crate::util::send_to(app, "main", "window:occluded", false);
+    // The window being foreground is not the page having input focus:
+    // WebView2's child can sit unfocused after a switch back from a game,
+    // and the controller (read by the page) stays dead until a click.
+    if let Some(w) = main_window(app) {
+        crate::webview2::focus_page(&w);
+    }
     controller::update_passthrough_mute(app);
     push_state(app);
     schedule_pause(app);
@@ -532,8 +549,20 @@ pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
     let h = hwnd_of(&win);
     set_occluded(app, false);
     winapi::restore_and_show(h);
-    if !launcher(app).system.focus_window(h).await {
-        let _ = win.set_focus();
+    // Claim focus and verify it landed, like the quick menu does: one
+    // refused try used to leave the launcher showing without input focus
+    // (controller dead in it until a click) when coming back from a game.
+    for _ in 0..5 {
+        if winapi::foreground_hwnd() == h {
+            break;
+        }
+        if !launcher(app).system.focus_window(h).await {
+            let _ = win.set_focus();
+        }
+        if winapi::foreground_hwnd() == h {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(160)).await;
     }
     crate::webview2::focus_page(&win);
     if let Some(nav) = nav {

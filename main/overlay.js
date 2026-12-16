@@ -152,6 +152,9 @@ class OverlayManager {
     this.win.setAlwaysOnTop(true, 'screen-saver');
     this.win.moveTop();
     this.awake(true);
+    // The page must not still believe it is asleep behind the game (that
+    // stops its controller polling): said again here, idempotent there.
+    this.send('app:sleep', false);
     // Open event only once the window is up and the page awake: sent to a
     // throttled page it could be lost, leaving a transparent focused
     // window over the game with the pad trapped and no menu on screen.

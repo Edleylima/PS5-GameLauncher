@@ -5232,13 +5232,14 @@ namespace PS5GameLauncher
         static long forwardSeq;
 
         /// <summary>
-        /// Controller buttons forwarded to the launcher/menu or not. Applied
-        /// at once on the caller's thread (never queued behind a suspend or
-        /// a focus change: a menu that opens before this flips on looks
-        /// frozen on the pad), and a sequence number keeps a late "off"
-        /// from a menu that just closed from landing after the "on" of the
-        /// menu that just opened — that left the open menu with no pad at
-        /// all, frozen until it was closed and reopened.
+        /// Whether the launcher/menu wants the right stick (the pointer).
+        /// Buttons are always reported, like the guide button, and the
+        /// launcher routes them (menu up, passthrough, or dropped): gating
+        /// them on this flag made menu navigation depend on one flip
+        /// landing in time, and when it did not the menu showed with the
+        /// keyboard working and the controller dead in it. Applied at once
+        /// on the caller's thread, sequenced so a late "off" cannot land
+        /// after a newer "on".
         /// </summary>
         public static bool SetForward(bool on, long seq)
         {
@@ -5284,21 +5285,31 @@ namespace PS5GameLauncher
         static bool lastHd;
         static readonly HashSet<string> HdSources = new HashSet<string>();
 
-        static void Emit(string evt, string action, bool repeat)
+        // Events are collected under Gate and written to stdout only after
+        // it is released: writing while holding the lock meant one slow
+        // pipe (the launcher busy behind a game) froze every controller
+        // thread, the guide button included, until it drained.
+        static void Emit(List<Dictionary<string, object>> into, string evt, string action, bool repeat)
         {
             var d = new Dictionary<string, object> { { "event", evt }, { "kind", lastKind }, { "hd", lastHd } };
             if (action != null) d["action"] = action;
             if (repeat) d["repeat"] = true;
-            Program.Emit(d);
+            into.Add(d);
+        }
+
+        static void Flush(List<Dictionary<string, object>> outbox)
+        {
+            foreach (var d in outbox) Program.Emit(d);
         }
 
         public static void Update(string src, int mask)
         {
+            var outbox = new List<Dictionary<string, object>>();
             lock (Gate)
             {
                 int prev;
                 // A DualSense sends hundreds of reports a second; nearly all repeat the same buttons.
-                if (Prev.TryGetValue(src, out prev) && prev == mask) return;
+                if (Prev.TryGetValue(src, out prev) && prev == mask) return; // outbox empty
                 Prev[src] = mask;
                 var pressed = mask & ~prev;
                 if (pressed != 0)
@@ -5306,7 +5317,6 @@ namespace PS5GameLauncher
                     lastKind = src.StartsWith("h") ? "ps" : "xbox";
                     lastHd = HdSources.Contains(src);
                 }
-                var forward = Forward;
                 var released = prev & ~mask;
                 for (var i = 0; i < Bits.Length; i++)
                 {
@@ -5314,25 +5324,24 @@ namespace PS5GameLauncher
                     if ((pressed & bit) != 0)
                     {
                         if (bit == GUIDE) GuideSince[src] = Now();
-                        else if (bit == MUTE) Emit("mute", null, false);
+                        else if (bit == MUTE) Emit(outbox, "mute", null, false);
                         else
                         {
                             // Create button of a PlayStation controller: the capture menu.
-                            if (bit == SELECT && src.StartsWith("h")) Emit("share", null, false);
-                            if (forward)
+                            if (bit == SELECT && src.StartsWith("h")) Emit(outbox, "share", null, false);
                             {
                                 long last;
                                 var now = Now();
                                 if (!LastPadEmit.TryGetValue(Names[i], out last) || now - last > 120)
                                 {
                                     LastPadEmit[Names[i]] = now;
-                                    Emit("pad", Names[i], false);
+                                    Emit(outbox, "pad", Names[i], false);
                                 }
                             }
                         }
                         // Held, these repeat. Square and cross too (deleting on the on-screen
                         // keyboard): the launcher drops their repeats everywhere else.
-                        if (forward && (bit <= RIGHT || bit == X || bit == CONFIRM))
+                        if (bit <= RIGHT || bit == X || bit == CONFIRM)
                         {
                             var key = src + ":" + bit;
                             var t = Now();
@@ -5351,7 +5360,7 @@ namespace PS5GameLauncher
                             if (now - since <= GuideTapMs && now - lastGuideEmit > 700)
                             {
                                 lastGuideEmit = now;
-                                Emit("guide", null, false);
+                                Emit(outbox, "guide", null, false);
                             }
                         }
                     }
@@ -5366,6 +5375,7 @@ namespace PS5GameLauncher
                     }
                 }
             }
+            Flush(outbox);
         }
 
         // The right stick, for the launcher's pointer (the setup's web page): about
@@ -5379,6 +5389,7 @@ namespace PS5GameLauncher
         public static void Stick(string src, double x, double y)
         {
             if (!Forward) return;
+            Dictionary<string, object> evt = null;
             lock (Gate)
             {
                 Sticks[src] = new StickPos { X = x, Y = y };
@@ -5391,9 +5402,9 @@ namespace PS5GameLauncher
                 if (outNow && now - lastStickEmit < 33) return;
                 lastStickEmit = now;
                 stickOut = outNow;
-                var d = new Dictionary<string, object> { { "event", "stick" }, { "x", outNow ? Math.Round(bx, 3) : 0.0 }, { "y", outNow ? Math.Round(by, 3) : 0.0 } };
-                Program.Emit(d);
+                evt = new Dictionary<string, object> { { "event", "stick" }, { "x", outNow ? Math.Round(bx, 3) : 0.0 }, { "y", outNow ? Math.Round(by, 3) : 0.0 } };
             }
+            if (evt != null) Program.Emit(evt);
         }
 
         static void ClearSource(string src)
@@ -5403,7 +5414,7 @@ namespace PS5GameLauncher
 
         static void Repeats()
         {
-            if (!Forward) return;
+            var outbox = new List<Dictionary<string, object>>();
             lock (Gate)
             {
                 if (NextRepeat.Count == 0) return;
@@ -5414,9 +5425,10 @@ namespace PS5GameLauncher
                     var n = ++RepeatCount[key];
                     NextRepeat[key] = now + (n > 6 ? 65 : n > 2 ? 90 : 120);
                     var bit = int.Parse(key.Substring(key.LastIndexOf(':') + 1));
-                    Emit("pad", Names[Array.IndexOf(Bits, bit)], true);
+                    Emit(outbox, "pad", Names[Array.IndexOf(Bits, bit)], true);
                 }
             }
+            Flush(outbox);
         }
 
         public static void Start()
@@ -5430,15 +5442,19 @@ namespace PS5GameLauncher
         /// <summary>An Xbox controller's Share button (XboxPads / Raw Input): the capture menu, as a DualSense's Create button.</summary>
         public static void XboxShare()
         {
+            var outbox = new List<Dictionary<string, object>>();
             lock (Gate)
             {
                 var now = Now();
-                if (now - lastXboxShare < 350) return;
-                lastXboxShare = now;
-                lastKind = "xbox";
-                lastHd = false;
-                Emit("share", null, false);
+                if (now - lastXboxShare >= 350)
+                {
+                    lastXboxShare = now;
+                    lastKind = "xbox";
+                    lastHd = false;
+                    Emit(outbox, "share", null, false);
+                }
             }
+            Flush(outbox);
         }
 
         /// <summary>True when no button on any controller is held.</summary>

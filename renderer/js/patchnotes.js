@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.36.0': {
+    from: '2.35.0',
+    sections: [
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['The Controller Moves in the Quick Menu Again', 'In a game the quick menu opened and closed, but the controller would not move in it — only the keyboard did — and after a couple of tries the game and the menu froze together. The controller now reaches the menu by two roads at once: the helper reports every button all the time, the same way it already reported the PS button, and the menu page reads the controller itself while it has the focus. Either road alone moves the menu, and the same press arriving by both still moves it once. Coming back to the launcher with a game still open also gives the page its focus back on its own, so the controller moves there without needing a mouse click first.'],
+        ],
+      },
+    ],
+  },
   '2.35.0': {
     from: '2.34.0',
     sections: [

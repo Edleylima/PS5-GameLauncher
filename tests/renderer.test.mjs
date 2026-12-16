@@ -964,3 +964,38 @@ test('V35: tap for our menu, hold for Xbox, pad reaches the menu', async () => {
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.35.0'), /Toque pro nosso menu, segurar pro Xbox/);
 });
+
+test('V36: controller reaches the quick menu by two roads, launcher refocuses', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
+  // Buttons are always reported, like the guide button: navigation no
+  // longer depends on the Forward flag flipping in time (the menu showed,
+  // keyboard moved, controller never did). Only the stick stays gated.
+  assert.doesNotMatch(helper, /if \(forward\)\s*\{[^}]*Emit\(outbox, "pad"/);
+  assert.match(helper, /Emit\(outbox, "pad", Names\[i\], false\);/);
+  assert.match(helper, /public static void Stick\(string src, double x, double y\)\s*\{\s*if \(!Forward\) return;/);
+  // Events are written to stdout after Gate is released, so one slow pipe
+  // cannot freeze every controller thread behind the lock.
+  assert.match(helper, /Flush\(outbox\);/);
+  assert.doesNotMatch(helper, /static void Emit\(string evt/);
+  // The menu page reads the controller itself while focused (unless
+  // passthrough), and the same press by both roads moves it once.
+  const page = await readFile(new URL('../renderer/js/overlay.js', import.meta.url), 'utf8');
+  assert.match(page, /if \(!state\.settings\.controllerPassthrough\) useGamepadApi\(\);/);
+  assert.match(page, /setGamepadPolling\(true\);/);
+  assert.match(page, /meta\.source === 'gamepad'\) return;/);
+  const input = await readFile(new URL('../renderer/js/input.js', import.meta.url), 'utf8');
+  assert.match(input, /samePressTwice\(action, source, 300\)/);
+  assert.match(input, /fire\(action, 'helper'\)/);
+  // Coming back to the launcher with a game open: focus reconciled every
+  // foreground change, page input focus restored, awake re-sent.
+  const gamesRs = await readFile(new URL('../src-tauri/src/games.rs', import.meta.url), 'utf8');
+  assert.match(gamesRs, /crate::webview2::focus_page\(&w\);/);
+  assert.match(gamesRs, /send_to\(app, "main", "app:sleep", false\);/);
+  const overlayRs = await readFile(new URL('../src-tauri/src/overlay.rs', import.meta.url), 'utf8');
+  assert.match(overlayRs, /send_to\(app, LABEL, "app:sleep", false\);/);
+  const mainJs = await readFile(new URL('../main/main.js', import.meta.url), 'utf8');
+  assert.match(mainJs, /win\.webContents\.focus\(\);/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.36.0'), /O controle mexe no menu rápido de novo/);
+});

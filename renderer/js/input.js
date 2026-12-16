@@ -152,13 +152,28 @@ function setDevice(d, kind, hd) {
 // The Guide button can arrive twice (browser gamepad + native helper).
 let lastGuideAt = 0;
 
+// A press can arrive by two roads at once — the browser's own gamepad
+// reading ('gamepad') and the native helper ('helper') — most of all in
+// the quick menu, which listens to both so one dead road cannot leave it
+// showing with a controller that does nothing. One press, one move: the
+// same action from the other road right after is the same press.
+const lastPadFire = new Map(); // action -> { at, source }
+function samePressTwice(action, source, within) {
+  if (source !== 'gamepad' && source !== 'helper') return false;
+  const now = performance.now();
+  const last = lastPadFire.get(action);
+  if (last && last.source !== source && now - last.at < within) return true;
+  lastPadFire.set(action, { at: now, source });
+  return false;
+}
+
 function fire(action, source) {
   markCombo(action);
   if (action === 'guide') {
     const now = performance.now();
     if (now - lastGuideAt < 350) return;
     lastGuideAt = now;
-  }
+  } else if (samePressTwice(action, source, 300)) return;
   try {
     handler(action, { source, repeat: false });
   } catch (err) {
@@ -166,9 +181,10 @@ function fire(action, source) {
   }
 }
 
-function fireRepeat(action) {
+function fireRepeat(action, source = 'gamepad') {
+  if (samePressTwice(action, source, 60)) return;
   try {
-    handler(action, { source: 'gamepad', repeat: true });
+    handler(action, { source, repeat: true });
   } catch (err) {
     console.error('[input] handler error', err);
   }
@@ -304,8 +320,8 @@ export function externalAction(action, { repeat = false, kind = null, hd } = {})
   if (repeat) {
     // The helper repeats a held square or cross too; only where it's asked for.
     if (!REPEATABLE.has(action) && !repeats(action)) return;
-    fireRepeat(action);
-  } else fire(action, 'gamepad');
+    fireRepeat(action, 'helper');
+  } else fire(action, 'helper');
 }
 
 /*

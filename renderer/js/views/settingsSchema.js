@@ -329,7 +329,9 @@ function updateItems() {
       type: 'action',
       icon: 'info',
       label: t('What’s New in {v}', { v: displayVersion(l.version) }),
-      run: () => infoDialog({ title: l.name || displayVersion(l.version), html: l.notes.split('\n').map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
+      // The notes are markdown (they are the GitHub release body too):
+      // show the words, not the ## and ** around them.
+      run: () => infoDialog({ title: l.name || displayVersion(l.version), html: l.notes.split('\n').map((line) => line.replace(/^#{1,3}\s+/, '').replace(/^-\s+/, '• ').replace(/\*\*/g, '')).filter((line) => line.trim()).map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
     });
   }
   items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'Once, shortly after the launcher starts (never while a game is running), it checks our GitHub for a new version and lets you know. Turn this off to only check by hand here.'));
