@@ -10,7 +10,7 @@ import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dial
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { openChat } from '../ui/chat.js';
-import { launchGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
+import { launchGame, continueGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
@@ -2065,6 +2065,11 @@ export class QuickMenu {
       subtitle: sessionText(g),
       rows: [
         {
+          icon: 'play',
+          label: 'Back to Game',
+          run: () => this.backToGame(game()),
+        },
+        {
           icon: 'info',
           label: 'Game Details',
           chevron: true,
@@ -2077,6 +2082,16 @@ export class QuickMenu {
         { icon: 'close', label: 'Close Game', danger: true, run: () => this.closeGame(g) },
       ],
     };
+  }
+
+  /** Back to the running game: over the game, closing the menu is the
+   *  whole job (focus returns and the launcher freezes again at once);
+   *  from Home with the game behind it, close first, then bring the
+   *  game's window forward — the same road Continue takes. */
+  backToGame(g) {
+    if (!g || isAppEntry(g)) return;
+    this.close();
+    if (!this.overlay) continueGame(g);
   }
 
   async closeGame(g) {

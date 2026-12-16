@@ -1495,6 +1495,7 @@ export function buildSchema(router) {
             onOff('gameTrailers', 'Game Trailers', 'A Watch Video button on a game’s page. The trailer only loads and plays when you press it.'),
             onOff('exploreMostPlayed', 'Most Played Card', 'The big Most Played card in Explore, with L1 / R1 to walk through your games by play time.'),
             onOff('explorePc', 'This PC Card', 'The This PC card in Explore, with your processor, graphics card, memory and system.'),
+            onOff('exploreAutoCards', 'Cards Pass by Themselves', 'What’s New, Game News and Most Played advance on their own in Explore. They only move while Explore is in front with no game running, and L1 / R1 holds a card still for a while.'),
             onOff('reduceMotion', 'Reduce Motion'),
           ],
         },

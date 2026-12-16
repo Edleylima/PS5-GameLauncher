@@ -999,3 +999,55 @@ test('V36: controller reaches the quick menu by two roads, launcher refocuses', 
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.36.0'), /O controle mexe no menu rápido de novo/);
 });
+
+test('V37: back to game, cards pass by themselves, real CPU clock', async () => {
+  const { readFile } = await import('node:fs/promises');
+  // Back to Game leads the running game's panel; over the game it only
+  // closes the menu, from Home it closes then brings the game forward.
+  const qm = await readFile(new URL('../renderer/js/views/quickmenu.js', import.meta.url), 'utf8');
+  const back = qm.indexOf("label: 'Back to Game'");
+  const details = qm.indexOf("label: 'Game Details'");
+  const close = qm.indexOf("label: 'Close Game', danger: true, run: () => this.closeGame(g)");
+  assert.ok(back > 0 && back < details && details < close);
+  assert.match(qm, /backToGame\(g\) \{\s+if \(!g \|\| isAppEntry\(g\)\) return;\s+this\.close\(\);\s+if \(!this\.overlay\) continueGame\(g\);/);
+  // The three carousel cards advance on staggered clocks, only while
+  // Explore is in front with no game running; manual L1/R1 holds a card.
+  const { autoCardsAllowed, AUTO_CARD_MS, AUTO_CARD_HOLD_MS } = await import('../renderer/js/ui/explore.js');
+  const base = { setting: true, reduceMotion: false, asleep: false, hidden: false, running: false, customizing: false, overlay: false };
+  assert.equal(autoCardsAllowed(base), true);
+  for (const k of ['reduceMotion', 'asleep', 'hidden', 'running', 'customizing', 'overlay']) {
+    assert.equal(autoCardsAllowed({ ...base, [k]: true }), false, k);
+  }
+  assert.equal(autoCardsAllowed({ ...base, setting: false }), false);
+  assert.deepEqual(Object.keys(AUTO_CARD_MS), ['news', 'gamenews', 'activity']);
+  assert.ok(AUTO_CARD_HOLD_MS > AUTO_CARD_MS.activity);
+  const explore = await readFile(new URL('../renderer/js/ui/explore.js', import.meta.url), 'utf8');
+  assert.match(explore, /switchNews\(1, \{ auto: true \}\)/);
+  assert.match(explore, /this\.holdAuto\('news'\)/);
+  assert.match(explore, /data-pc-sub="cpufreq"/);
+  // The real clock comes from Windows' processor-performance counter,
+  // in the live tick as well as the full read; never invented.
+  const pcinfo = await readFile(new URL('../src-tauri/src/pcinfo.rs', import.meta.url), 'utf8');
+  assert.match(pcinfo, /% Processor Performance/);
+  assert.equal((pcinfo.match(/"cpuMhzNow": cpu_mhz_now\(s\.cpu_mhz\)/g) || []).length, 2);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.37.0'), /Voltar ao jogo no menu rápido/);
+  assert.match(releaseNotes('2.37.0'), /Os cartões passam sozinhos/);
+});
+
+test('V37: holding PS is Xbox alone, on every road', async () => {
+  const { isGuideTap, GUIDE_TAP_MS } = await import('../renderer/js/input.js');
+  assert.equal(GUIDE_TAP_MS, 400);
+  assert.equal(isGuideTap(1000, 1000 + GUIDE_TAP_MS), true);
+  assert.equal(isGuideTap(1000, 1000 + GUIDE_TAP_MS + 1), false);
+  assert.equal(isGuideTap(undefined, 1000), false);
+  const { readFile } = await import('node:fs/promises');
+  const input = await readFile(new URL('../renderer/js/input.js', import.meta.url), 'utf8');
+  // The browser road records the press and only fires on a tap release;
+  // it never fires Guide on the press itself.
+  assert.match(input, /if \(a === 'guide'\) guideSince\.set\(pad\.index, now\);/);
+  assert.match(input, /if \(isGuideTap\(since, now\)\) fire\('guide', 'gamepad'\);/);
+  assert.match(input, /else fire\(a, 'gamepad'\);/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.37.0'), /Segurar o PS é só do Xbox/);
+});

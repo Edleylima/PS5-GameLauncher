@@ -513,6 +513,71 @@ fn gpu_usage(luid: &str) -> (Option<f64>, u64) {
     (percent, vram_used)
 }
 
+/// The CPU's real clock right now, in MHz: Windows' "% Processor
+/// Performance" counter (the same source Task Manager's speed comes
+/// from — 100% is the base clock, turbo reads above it, idle below)
+/// times the base MHz from the registry. None when Windows won't say,
+/// so the card shows only the base clock instead of inventing one.
+/// The query stays open between the card's one-second ticks.
+fn cpu_mhz_now(base_mhz: u32) -> Option<u32> {
+    use windows::core::w;
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW,
+        PdhGetFormattedCounterValue, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE,
+        PDH_HCOUNTER, PDH_HQUERY,
+    };
+    if base_mhz == 0 {
+        return None;
+    }
+    struct Counter {
+        query: PDH_HQUERY,
+        perf: PDH_HCOUNTER,
+    }
+    // Only ever touched under the Mutex below.
+    unsafe impl Send for Counter {}
+    static COUNTER: Mutex<Option<Counter>> = Mutex::new(None);
+    let mut slot = COUNTER.lock().unwrap();
+    if slot.is_none() {
+        unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+                return None;
+            }
+            let mut perf = PDH_HCOUNTER::default();
+            let ok = PdhAddEnglishCounterW(
+                query,
+                w!("\\Processor Information(_Total)\\% Processor Performance"),
+                0,
+                &mut perf,
+            ) == 0;
+            if !ok {
+                let _ = PdhCloseQuery(query);
+                return None;
+            }
+            PdhCollectQueryData(query);
+            // A rate: it needs an interval between collects.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            *slot = Some(Counter { query, perf });
+        }
+    }
+    let counter = slot.as_ref().unwrap();
+    unsafe {
+        if PdhCollectQueryData(counter.query) != 0 {
+            return None;
+        }
+        let mut value = PDH_FMT_COUNTERVALUE::default();
+        if PdhGetFormattedCounterValue(counter.perf, PDH_FMT_DOUBLE, None, &mut value) != 0 {
+            return None;
+        }
+        let percent = value.Anonymous.doubleValue;
+        if percent > 0.0 {
+            Some((base_mhz as f64 * percent / 100.0).round() as u32)
+        } else {
+            None
+        }
+    }
+}
+
 /// Primary display's current mode: (width, height, Hz), zeros when unknown.
 fn display() -> (u32, u32, u32) {
     use windows::core::PCWSTR;
@@ -542,6 +607,7 @@ pub fn live() -> Value {
     let (gpu_percent, gpu_vram_used) = gpu_usage(&s.gpu_luid);
     json!({
         "cpuPercent": cpu_percent(),
+        "cpuMhzNow": cpu_mhz_now(s.cpu_mhz),
         "gpuPercent": gpu_percent,
         "gpuVramUsed": gpu_vram_used,
         "ramTotal": ram_total,
@@ -564,6 +630,7 @@ pub fn info() -> Value {
         "cpuCores": s.cpu_cores,
         "cpuThreads": s.cpu_threads,
         "cpuMhz": s.cpu_mhz,
+        "cpuMhzNow": cpu_mhz_now(s.cpu_mhz),
         "cpuArch": s.cpu_arch,
         "cpuCacheL2": s.cpu_cache_l2,
         "cpuCacheL3": s.cpu_cache_l3,

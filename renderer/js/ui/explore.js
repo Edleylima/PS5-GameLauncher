@@ -26,10 +26,23 @@ import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 import { showControllerBattery } from '../dualsense.js';
 import { infoDialog, optionsMenu, confirmDialog } from './dialogs.js';
+import { topOverlay } from './overlay.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
 
 export const NEWS_LIMIT = 60;
+// The three carousel cards pass by themselves (V37), staggered so they
+// never all flip in the same second; a manual L1 / R1 holds that card
+// still for a while. One shared one-second check, no animation loop.
+export const AUTO_CARD_MS = { news: 7000, gamenews: 9000, activity: 11000 };
+export const AUTO_CARD_HOLD_MS = 20000;
+
+/** May the carousel cards pass on their own right now? Only on Home in
+ *  front, awake, no game running, nothing stacked over it, and never
+ *  against Reduce Motion or the setting turned off. */
+export function autoCardsAllowed({ setting, reduceMotion, asleep, hidden, running, customizing, overlay }) {
+  return setting !== false && !reduceMotion && !asleep && !hidden && !running && !customizing && !overlay;
+}
 export const PC_LIVE_MS = 1000; // This PC's live numbers, while its card shows
 const PC_FULL_MS = 60000; // the static specs are re-read at most this often
 const INDIE_TAG = 492; // Steam's community "Indie" tag
@@ -161,6 +174,8 @@ export class ExploreHub {
     this.wantRow = 0;
     this.customizing = false;
     this.savingOrder = false;
+    this.autoDue = { news: 0, gamenews: 0, activity: 0 };
+    this.autoHold = { news: 0, gamenews: 0, activity: 0 };
     this.mostIndex = 0;
     this.mostGame = null;
     this.mostDir = 0;
@@ -237,6 +252,7 @@ export class ExploreHub {
       }
       if (k === null || k === 'profileName') this.paintWelcome();
       if (k === 'showControllerBattery') this.paint('pad');
+      if (k === null || k === 'exploreAutoCards') this.autoDue = { news: 0, gamenews: 0, activity: 0 };
       if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
         this.layout();
         this.render();
@@ -253,6 +269,9 @@ export class ExploreHub {
     on('sleep', (asleep) => (asleep ? clearTimeout(this.pcTimer) : this.loadPc()));
     on('running', () => (state.running && state.running.size ? clearTimeout(this.pcTimer) : this.loadPc()));
     document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(this.pcTimer) : this.loadPc()));
+    // The carousel cards passing by themselves: one cheap check a second,
+    // and it does nothing at all unless Explore is in front (see tickAuto).
+    this.autoTimer = setInterval(() => this.tickAuto(), 1000);
   }
 
   /** Pack the visible widgets into 3-row columns, first fit: tall cards
@@ -384,32 +403,33 @@ export class ExploreHub {
 
   /** L1 / R1 on What's New: the deal before / after, wrapping at the ends
    *  once the 60 are in. */
-  switchNews(d) {
+  switchNews(d, { auto = false } = {}) {
     if (this.updateWaiting() || (this.newsItems.length < 2 && this.newsDone)) {
-      sfx.bump();
-      return;
+      if (!auto) sfx.bump();
+      return false;
     }
     let next = this.newsIndex + d;
     if (next >= this.newsItems.length) {
       if (!this.newsDone) {
         this.fetchNews();
-        sfx.bump();
-        return;
+        if (!auto) sfx.bump();
+        return false;
       }
       next = 0;
     }
     if (next < 0) {
       if (!this.newsDone) {
-        sfx.bump();
-        return;
+        if (!auto) sfx.bump();
+        return false;
       }
       next = this.newsItems.length - 1;
     }
-    sfx.move();
+    if (!auto) sfx.move();
     this.newsDir = d;
     this.newsIndex = next;
     this.newsItem = this.newsItems[this.newsIndex];
     this.paint('news');
+    return true;
   }
 
   openNews() {
@@ -446,16 +466,17 @@ export class ExploreHub {
     }
   }
 
-  switchGameNews(d) {
+  switchGameNews(d, { auto = false } = {}) {
     if (this.gameNewsItems.length < 2) {
-      sfx.bump();
-      return;
+      if (!auto) sfx.bump();
+      return false;
     }
-    sfx.move();
+    if (!auto) sfx.move();
     this.gameNewsDir = d;
     this.gameNewsIndex = (this.gameNewsIndex + d + this.gameNewsItems.length) % this.gameNewsItems.length;
     this.gameNewsItem = this.gameNewsItems[this.gameNewsIndex];
     this.paint('gamenews');
+    return true;
   }
 
   openGameNews() {
@@ -577,6 +598,11 @@ export class ExploreHub {
     ok = setPct('gpu', gpuPct) && ok;
     ok = setPct('ram', pc.ramTotal ? (ramUsed / pc.ramTotal) * 100 : null) && ok;
     if (!ok) return false;
+    const freq = w.el.querySelector('[data-pc-sub="cpufreq"]');
+    if (freq) {
+      const text = pc.cpuMhzNow ? t('now {ghz} GHz', { ghz: (pc.cpuMhzNow / 1000).toFixed(2).replace('.', ',') }) : '';
+      if (freq.textContent !== text) freq.textContent = text;
+    } else if (pc.cpuMhzNow) return false;
     const vram = w.el.querySelector('[data-pc-sub="vram"]');
     if (vram && pc.gpuVram) {
       const text = gpuUsed
@@ -596,6 +622,51 @@ export class ExploreHub {
     }
     w.el._html = null; // the DOM moved on; the next paint rebuilds whole
     return true;
+  }
+
+  /** The three carousel cards passing by themselves (V37): Novidades,
+   *  Notícias dos jogos and Mais jogados advance on their own staggered
+   *  clocks, silently, only while Explore is in front on Home, awake,
+   *  with no game running and nothing over it — so it costs nothing in a
+   *  game, asleep or on another screen. A manual L1 / R1 holds that card
+   *  still for AUTO_CARD_HOLD_MS. Off in Settings > Appearance, and
+   *  Reduce Motion stops it too. */
+  tickAuto() {
+    const now = Date.now();
+    const allowed = autoCardsAllowed({
+      setting: state.settings.exploreAutoCards,
+      reduceMotion: state.settings.reduceMotion,
+      asleep: state.asleep,
+      hidden: document.hidden,
+      running: !!(state.running && state.running.size),
+      customizing: this.customizing,
+      overlay: !!topOverlay(),
+    }) && this.el.isConnected && !!this.el.closest('.view.active');
+    if (!allowed) {
+      // Start each clock again when Explore comes back, instead of every
+      // card flipping the moment it reappears.
+      for (const id of Object.keys(AUTO_CARD_MS)) this.autoDue[id] = now + AUTO_CARD_MS[id];
+      return;
+    }
+    const advance = {
+      news: () => this.switchNews(1, { auto: true }),
+      gamenews: () => this.switchGameNews(1, { auto: true }),
+      activity: () => this.switchMostPlayed(1, { auto: true }),
+    };
+    for (const [id, ms] of Object.entries(AUTO_CARD_MS)) {
+      const w = this.widgets.find((x) => x.id === id);
+      if (!w || !w.shown) continue;
+      if (!this.autoDue[id]) this.autoDue[id] = now + ms;
+      if (now < this.autoDue[id] || now < this.autoHold[id]) continue;
+      this.autoDue[id] = now + ms;
+      advance[id]();
+    }
+  }
+
+  /** A manual L1 / R1: that card stays put for a while before the
+   *  automatic passing takes it again. */
+  holdAuto(id) {
+    if (id in this.autoHold) this.autoHold[id] = Date.now() + AUTO_CARD_HOLD_MS;
   }
 
   paintWelcome() {
@@ -645,17 +716,18 @@ export class ExploreHub {
   }
 
   /** L1 / R1 on Most Played: the game before / after in the ranking. */
-  switchMostPlayed(d) {
+  switchMostPlayed(d, { auto = false } = {}) {
     const ranked = this.rankedMostPlayed();
     if (ranked.length < 2) {
-      sfx.bump();
-      return;
+      if (!auto) sfx.bump();
+      return false;
     }
-    sfx.move();
+    if (!auto) sfx.move();
     this.mostDir = d;
     this.mostIndex = (this.mostIndex + d + ranked.length) % ranked.length;
     this.mostGame = ranked[this.mostIndex];
     this.paint('activity');
+    return true;
   }
 
   buildActivity() {
@@ -982,6 +1054,9 @@ export class ExploreHub {
         ? (pc.cpuCores === pc.cpuThreads ? t('{n} cores', { n: pc.cpuCores }) : t('{c} cores · {t} threads', { c: pc.cpuCores, t: pc.cpuThreads }))
         : pc.cpuThreads ? t('{n} threads', { n: pc.cpuThreads }) : '';
       const ghz = pc.cpuMhz ? `${(pc.cpuMhz / 1000).toFixed(2).replace(/0$/, '').replace('.', ',')} GHz` : '';
+      // The real clock right now (live tick updates it in place); only
+      // shown when Windows actually reports it.
+      const nowGhz = pc.cpuMhzNow ? t('now {ghz} GHz', { ghz: (pc.cpuMhzNow / 1000).toFixed(2).replace('.', ',') }) : '';
       const cache = join([
         pc.cpuCacheL2 ? `L2 ${mb(pc.cpuCacheL2)}` : '',
         pc.cpuCacheL3 ? `L3 ${mb(pc.cpuCacheL3)}` : '',
@@ -989,7 +1064,7 @@ export class ExploreHub {
       rows.push({
         key: 'cpu',
         label: t('Processor'), value: cleanCpu(pc.cpuName),
-        subs: [{ text: join([cores, ghz]) }, { text: join([cache ? t('Cache {size}', { size: cache }) : '', clean(pc.cpuArch)]) }],
+        subs: [{ text: join([cores, ghz]), extra: nowGhz ? { sub: 'cpufreq', text: nowGhz } : null }, { text: join([cache ? t('Cache {size}', { size: cache }) : '', clean(pc.cpuArch)]) }],
         pct: typeof pc.cpuPercent === 'number' ? pc.cpuPercent : null,
         pctLabel: typeof pc.cpuPercent === 'number' ? `${Math.round(pc.cpuPercent)}%` : '',
       });
@@ -1051,7 +1126,7 @@ export class ExploreHub {
     return `${head}<span class="ex-pc-rows">${rows.map((r) => `<span class="ex-pc-row" data-pc="${r.key}">
         <span class="ex-pc-label">${escapeHtml(r.label)}${r.pctLabel ? `<b class="ex-pc-pct">${escapeHtml(r.pctLabel)}</b>` : ''}</span>
         <span class="ex-pc-value">${escapeHtml(r.value)}</span>
-        ${r.subs.filter((sub) => sub.text).map((sub) => `<span class="ex-pc-sub"${sub.sub ? ` data-pc-sub="${sub.sub}"` : ''}>${escapeHtml(sub.text)}</span>`).join('')}
+        ${r.subs.filter((sub) => sub.text).map((sub) => `<span class="ex-pc-sub"${sub.sub ? ` data-pc-sub="${sub.sub}"` : ''}>${escapeHtml(sub.text)}${sub.extra ? ` · <span data-pc-sub="${sub.extra.sub}">${escapeHtml(sub.extra.text)}</span>` : ''}</span>`).join('')}
         ${r.pct !== null ? `<span class="ex-bar"><i style="width:${Math.max(1, Math.min(100, r.pct))}%"></i></span>` : ''}
       </span>`).join('')}</span>`;
   }
@@ -1235,14 +1310,17 @@ export class ExploreHub {
   shoulder(d) {
     if (this.customizing) return this.moveCustom(d), true;
     if (this.current.id === 'news') {
+      this.holdAuto('news');
       this.switchNews(d);
       return true;
     }
     if (this.current.id === 'gamenews') {
+      this.holdAuto('gamenews');
       this.switchGameNews(d);
       return true;
     }
     if (this.current.id === 'activity') {
+      this.holdAuto('activity');
       this.switchMostPlayed(d);
       return true;
     }

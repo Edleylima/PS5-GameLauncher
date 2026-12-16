@@ -49,6 +49,14 @@ const BUTTONS = {
 };
 
 const REPEATABLE = new Set(['up', 'down', 'left', 'right']);
+// Guide/PS: a short tap is ours (quick menu), holding it belongs to
+// Xbox/AnyFSE and must not open our menu too. The native helper already
+// decides on release; the browser road must do the same, or holding PS
+// in the launcher opened our menu on the press, alongside Xbox's.
+export const GUIDE_TAP_MS = 400;
+export function isGuideTap(since, now) {
+  return typeof since === 'number' && now - since <= GUIDE_TAP_MS;
+}
 const FIRST_DELAY = 360;
 
 let handler = () => false;
@@ -218,6 +226,7 @@ window.addEventListener(
       action = LETTER_KEYS[e.key.toLowerCase()];
     }
     if (!action) return;
+    if (action === 'guide' && e.repeat) return;
     e.preventDefault();
     setDevice('keyboard');
     handler(action, { source: 'keyboard', repeat: e.repeat });
@@ -283,6 +292,7 @@ function hdOf(pad) {
 }
 
 const prevButtons = new Map(); // pad index -> Set(actions)
+const guideSince = new Map(); // pad index -> when Guide went down (browser road)
 
 let pollPads = true;
 let pollScheduled = false;
@@ -300,7 +310,7 @@ function ensurePolling() {
 /** The overlay window gets controller input from the native helper instead. */
 export function setGamepadPolling(on) {
   pollPads = !!on;
-  if (!pollPads) held.clear();
+  if (!pollPads) { held.clear(); guideSince.clear(); }
   else ensurePolling();
 }
 
@@ -418,6 +428,7 @@ function pollNow() {
 function resetHeld() {
   hadFocus = false;
   held.clear();
+  guideSince.clear();
   if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
 }
 window.addEventListener('blur', resetHeld);
@@ -448,6 +459,7 @@ function poll(now) {
   connectedCount = anyConnected ? 1 : 0;
   if (!anyConnected) {
     held.clear();
+    guideSince.clear();
     if (probe) pollAgain(false);
     return;
   }
@@ -476,6 +488,7 @@ function poll(now) {
   const focused = document.hasFocus() || (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && state.window.focused !== false);
   if (!focused || !hadFocus) {
     held.clear();
+    guideSince.clear(); // a Guide already held when focus returns is not a tap
     for (let pi = 0; pi < pads.length; pi++) {
       const pad = pads[pi];
       if (pad && pad.connected) prevButtons.set(pad.index, currentPressed(pad));
@@ -507,9 +520,17 @@ function poll(now) {
           for (const k of held.keys()) if (REPEATABLE.has(k)) held.delete(k);
           held.set(a, { next: now + FIRST_DELAY, count: 0 });
         } else if (repeats(a)) held.set(a, { next: now + FIRST_DELAY, count: 0 });
-        fire(a, 'gamepad');
+        // Guide is decided on release, like the helper: a tap opens our
+        // menu, a hold is Xbox's alone and fires nothing here.
+        if (a === 'guide') guideSince.set(pad.index, now);
+        else fire(a, 'gamepad');
       }
       activeSet.add(a);
+    }
+    if (prev.has('guide') && !pressed.has('guide')) {
+      const since = guideSince.get(pad.index);
+      guideSince.delete(pad.index);
+      if (isGuideTap(since, now)) fire('guide', 'gamepad');
     }
     prevButtons.set(pad.index, pressed);
     spareButtons = prev;

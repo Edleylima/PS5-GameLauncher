@@ -116,6 +116,7 @@
   "exploreGameNews": true,
   "gameTrailers": true,
   "explorePc": true,
+  "exploreAutoCards": true,
   "exploreMostPlayed": true,
   "exploreOrder": [],
   "themeEffectColor": "auto"

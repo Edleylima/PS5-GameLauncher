@@ -4,6 +4,29 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.37.0': {
+    from: '2.36.0',
+    sections: [
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['Holding PS Is Xbox’s Alone', 'Holding the PS button still opened our quick menu alongside the Xbox windows when you were in the launcher: the helper already waited for a short tap, but the launcher’s own controller reading fired on the press. Now every road decides on release — a short tap opens our menu, holding PS opens only Xbox, in the launcher just as in a game.'],
+          ['Back to Game in the Quick Menu', 'The running game’s panel in the quick menu now starts with Back to Game, above Game Details and Close Game. Went out to Home with the game still open? Open the quick menu, pick Back to Game, and you are back in it — over the game itself it just closes the menu and hands the controller straight back, freezing the launcher again as always.'],
+        ],
+      },
+      {
+        id: 'explore',
+        icon: 'image',
+        title: 'Explore',
+        items: [
+          ['The Cards Pass by Themselves', 'What’s New, Game News and Most Played now advance on their own in Explore, each on its own clock, so the screen keeps moving without you pressing L1 / R1. They only move while Explore is in front with no game running, a manual L1 / R1 holds that card still for a while, and Settings › Appearance can turn it off.'],
+          ['This PC, With the Real Clock', 'The This PC card already read your processor, graphics card, memory and system straight from Windows; now it also shows the processor’s real clock right now, updating every second beside the base clock — turbo above it, idle below. Anything Windows will not say is still left out instead of invented.'],
+        ],
+      },
+    ],
+  },
   '2.36.0': {
     from: '2.35.0',
     sections: [
