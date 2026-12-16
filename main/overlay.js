@@ -10,7 +10,8 @@ class OverlayManager {
    * @param {object} o
    * @param {import('./system').SystemBridge} o.system
    */
-  constructor({ system, onVisibility, onBeforeShow, onIdle }) {
+  constructor({ system, onVisibility, onBeforeShow, onIdle, mainHwnd }) {
+    this.mainHwnd = mainHwnd || null;
     this.system = system;
     this.onVisibility = onVisibility || (() => {});
     // The launcher wakes up from its in-game sleep before anything shows, and
@@ -20,6 +21,7 @@ class OverlayManager {
     this.win = null;
     this.visible = false;
     this.prevForeground = null;
+    this.overLauncher = false;
     this.hideTimer = null;
   }
 
@@ -140,6 +142,7 @@ class OverlayManager {
     this.win.setIgnoreMouseEvents(false);
     this.visible = true;
     this.opened = false;
+    this.overLauncher = false;
     this.shownAt = Date.now();
     const fg = await this.system.foreground();
     this.prevForeground = fg && fg.hwnd ? fg.hwnd : null;
@@ -152,25 +155,25 @@ class OverlayManager {
     // Open event only once the window is up and the page awake: sent to a
     // throttled page it could be lost, leaving a transparent focused
     // window over the game with the pad trapped and no menu on screen.
+    await Promise.race([Promise.resolve(this.system.setPadForward(true)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
+    if (!this.visible) return;
     this.send('overlay:open', info);
     // Watchdog from the ask, not after the focus dance.
     clearTimeout(this.openTimer);
     const watchdog = (attempt) => {
       this.openTimer = setTimeout(async () => {
         if (!this.visible || this.opened) return;
-        if (attempt === 0) {
+        if (attempt < 2) {
           this.awake(true);
+          this.system.setPadForward(true).catch(() => {});
           this.send('overlay:open', info);
-          watchdog(1);
+          watchdog(attempt + 1);
         } else {
-          await this.hideNow({ restoreFocus: true });
+          await this.hideNow({ restoreFocus: !this.overLauncher });
         }
       }, 1200);
     };
     watchdog(0);
-    // Buttons forwarding before the menu counts as open (bounded wait).
-    await Promise.race([Promise.resolve(this.system.setPadForward(true)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
-    if (!this.visible) return;
     this.onVisibility(true);
     // Take focus so the game stops reacting to input while the menu is open
     // (games read the controller only while they are the foreground window).
@@ -190,17 +193,34 @@ class OverlayManager {
       const now = await this.system.foreground().catch(() => null);
       if (!now || Number(now.hwnd) !== Number(hwnd)) {
         // Never leave a menu up that can't be navigated.
-        await this.hideNow({ restoreFocus: true });
+        await this.hideNow({ restoreFocus: !this.overLauncher });
         return;
       }
     }
     clearInterval(this.focusTimer);
+    let elsewhere = 0;
     this.focusTimer = setInterval(async () => {
       if (!this.visible || !this.win) return clearInterval(this.focusTimer);
-      const fg = await this.system.foreground();
-      if (this.visible && fg && Number(fg.hwnd) !== Number(hwnd)) {
+      // Keep the pad forwarded while the menu is up (heals a lost flip).
+      this.system.setPadForward(true).catch(() => {});
+      const fg = await this.system.foreground().catch(() => null);
+      if (!this.visible || !fg) return;
+      const fgHwnd = Number(fg.hwnd);
+      if (fgHwnd === Number(hwnd)) { elsewhere = 0; return; }
+      const mainHwnd = this.mainHwnd ? Number(this.mainHwnd()) : 0;
+      if (mainHwnd && fgHwnd === mainHwnd) {
+        // Switched to the launcher: menu goes quietly, focus stays there.
+        this.overLauncher = true;
+        await this.hideNow({ restoreFocus: false });
+        return;
+      }
+      if (this.prevForeground && fgHwnd === Number(this.prevForeground)) {
+        elsewhere = 0;
         await this.system.focusWindow(hwnd);
         this.win.moveTop();
+      } else if (++elsewhere >= 2) {
+        // Game Bar / Xbox switcher / another app: don't fight it.
+        await this.hideNow({ restoreFocus: false });
       }
     }, 400);
   }
@@ -219,6 +239,7 @@ class OverlayManager {
   }
 
   async hideNow({ restoreFocus = true } = {}) {
+    if (this.overLauncher) restoreFocus = false;
     clearTimeout(this.hideTimer);
     clearTimeout(this.openTimer);
     if (!this.win || !this.visible) return;

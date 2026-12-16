@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.35.0': {
+    from: '2.34.0',
+    sections: [
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['A Tap for Our Menu, a Hold for Xbox', 'The quick menu still was not right: it sometimes closed by itself, holding the PS button to open the Xbox app switcher opened our menu too, and in a game the controller would not move in it while the keyboard did. Now a short tap on PS opens and closes our menu, and holding PS is left to Xbox alone. The same press arriving twice — the real controller and DS4Windows’ virtual Xbox pad — no longer closes the menu it just opened, the controller buttons are handed to the menu before it shows and kept handed over while it is up, and switching to the launcher with a game behind it closes the menu quietly and stays in the launcher instead of throwing you back into the game.'],
+        ],
+      },
+    ],
+  },
   '2.34.0': {
     from: '2.33.0',
     sections: [

@@ -930,7 +930,7 @@ test('V34: quick menu cannot trap the pad invisible', async () => {
   const sent = overlayRs.indexOf('send_to(app, LABEL, "overlay:open", info);');
   assert.ok(shown > 0 && sent > shown);
   assert.match(overlayRs, /pub fn stuck/);
-  assert.match(overlayRs, /let restore_focus = restore_focus && !games::launcher_in_front\(app\);/);
+  assert.match(overlayRs, /let restore_focus = restore_focus && !over_launcher;/);
   const controllerRs = await readFile(new URL('../src-tauri/src/controller.rs', import.meta.url), 'utf8');
   assert.match(controllerRs, /overlay::stuck\(app\)/);
   assert.match(controllerRs, /on_guide_fresh/);
@@ -938,4 +938,29 @@ test('V34: quick menu cannot trap the pad invisible', async () => {
   assert.match(overlayJs, /stuck\(\)/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.34.0'), /O menu rápido abre de novo, em qualquer lugar/);
+});
+
+test('V35: tap for our menu, hold for Xbox, pad reaches the menu', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
+  // Guide fires on release of a short tap only; holding is Xbox's, and the
+  // same tap from the real pad + DS4Windows' virtual pad reports once.
+  assert.match(helper, /GuideTapMs = 400/);
+  assert.match(helper, /now - since <= GuideTapMs && now - lastGuideEmit > 700/);
+  assert.doesNotMatch(helper, /if \(bit == GUIDE\) Emit\("guide"/);
+  // padForward lands at once on the reader thread, never queued on the pool.
+  assert.match(helper, /cmd == "padForward"\)\s*\{\s*\/\/ Applied on the reader thread/);
+  const overlayRs = await readFile(new URL('../src-tauri/src/overlay.rs', import.meta.url), 'utf8');
+  // Forwarding on before the open event, re-asserted while the menu is up,
+  // and switching to the launcher closes quietly without returning to game.
+  const fwd = overlayRs.indexOf('set_pad_forward(true)');
+  const sent = overlayRs.indexOf('send_to(app, LABEL, "overlay:open", info);');
+  assert.ok(fwd > 0 && sent > fwd);
+  assert.match(overlayRs, /over_launcher\.store\(true/);
+  assert.match(overlayRs, /for attempt in 0\.\.3/);
+  const overlayJs = await readFile(new URL('../main/overlay.js', import.meta.url), 'utf8');
+  assert.match(overlayJs, /overLauncher/);
+  assert.match(overlayJs, /attempt < 2/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.35.0'), /Toque pro nosso menu, segurar pro Xbox/);
 });

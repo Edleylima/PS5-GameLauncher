@@ -370,6 +370,7 @@ function start() {
   const obs = new ObsBridge({ dataDir, settings, send, system, defaultDir: () => path.join(app.getPath('videos'), 'PS5 Game Launcher') });
   overlay = new OverlayManager({
     system,
+    mainHwnd: () => (win && !win.isDestroyed() ? overlay.hwndOf(win) : 0),
     onVisibility: (visible, restoreFocus) => {
       updatePassthroughMute();
       // Closing back onto the game refreezes at once (minimize + sleep);

@@ -35,6 +35,9 @@ pub struct OverlayState {
     /// When show() started: a menu still unanswered long after is stuck
     /// (visible to the host, nothing navigable on screen, pad swallowed).
     shown_at: AtomicI64,
+    /// The user switched to the launcher while this menu was up (Xbox
+    /// switcher): closing it stays in the launcher, never back to the game.
+    over_launcher: AtomicBool,
     /// Bumped on every show / hide: a pending freeze checks it.
     sleep_gen: AtomicU64,
     /// Something chosen in the menu opens in the launcher: the window stays up
@@ -307,6 +310,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     o.opened.store(false, Ordering::SeqCst);
+    o.over_launcher.store(false, Ordering::SeqCst);
     o.shown_at.store(now_ms(), Ordering::SeqCst);
     let (mut rect, mut prev) = target_rect(app).await;
     if !current() {
@@ -390,6 +394,13 @@ pub async fn show(app: &AppHandle, info: Value) {
     // transparent, focused window over the game — no menu on screen, the
     // pad forwarded to a page with nothing open, the game dead under it.
     awake(app, true);
+    // Pad forwarding on before the menu is even asked to open, so the
+    // controller works the moment it shows (keyboard working and pad dead
+    // was this landing late). Bounded; the focus loop re-asserts it.
+    let _ = tokio::time::timeout(Duration::from_millis(800), l.system.set_pad_forward(true)).await;
+    if !current() {
+        return;
+    }
     send_to(app, LABEL, "overlay:open", info);
     if exclusive {
         // The picture goes under the menu before focus is claimed (0.3 s at most).
@@ -413,15 +424,16 @@ pub async fn show(app: &AppHandle, info: Value) {
         let app = app.clone();
         let info = info_again.clone();
         tauri::async_runtime::spawn(async move {
-            for attempt in 0..2 {
+            for attempt in 0..3 {
                 tokio::time::sleep(Duration::from_millis(1200)).await;
                 let o = state(&app);
                 if !visible(&app) || o.focus_gen.load(Ordering::SeqCst) != token || o.opened.load(Ordering::SeqCst) {
                     return;
                 }
                 crate::debug::note("overlay", serde_json::json!({ "pageAsleep": attempt }));
-                if attempt == 0 {
+                if attempt < 2 {
                     awake(&app, true);
+                    let _ = tokio::time::timeout(Duration::from_millis(800), launcher(&app).system.set_pad_forward(true)).await;
                     if let Some(w) = app.get_webview_window(LABEL) {
                         crate::webview2::focus_page(&w);
                     }
@@ -431,13 +443,6 @@ pub async fn show(app: &AppHandle, info: Value) {
                 }
             }
         });
-    }
-    // Buttons must be forwarding before the menu is considered open: a menu
-    // that shows before the helper flips this on looks frozen on the pad.
-    // Bounded, so a slow helper never holds the menu hostage.
-    let _ = tokio::time::timeout(Duration::from_millis(800), l.system.set_pad_forward(true)).await;
-    if !current() {
-        return;
     }
     on_visibility(app, true).await;
     // Ready to take the game's picture (Home's wave starts from it): the
@@ -483,20 +488,43 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     if !focused && winapi::foreground_hwnd() != hwnd {
         crate::debug::note("overlay", serde_json::json!({ "focusFailed": true }));
-        hide_now(app, true).await;
+        hide_now(app, !state(app).over_launcher.load(Ordering::SeqCst)).await;
         return;
     }
     crate::webview2::focus_page(&win);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut elsewhere = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
             let l = launcher(&app);
             if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token {
                 return;
             }
-            let fg = l.system.foreground().await;
-            if visible(&app) && state(&app).focus_gen.load(Ordering::SeqCst) == token && fg.is_some_and(|f| f["hwnd"].as_i64() != Some(hwnd as i64)) {
+            // Keep the pad forwarded for as long as the menu is up: if the
+            // first flip was lost or landed late, this heals it within a
+            // beat instead of leaving a menu the controller can't move.
+            let _ = tokio::time::timeout(Duration::from_millis(800), l.system.set_pad_forward(true)).await;
+            if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token {
+                return;
+            }
+            let fg = l.system.foreground().await.and_then(|f| f["hwnd"].as_i64());
+            let Some(fg) = fg else { continue };
+            if fg == hwnd as i64 {
+                elsewhere = 0;
+                continue;
+            }
+            if fg == games::main_hwnd(&app) as i64 {
+                // The user switched to the launcher (Xbox switcher): the
+                // menu goes quietly and focus stays in the launcher.
+                state(&app).over_launcher.store(true, Ordering::SeqCst);
+                hide_now(&app, false).await;
+                return;
+            }
+            let prev = *state(&app).prev_foreground.lock().unwrap();
+            if Some(fg) == prev {
+                // The game took focus back: claim it again for the menu.
+                elsewhere = 0;
                 l.system.focus_window(hwnd).await;
                 if state(&app).focus_gen.load(Ordering::SeqCst) != token {
                     return;
@@ -504,6 +532,15 @@ pub async fn show(app: &AppHandle, info: Value) {
                 winapi::move_top(hwnd);
                 if let Some(w) = app.get_webview_window(LABEL) {
                     crate::webview2::focus_page(&w);
+                }
+            } else {
+                // Somewhere else entirely (Game Bar, the Xbox switcher,
+                // another app): don't fight it for focus. If it stays
+                // there, the menu closes without throwing anyone back.
+                elsewhere += 1;
+                if elsewhere >= 2 {
+                    hide_now(&app, false).await;
+                    return;
                 }
             }
         }
@@ -677,8 +714,14 @@ pub fn request_close(app: &AppHandle) {
 
 pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     // Already back in the launcher: closing a menu must never yank focus
-    // back into the game from under the user.
-    let restore_focus = restore_focus && !games::launcher_in_front(app);
+    // back into the game from under the user. While the menu is up the
+    // overlay itself holds focus, so launcher_in_front() alone misses the
+    // launcher sitting right behind it — over_launcher remembers the
+    // switch, and a menu opened from the launcher counts too.
+    let over_launcher = state(app).over_launcher.load(Ordering::SeqCst)
+        || games::launcher_in_front(app)
+        || *state(app).prev_foreground.lock().unwrap() == Some(games::main_hwnd(app) as i64);
+    let restore_focus = restore_focus && !over_launcher;
     let l = launcher(app);
     let o = state(app);
     // A late second "closed" must not invalidate an exclusive return already in progress.
@@ -757,6 +800,9 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
         }
         // Back on the game: freeze the launcher completely again, now.
         games::refreeze_after_menu(app);
+    } else if over_launcher && o.hide_gen.load(Ordering::SeqCst) == gen {
+        // Stay in the launcher the user switched to.
+        l.system.focus_window(games::main_hwnd(app)).await;
     }
 }
 

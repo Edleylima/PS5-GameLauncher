@@ -102,7 +102,15 @@ namespace PS5GameLauncher
                 Dictionary<string, object> req = null;
                 try { req = Json.Deserialize<Dictionary<string, object>>(copy); } catch { }
                 var cmd = req != null ? Str(req, "cmd") : null;
-                if (req != null && cmd != null && SerialCmds.Contains(cmd))
+                if (req != null && cmd == "padForward")
+                {
+                    // Applied on the reader thread, at once: the quick menu's
+                    // pad must never wait behind a slow request on the pool
+                    // (a menu that shows before this lands looks frozen on
+                    // the controller while the keyboard already works).
+                    ProcessParsed(req);
+                }
+                else if (req != null && cmd != null && SerialCmds.Contains(cmd))
                 {
                     lock (SerialQueue) SerialQueue.Enqueue(req);
                     SerialWake.Set();
@@ -5245,6 +5253,18 @@ namespace PS5GameLauncher
         }
         static readonly object Gate = new object();
         static readonly Dictionary<string, int> Prev = new Dictionary<string, int>();
+        // Guide/PS: a short tap is ours (quick menu), holding it belongs to
+        // Xbox/AnyFSE (its app switcher) and must not open our menu too.
+        // So the press only starts a clock; the release decides. One physical
+        // pad can arrive twice (the real DualShock over HID and DS4Windows'
+        // virtual Xbox pad), so a tap already reported is not reported again
+        // from the other source — that second report used to close the menu
+        // the first one had just opened.
+        const long GuideTapMs = 400;
+        static readonly Dictionary<string, long> GuideSince = new Dictionary<string, long>();
+        static long lastGuideEmit;
+        // Same double source, other buttons: one press, one report.
+        static readonly Dictionary<string, long> LastPadEmit = new Dictionary<string, long>();
         static readonly Dictionary<string, long> HoldSince = new Dictionary<string, long>();
         static readonly Dictionary<string, long> NextRepeat = new Dictionary<string, long>();
         static readonly Dictionary<string, int> RepeatCount = new Dictionary<string, int>();
@@ -5293,13 +5313,22 @@ namespace PS5GameLauncher
                     var bit = Bits[i];
                     if ((pressed & bit) != 0)
                     {
-                        if (bit == GUIDE) Emit("guide", null, false);
+                        if (bit == GUIDE) GuideSince[src] = Now();
                         else if (bit == MUTE) Emit("mute", null, false);
                         else
                         {
                             // Create button of a PlayStation controller: the capture menu.
                             if (bit == SELECT && src.StartsWith("h")) Emit("share", null, false);
-                            if (forward) Emit("pad", Names[i], false);
+                            if (forward)
+                            {
+                                long last;
+                                var now = Now();
+                                if (!LastPadEmit.TryGetValue(Names[i], out last) || now - last > 120)
+                                {
+                                    LastPadEmit[Names[i]] = now;
+                                    Emit("pad", Names[i], false);
+                                }
+                            }
                         }
                         // Held, these repeat. Square and cross too (deleting on the on-screen
                         // keyboard): the launcher drops their repeats everywhere else.
@@ -5310,6 +5339,20 @@ namespace PS5GameLauncher
                             HoldSince[key] = t;
                             NextRepeat[key] = t + 380;
                             RepeatCount[key] = 0;
+                        }
+                    }
+                    else if ((released & bit) != 0 && bit == GUIDE)
+                    {
+                        long since;
+                        if (GuideSince.TryGetValue(src, out since))
+                        {
+                            GuideSince.Remove(src);
+                            var now = Now();
+                            if (now - since <= GuideTapMs && now - lastGuideEmit > 700)
+                            {
+                                lastGuideEmit = now;
+                                Emit("guide", null, false);
+                            }
                         }
                     }
                     else if ((released & bit) != 0 && HoldSince.Count > 0 && (bit <= RIGHT || bit == X || bit == CONFIRM))
