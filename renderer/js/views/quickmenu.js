@@ -10,7 +10,7 @@ import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dial
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { openChat } from '../ui/chat.js';
-import { launchGame, continueGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
+import { launchGame, continueGame, openApp, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
@@ -102,8 +102,18 @@ export async function pickInputDevice(anchor) {
   }
 }
 
-// Always shown; everything else can be hidden with "Customize".
+// Always shown; everything else can be hidden with "Customize". A running
+// app's bar icon (app:<id>) is fixed too: it is only there while the app
+// runs, and Customize never hides or moves it.
 const FIXED = new Set(['home', 'game', 'notifications', 'settings', 'power']);
+const isFixed = (id) => FIXED.has(id) || String(id).startsWith('app:');
+
+/** Apps running right now (DS4Windows, MSI Afterburner…), oldest first. */
+export function runningAppEntries(games, runningApps, since = {}) {
+  return (games || [])
+    .filter((g) => g && runningApps && runningApps.has(g.id))
+    .sort((a, b) => (since[a.id] || 0) - (since[b.id] || 0));
+}
 
 // The bar's and the panels' icons are solid, as on the PS5 (icons.js qm*).
 const SOLID = {
@@ -287,6 +297,18 @@ export class QuickMenu {
       // (Where the Home button is goes along: the wave back to Home starts there.)
       { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); this.router.home(undefined, at); } },
       g ? { id: 'game', game: g, label: g.name, panel: () => this.gamePanel(g) } : null,
+      // Apps running in the background stand beside the game (V39): pressing
+      // one brings its window forward — or opens its interface when it sits
+      // in the tray. They are never closed, paused or suspended from here.
+      ...runningAppEntries(state.games, state.runningApps, state.runningAppsSince).map((a) => ({
+        id: `app:${a.id}`,
+        app: a,
+        label: a.name,
+        run: () => {
+          this.close();
+          openApp(a);
+        },
+      })),
       { id: 'library', icon: 'library', label: 'Game Library', run: () => (close(), this.router.open('library')) },
       { id: 'notifications', icon: 'bell', label: 'Notifications', panel: () => this.notificationsPanel() },
       // Friends, Party and Messages in one card, as the PS5's Game Base (id kept from "Party").
@@ -320,7 +342,7 @@ export class QuickMenu {
 
   barItems(hiddenList = state.settings.qmHidden) {
     const hidden = new Set(hiddenList || []);
-    return this.orderedItems().filter((it) => FIXED.has(it.id) || !hidden.has(it.id));
+    return this.orderedItems().filter((it) => isFixed(it.id) || !hidden.has(it.id));
   }
 
   /** (Re)build the icon bar for this.items, keeping focus on the same control. */
@@ -328,13 +350,13 @@ export class QuickMenu {
     const keepId = focusId || (this.barNav && this.items[this.barNav.index] ? this.items[this.barNav.index].id : null);
     const hidden = this.customHidden || new Set(state.settings.qmHidden || []);
     const barEls = this.items.map((it, i) => {
-      const ic = it.game
-        ? `<img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt="">`
+      const ic = it.game || it.app
+        ? `<img src="${escapeHtml(gameIconUrl(it.game || it.app) || '')}" alt="">`
         : icon(solid(it.id === 'sound' && (sys.muted || sys.volume === 0) ? 'mute' : it.icon));
       const el = h(
         'button',
         {
-          class: `qm-btn fx qm-${it.id}${this.customizing && !FIXED.has(it.id) && hidden.has(it.id) ? ' off' : ''}`,
+          class: `qm-btn fx ${it.app ? 'qm-app' : `qm-${it.id}`}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}`,
           onmouseenter: () => mouseActive() && this.focus('bar', i, true),
           onclick: () => {
             this.focus('bar', i, true);
@@ -343,13 +365,13 @@ export class QuickMenu {
           },
         },
         h('span', { class: 'qm-label', text: t(it.label) }),
-        h('span', { class: `qm-ic${it.game ? ' qm-game-ic' : ''}`, html: ic }),
+        h('span', { class: `qm-ic${it.game || it.app ? ' qm-game-ic' : ''}`, html: ic }),
         h('span', { class: 'qm-active-dot', 'aria-hidden': 'true' }),
         it.id === 'notifications' ? h('span', { class: 'qm-badge' }) : null,
         it.id === 'music' ? h('span', { class: 'qm-eq', html: '<i></i><i></i><i></i>' }) : null,
         it.id === 'party' ? h('span', { class: 'qm-online' }) : null,
         it.id === 'accessories' ? h('span', { class: 'qm-batt', html: '<i></i>' }) : null,
-        this.customizing && !FIXED.has(it.id) ? h('span', { class: `qm-check${hidden.has(it.id) ? '' : ' on'}`, html: icon('check') }) : null,
+        this.customizing && !isFixed(it.id) ? h('span', { class: `qm-check${hidden.has(it.id) ? '' : ' on'}`, html: icon('check') }) : null,
         // Movable shortcuts wear little arrows while customizing: L1/R1 slides them.
         this.customizing && !isAnchored(it.id) ? h('span', { class: 'qm-move qm-move-l', 'aria-hidden': 'true', text: '‹' }) : null,
         this.customizing && !isAnchored(it.id) ? h('span', { class: 'qm-move qm-move-r', 'aria-hidden': 'true', text: '›' }) : null
@@ -395,7 +417,7 @@ export class QuickMenu {
 
   toggleCustom(i) {
     const it = this.items[i];
-    if (!it || FIXED.has(it.id)) {
+    if (!it || isFixed(it.id)) {
       sfx.bump();
       bump(this.barNav.els[i], 'up');
       return;
@@ -440,7 +462,7 @@ export class QuickMenu {
     const all = this.items;
     let id = 'home';
     for (let i = this.barNav.index; i >= 0; i--) {
-      if (FIXED.has(all[i].id) || !this.customHidden.has(all[i].id)) {
+      if (isFixed(all[i].id) || !this.customHidden.has(all[i].id)) {
         id = all[i].id;
         break;
       }

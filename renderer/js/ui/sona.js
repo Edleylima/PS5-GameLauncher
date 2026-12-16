@@ -1,0 +1,143 @@
+// The 360sona avatar (V39): the Xbox 360 avatar editor, recreated by the
+// 360sona project and drawn by its live runtime in a transparent iframe
+// (https://360sona.com/devs/docs/web-api). No key, no account. The avatar
+// itself is a 1000-byte manifest kept in our settings; the items stream
+// from 360sona, so dressing the avatar needs the internet. After editing,
+// the avatar is also exported as a GLB model saved on this PC
+// (ui/sonaoffline.js), so Home shows it with no connection at all.
+//
+// Credit: the licence lets the "Powered by 360sona" badge stay off the
+// figure when the line, linked, lives in the credits/about instead
+// (Settings › Users and Accounts › Avatar, and About). The exported GLB
+// keeps the credit in its own file details. The items are Microsoft's;
+// nothing of theirs is bundled in this repo.
+
+export const SONA_ORIGIN = 'https://360sona.com';
+export const SONA_CREDIT = 'Powered by 360sona';
+
+/** Editor categories, in the order the old editor grouped them. */
+export const SONA_SECTIONS = [
+  { id: 'hair', label: 'Hair' },
+  { id: 'shirt', label: 'Tops' },
+  { id: 'trousers', label: 'Bottoms' },
+  { id: 'shoes', label: 'Shoes' },
+  { id: 'headwear', label: 'Hats' },
+  { id: 'glasses', label: 'Glasses' },
+  { id: 'gloves', label: 'Gloves' },
+  { id: 'costume', label: 'Costumes' },
+  { id: 'carryable', label: 'Props' },
+  { id: 'wristwear', label: 'Watches' },
+  { id: 'earrings', label: 'Earrings' },
+  { id: 'ring', label: 'Rings' },
+  { id: 'facialHair', label: 'Beards' },
+  { id: 'eyes', label: 'Eyes' },
+  { id: 'eyebrows', label: 'Eyebrows' },
+  { id: 'mouth', label: 'Mouth' },
+  { id: 'nose', label: 'Nose' },
+  { id: 'chin', label: 'Chin' },
+  { id: 'ears', label: 'Ears' },
+];
+
+/** A manifest is exactly 1000 bytes, base64. Anything else is not one. */
+export function isManifest(s) {
+  if (typeof s !== 'string' || s.length < 1000 || s.length > 2000) return false;
+  try {
+    const bin = typeof atob === 'function' ? atob(s) : Buffer.from(s, 'base64').toString('binary');
+    return bin.length === 1000;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the standing avatar may be on screen at all. Off in Settings, a
+ * game running (asleep), the window hidden or neither Home nor the welcome
+ * screen in front: nothing is loaded and nothing draws — zero cost.
+ */
+export function avatarShouldShow({ enabled, asleep, hidden, home, welcome }) {
+  return !!enabled && !asleep && !hidden && !!(home || welcome);
+}
+
+/**
+ * One live-avatar frame, spoken to with postMessage exactly as the docs'
+ * "without the helper" road describes — so no third-party script runs in
+ * the launcher's page, only the frame. Every call is a promise; a call
+ * that never answers (no internet, service down) rejects on its timeout
+ * instead of hanging the surface that asked.
+ */
+export class SonaFrame {
+  constructor(host, { onShown = null, onError = null } = {}) {
+    this.host = host;
+    this.onShown = onShown;
+    this.onError = onError;
+    this.rid = 0;
+    this.pending = new Map();
+    this.destroyed = false;
+    this.frame = document.createElement('iframe');
+    this.frame.src = `${SONA_ORIGIN}/runtime.html`;
+    this.frame.title = 'Avatar';
+    this.frame.setAttribute('aria-hidden', 'true');
+    this.frame.tabIndex = -1;
+    this.frame.style.cssText = 'width:100%;height:100%;border:0;background:transparent;display:block';
+    this._onMessage = (e) => {
+      if (e.origin !== SONA_ORIGIN || this.destroyed) return;
+      const m = e.data;
+      if (!m || m.sona !== 1) return;
+      if (m.type === 'ready') this._readyResolve && this._readyResolve();
+      else if (m.type === 'shown') this.onShown && this.onShown();
+      else if (m.type === 'error') {
+        this._readyReject && this._readyReject(new Error(m.error || 'avatar failed to start'));
+        this.onError && this.onError(m.error);
+      } else if (m.type === 'reply' && this.pending.has(m.rid)) {
+        const p = this.pending.get(m.rid);
+        this.pending.delete(m.rid);
+        clearTimeout(p.timer);
+        if (m.ok) p.resolve(m);
+        else p.reject(new Error(m.error || 'avatar call failed'));
+      }
+    };
+    window.addEventListener('message', this._onMessage);
+    this.ready = new Promise((resolve, reject) => {
+      this._readyResolve = resolve;
+      this._readyReject = reject;
+      this._readyTimer = setTimeout(() => reject(new Error('avatar did not answer')), 60000);
+    });
+    this.ready.then(
+      () => clearTimeout(this._readyTimer),
+      () => clearTimeout(this._readyTimer)
+    );
+    host.append(this.frame);
+  }
+
+  call(type, fields = {}, timeout = 30000) {
+    if (this.destroyed) return Promise.reject(new Error('avatar closed'));
+    const rid = ++this.rid;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(rid);
+        reject(new Error(`avatar ${type} timed out`));
+      }, timeout);
+      this.pending.set(rid, { resolve, reject, timer });
+      this.frame.contentWindow.postMessage({ sona: 1, rid, type, ...fields }, SONA_ORIGIN);
+    });
+  }
+
+  /** Draw the saved avatar, or a first one when there is none yet. */
+  async show(manifest, { clip = 'idle' } = {}) {
+    await this.ready;
+    const r = isManifest(manifest) ? await this.call('avatar', { manifest }, 120000) : await this.call('starter', { gender: 1 }, 120000);
+    if (clip) await this.call('play', { clip }).catch(() => {});
+    return r && r.manifest ? r.manifest : manifest;
+  }
+
+  destroy() {
+    this.destroyed = true;
+    window.removeEventListener('message', this._onMessage);
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('avatar closed'));
+    }
+    this.pending.clear();
+    this.frame.remove();
+  }
+}

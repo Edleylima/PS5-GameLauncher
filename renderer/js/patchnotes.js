@@ -4,6 +4,31 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.39.0': {
+    from: '2.38.0',
+    sections: [
+      {
+        id: 'avatar',
+        icon: 'user',
+        title: 'Avatar',
+        items: [
+          ['Your Avatar, Standing on Home', 'The Xbox 360-style avatar stands on Home and the welcome screen, beside your name, waving as you arrive. Dress it in Settings › Users and Accounts › Avatar › Edit Avatar: clothes, glasses, hats, gloves, shoes, props, colours, face and body, with thousands of items to pick from.'],
+          ['Saved on This PC', 'The saved avatar lives on this PC, so it shows even without internet. Only dressing it in the editor needs a connection. It pauses and unloads while a game runs, and turning Avatar off in Settings removes it from everywhere and loads nothing. Powered by 360sona.'],
+          ['Spin and Play With Him', 'LT and RT spin the avatar on Home and the welcome screen, all the way round. X makes him wave, Y plays a gesture — applause, a cheer, a pose — and clicking him pokes him too. In the editor, LT / RT opens a turning preview of the look you are dressing, and he celebrates when an achievement lands while he is on screen.'],
+          ['Wardrobe Names in Portuguese', 'The editor now names its items in Portuguese — glasses, jackets, colours and styles translated, proper names kept as they are. Translations are remembered on this PC, so they show at once next time, even without internet.'],
+        ],
+      },
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['Apps in the Quick Menu', 'Apps running in the background — DS4Windows, MSI Afterburner and the rest — now stand in the quick menu beside the game. Picking one brings its window forward, or opens its interface when it is sitting in the tray. Apps are still never closed, paused or suspended.'],
+          ['Tray Apps Open Their Interface', 'Clicking DS4Windows or MSI Afterburner while they already run in the background now opens their interface instead of doing nothing.'],
+        ],
+      },
+    ],
+  },
   '2.38.0': {
     from: '2.37.0',
     sections: [

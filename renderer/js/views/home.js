@@ -16,6 +16,7 @@ import { launchGame, gameOptions, isRunning } from '../ui/gameactions.js';
 import { optionsMenu } from '../ui/dialogs.js';
 import { askExit } from '../power.js';
 import { avatarHtml } from '../ui/avatar.js';
+import { SonaHost } from '../ui/sonahost.js';
 import { sys, watchMedia, pollMedia, appName } from '../system.js';
 import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
@@ -253,7 +254,8 @@ export class HomeView {
     this.libPreview = h('div', { class: 'home-libpreview' });
     this.scroller = h('div', { class: 'home-scroller' }, this.carousel, this.titleEl, this.hub.el);
     this.banner = h('div', { class: 'home-banner' });
-    this.el = h('section', { class: 'view home-view' }, this.libBg, this.banner, this.topbar, this.scroller, this.libPreview, this.exploreHead, this.gameHead);
+    this.sona = new SonaHost('home');
+    this.el = h('section', { class: 'view home-view' }, this.libBg, this.banner, this.topbar, this.scroller, this.libPreview, this.exploreHead, this.gameHead, this.sona.el);
     this.el.addEventListener(
       'wheel',
       (e) => {
@@ -818,6 +820,9 @@ export class HomeView {
   /* ---------------------------------------------------------------- */
 
   handle(action) {
+    // The standing avatar answers LT/RT (spin), X (wave) and Y (play);
+    // Home itself uses none of those, and with no figure they fall through.
+    if ((action === 'l2' || action === 'r2' || action === 'x' || action === 'y') && this.sona.handleAction(action)) return true;
     // On Explore's widgets L1 / R1 belong to them (the storage widget's drives).
     if ((action === 'l1' || action === 'r1') && this.zone === 'widgets') {
       if (!this.hub.explore.shoulder(action === 'l1' ? -1 : 1)) sfx.bump();
@@ -1028,6 +1033,7 @@ export class HomeView {
       this.fromLibTimer = setTimeout(() => this.el.classList.remove('from-library', 'anim-back-in'), 500);
     }
     this.active = true;
+    this.sona.sync();
     this.syncTop();
     this.syncMediaWatch();
     if (!this.items.length) this.refresh(true);
@@ -1040,6 +1046,7 @@ export class HomeView {
 
   hide() {
     this.active = false;
+    this.sona.teardown();
     this.syncTop();
     this.syncMediaWatch();
     heroBg.deep(false);

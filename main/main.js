@@ -152,6 +152,10 @@ const DEFAULT_SETTINGS = {
   profileName: 'Player',
   avatar: 0,
   avatarImage: null,
+  avatar3d: true,
+  avatarManifest: null,
+  avatarModel: null,
+  avatarModelFor: null,
   profiles: [],
   profileId: null,
   // Debug mode (renderer/js/debug.js): records hitches for troubleshooting
@@ -1179,6 +1183,14 @@ function start() {
     await fs.promises.copyFile(src, path.join(avatarDir, name));
     return `app://avatar/${name}`;
   });
+  ipcMain.handle('avatar:saveModel', async (_e, data) => {
+    const buf = Buffer.from(String(data || ''), 'base64');
+    if (buf.length < 20 || buf.length > 18000000 || buf.toString('ascii', 0, 4) !== 'glTF') throw new Error('Not a GLB model');
+    const name = `avatar-${Date.now().toString(36)}.glb`;
+    await fs.promises.mkdir(avatarDir, { recursive: true });
+    await fs.promises.writeFile(path.join(avatarDir, name), buf);
+    return `app://avatar/${name}`;
+  });
   ipcMain.handle('profile:removeImage', async (_e, url) => {
     const m = /^app:\/\/avatar\/([\w.-]+)$/.exec(String(url || ''));
     if (m) await fs.promises.rm(path.join(avatarDir, m[1]), { force: true }).catch(() => {});
@@ -1578,7 +1590,17 @@ function start() {
     if (!r) return { continued: false };
     if (monitor.isApp(id)) {
       const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
-      return { continued: !!ok };
+      if (ok) return { continued: true };
+      // Tray tools (DS4Windows, MSI Afterburner) have no visible window to
+      // focus: starting them again shows their interface.
+      const g = library.find(id);
+      if (!g) return { continued: false };
+      try {
+        await launchGame(g, () => monitor.poke(300), { system, preferDirect: false });
+        return { continued: true };
+      } catch {
+        return { continued: false };
+      }
     }
     await resumeNow();
     if (overlay.visible) await overlay.hideNow({ restoreFocus: false });

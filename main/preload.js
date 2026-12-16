@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('api', {
   launch: invoke('game:launch'),
   closeGame: invoke('game:close'),
   continueGame: invoke('game:continue'),
+  saveAvatarModel: invoke('avatar:saveModel'),
   launchCancel: invoke('game:launchCancel'),
   gamesRunning: invoke('games:running'),
   overlayClosed: invoke('overlay:closed'),

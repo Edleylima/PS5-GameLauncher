@@ -1082,3 +1082,79 @@ test('V38: temperatures replace the system line in This PC', async () => {
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.38.0'), /Temperaturas no Este computador/);
 });
+
+test('V39: the avatar shows only when on, awake, visible and on Home/welcome', async () => {
+  const { isManifest, avatarShouldShow, SONA_CREDIT, SONA_SECTIONS } = await import('../renderer/js/ui/sona.js');
+  const good = Buffer.alloc(1000, 7).toString('base64');
+  assert.equal(isManifest(good), true);
+  assert.equal(isManifest(Buffer.alloc(999).toString('base64')), false);
+  assert.equal(isManifest('not a manifest'), false);
+  assert.equal(isManifest(null), false);
+  const base = { enabled: true, asleep: false, hidden: false, home: true, welcome: false };
+  assert.equal(avatarShouldShow(base), true);
+  assert.equal(avatarShouldShow({ ...base, enabled: false }), false);
+  assert.equal(avatarShouldShow({ ...base, asleep: true }), false);
+  assert.equal(avatarShouldShow({ ...base, hidden: true }), false);
+  assert.equal(avatarShouldShow({ ...base, home: false }), false);
+  assert.equal(avatarShouldShow({ ...base, home: false, welcome: true }), true);
+  assert.equal(SONA_CREDIT, 'Powered by 360sona');
+  for (const id of ['hair', 'shirt', 'trousers', 'shoes', 'headwear', 'glasses', 'gloves', 'carryable']) {
+    assert.ok(SONA_SECTIONS.some((s) => s.id === id), id);
+  }
+  const { pickClips } = await import('../renderer/js/ui/sonaoffline.js');
+  assert.deepEqual(pickClips(['Hello there!', 'Just... standing around']), {
+    idle: 'Just... standing around',
+    wave: 'Hello there!',
+    fun: [],
+    celebrate: null,
+  });
+  const all = pickClips(['Hello there!', 'Applause', 'Hooray!', 'Just... standing around', 'Boing!']);
+  assert.deepEqual(all.fun, ['Applause', 'Hooray!', 'Boing!']);
+  assert.equal(all.celebrate, 'Hooray!');
+});
+
+test('V39: running apps stand in the quick menu, outside the saved order', async () => {
+  const { runningAppEntries } = await import('../renderer/js/views/quickmenu.js');
+  const games = [{ id: 'ds4', name: 'DS4Windows' }, { id: 'msi', name: 'MSI Afterburner' }, { id: 'g', name: 'Game' }];
+  const entries = runningAppEntries(games, new Set(['msi', 'ds4']), { ds4: 10, msi: 5 });
+  assert.deepEqual(entries.map((g) => g.id), ['msi', 'ds4']);
+  const { applyQuickOrder, quickOrderIds } = await import('../renderer/js/ui/quickorder.js');
+  const items = [{ id: 'home' }, { id: 'game' }, { id: 'app:ds4' }, { id: 'library' }, { id: 'power' }];
+  assert.deepEqual(applyQuickOrder(items, ['library']).map((i) => i.id), ['home', 'game', 'app:ds4', 'library', 'power']);
+  assert.deepEqual(quickOrderIds(items), ['library']);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.39.0'), /Teu avatar, em pé na tela inicial/);
+  assert.match(releaseNotes('2.39.0'), /Apps no menu rápido/);
+  assert.match(releaseNotes('2.39.0'), /Gira e brinca com ele/);
+  assert.match(releaseNotes('2.39.0'), /Nomes do guarda-roupa em português/);
+});
+
+test('V39: wardrobe item names come out in Portuguese', async () => {
+  const { translateAvatarItemName, avatarNameNeedsTranslation, translateAvatarItemNames } = await import('../renderer/js/ui/sonatranslate.js');
+  assert.equal(translateAvatarItemName('Pyromancer Goggles'), 'Óculos de proteção Pyromancer');
+  assert.equal(translateAvatarItemName('Shutter Shades'), 'Óculos escuros de veneziana');
+  assert.equal(translateAvatarItemName('Shades of Infinity'), 'Óculos escuros do infinito');
+  assert.equal(translateAvatarItemName('Vinyl Glasses'), 'Óculos de vinil');
+  assert.equal(translateAvatarItemName('Male Adventures Sunglasses'), 'Óculos de sol Adventures masculinos');
+  assert.equal(translateAvatarItemName('Black leather jacket'), 'Jaqueta preta de couro');
+  assert.equal(translateAvatarItemName('Woven straw hat'), 'Chapéu trançado de palha');
+  assert.equal(translateAvatarItemName('Quilted parka with fur trim'), 'Parka acolchoada com acabamento de pele');
+  assert.equal(translateAvatarItemName("Theresa's Blindfold"), 'Venda nos olhos Theresa');
+  assert.equal(translateAvatarItemName('Black leather jacket', 'en'), 'Black leather jacket');
+  assert.equal(avatarNameNeedsTranslation('Black leather jacket'), false);
+  assert.equal(avatarNameNeedsTranslation('Pyromancer Goggles'), false);
+  assert.equal(avatarNameNeedsTranslation('woven straw hat'), false);
+  assert.equal(avatarNameNeedsTranslation('flibberty hat'), true);
+  // Offline: dictionary names, no rejection.
+  const offline = await translateAvatarItemNames(['flibberty hat', 'Black leather jacket'], 'pt', null);
+  assert.equal(offline.get('Black leather jacket'), 'Jaqueta preta de couro');
+  // Online batch: only the leftover name is sent, answer swapped in.
+  let sent = '';
+  const fakeFetch = async (url) => {
+    sent = decodeURIComponent(url.split('&q=')[1]);
+    return { ok: true, json: async () => [[['Chapéu maluco', sent]]] };
+  };
+  const online = await translateAvatarItemNames(['flibberty hat'], 'pt', fakeFetch);
+  assert.equal(sent, 'flibberty hat');
+  assert.equal(online.get('flibberty hat'), 'Chapéu maluco');
+});

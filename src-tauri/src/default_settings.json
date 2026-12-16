@@ -117,6 +117,10 @@
   "gameTrailers": true,
   "explorePc": true,
   "exploreAutoCards": true,
+  "avatar3d": true,
+  "avatarManifest": null,
+  "avatarModel": null,
+  "avatarModelFor": null,
   "exploreMostPlayed": true,
   "exploreOrder": [],
   "themeEffectColor": "auto"

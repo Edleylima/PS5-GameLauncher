@@ -112,6 +112,7 @@
     gameLocation: 'game:location',
     pickProfileImage: 'profile:pickImage',
     removeProfileImage: 'profile:removeImage',
+    saveAvatarModel: 'avatar:saveModel',
     launch: 'game:launch',
     closeGame: 'game:close',
     continueGame: 'game:continue',

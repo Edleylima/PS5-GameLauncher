@@ -25,7 +25,7 @@ const KEYS = {
   PageDown: 'r1',
 };
 // Letter shortcuts only when no text field has focus.
-const LETTER_KEYS = { o: 'options', q: 'l1', e: 'r1', x: 'x', y: 'y', f: 'y', '/': 'search', s: 'search' };
+const LETTER_KEYS = { o: 'options', q: 'l1', e: 'r1', z: 'l2', c: 'r2', x: 'x', y: 'y', f: 'y', '/': 'search', s: 'search' };
 
 const BUTTONS = {
   0: 'confirm',

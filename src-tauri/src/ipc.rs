@@ -473,6 +473,24 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             tokio::fs::copy(&src, l.dirs.avatars.join(&name)).await.map_err(|e| e.to_string())?;
             Ok(json!(format!("app://avatar/{name}")))
         }
+        // The saved avatar's own GLB model (V39), exported from the editor
+        // and kept beside the profile pictures so Home can draw it offline.
+        // Base64 in, app://avatar/… out; the credit stays in the file.
+        "avatar:saveModel" => {
+            use base64::Engine;
+            let data = arg_str(&args, 0);
+            if data.len() > 24_000_000 {
+                return Err("Avatar model too large".into());
+            }
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&data).map_err(|e| e.to_string())?;
+            if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+                return Err("Not a GLB model".into());
+            }
+            let name = format!("avatar-{}.glb", radix36(now_ms() as u64));
+            tokio::fs::create_dir_all(&l.dirs.avatars).await.map_err(|e| e.to_string())?;
+            tokio::fs::write(l.dirs.avatars.join(&name), bytes).await.map_err(|e| e.to_string())?;
+            Ok(json!(format!("app://avatar/{name}")))
+        }
         "profile:removeImage" => {
             static AVATAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^app://avatar/([\w.-]+)$").unwrap());
             if let Some(c) = AVATAR.captures(&s_or_empty(&arg(&args, 0))) {

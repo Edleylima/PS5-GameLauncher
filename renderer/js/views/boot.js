@@ -6,6 +6,7 @@ import { h, sleep } from '../util.js';
 import { api, on, emit, state } from '../state.js';
 import { sfx, unlockAudio } from '../sound.js';
 import { avatarHtml, AVATARS } from '../ui/avatar.js';
+import { SonaHost } from '../ui/sonahost.js';
 import { glyph } from '../ui/glyphs.js';
 import { icon, hasPs5Icons, ps5Icon } from '../icons.js';
 import { mouseActive, getPromptStyle } from '../input.js';
@@ -413,7 +414,10 @@ class Welcome {
       // The same golden backdrop, calmer: beams and shapes keep drifting
       // behind the profile instead of the scene changing under it.
       if (this.backdrop) this.backdrop.classList.add('profile');
+      this.sona = new SonaHost('welcome');
+      this.el.append(this.sona.el);
       this.stage.el.append(this.el);
+      this.sona.sync();
       emit('clock');
       this.items = this.buildItems();
       this.sel = Math.max(0, this.items.findIndex((it) => it.profile && it.profile.id === activeProfileId()));
@@ -519,7 +523,8 @@ class Welcome {
       else sfx.bump();
       return;
     }
-    if (action === 'left') this.select(this.sel - 1);
+    else if ((action === 'l2' || action === 'r2' || action === 'x' || action === 'y') && this.sona && this.sona.handleAction(action)) return;
+    else if (action === 'left') this.select(this.sel - 1);
     else if (action === 'right') this.select(this.sel + 1);
     else if (action === 'down') this.focusPower();
     else if (action === 'confirm') this.choose();
@@ -548,6 +553,7 @@ class Welcome {
     this.picked();
     if (it.profile.id !== activeProfileId()) await useProfile(it.profile.id);
     this.offSettings();
+    this.sona.destroy();
     await this.leave();
     this.resolve();
   }

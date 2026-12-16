@@ -8,6 +8,7 @@ import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { epicItems, loadEpic } from '../epic.js';
 import { xboxItems, loadXbox } from '../xbox.js';
 import { AVATARS } from '../ui/avatar.js';
+import { SONA_CREDIT } from '../ui/sona.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
 import { withBuiltinPacks } from '../sound.js';
@@ -1606,6 +1607,19 @@ export function buildSchema(router) {
             { type: 'note', label: 'Add more users, or switch between them, on the welcome screen when the launcher starts.' },
           ],
         },
+        {
+          label: 'Avatar',
+          items: () => [
+            onOff('avatar3d', 'Avatar', 'Your avatar stands on Home and the welcome screen, beside your name. Off, it is gone from everywhere and nothing loads. The saved avatar shows even without internet; dressing it in the editor needs a connection.'),
+            {
+              type: 'action',
+              label: 'Edit Avatar…',
+              icon: 'image',
+              run: async () => (await import('../ui/sonaeditor.js')).openAvatarEditor(),
+            },
+            { type: 'note', label: `${SONA_CREDIT} — https://360sona.com` },
+          ],
+        },
         { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },
         { label: 'Steam Friends', items: steamFriendsItems, onEnter: () => loadFriends() },
         { label: 'Achievements', items: achievementItems, onEnter: () => loadRa() },
@@ -1660,6 +1674,7 @@ export function buildSchema(router) {
             { type: 'info', label: 'Chromium', value: state.info.chrome },
             { type: 'info', label: 'System', value: state.info.platform },
             { type: 'note', label: 'Game artwork and details are provided by Steam and (optionally) SteamGridDB. This launcher is not affiliated with Sony Interactive Entertainment or Valve.' },
+            { type: 'note', label: `${SONA_CREDIT} — https://360sona.com` },
           ],
         },
       ],

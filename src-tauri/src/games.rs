@@ -675,7 +675,19 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     if l.monitor.is_app(id) {
         // Bring the tool forward only: never resume/hide/minimize around it.
         let ok = l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v));
-        return json!({ "continued": ok });
+        if ok {
+            return json!({ "continued": true });
+        }
+        // No visible window: the tool is sitting in the tray (DS4Windows,
+        // MSI Afterburner). Starting it again is how those tools show their
+        // interface — a second copy hands over to the running one and its
+        // window comes up. Still just opening the app: nothing is closed,
+        // paused or suspended.
+        if let Some(g) = library::find(app, id) {
+            let opened = crate::launcher::launch_game(app, &l.system, &g, false).await.is_ok();
+            return json!({ "continued": opened });
+        }
+        return json!({ "continued": false });
     }
     resume_now(app).await;
     if overlay::visible(app) {
