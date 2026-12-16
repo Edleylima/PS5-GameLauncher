@@ -4,7 +4,7 @@
 //! launcher's in-game sleep, what happens when a game ends, and quitting.
 
 use crate::util::{now_ms, send, truthy};
-use crate::{controller, emulators, launcher, library, monitor, overlay, setting, winapi};
+use crate::{controller, emulators, launcher, library, monitor, overlay, performance, setting, winapi};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -305,6 +305,8 @@ fn watch_occlusion(app: &AppHandle) {
 // anything shows).
 
 pub fn update_sleep(app: &AppHandle) {
+    // Focus/menu changes also decide Performance Mode's high priority.
+    performance::reconcile(app);
     let l = launcher(app);
     let gen = l.games.sleep_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let idle = !l.monitor.is_empty() && !launcher_in_front(app) && !overlay::visible(app) && !overlay::toast_shown(app);
@@ -328,6 +330,7 @@ pub fn update_sleep(app: &AppHandle) {
 /// helpers into efficiency mode with trimmed memory. Focus has already been
 /// handed back to the game by the caller.
 pub fn refreeze_after_menu(app: &AppHandle) {
+    performance::reconcile(app);
     let l = launcher(app);
     if l.monitor.is_empty() || overlay::visible(app) || overlay::toast_shown(app) || launcher_in_front(app) {
         return;
@@ -494,6 +497,7 @@ async fn set_game_eco(app: &AppHandle, want: Option<u32>) {
         crate::debug::note("gameEco", json!({ "pid": p, "on": true }));
     }
     *l.games.eco_pid.lock().unwrap() = want;
+    performance::reconcile(app);
 }
 
 pub async fn resume_now(app: &AppHandle) {
@@ -512,6 +516,12 @@ pub async fn resume_now(app: &AppHandle) {
 
 pub fn paused_pid(app: &AppHandle) -> Option<u32> {
     *launcher(app).games.paused_pid.lock().unwrap()
+}
+
+/// The game process currently slowed down behind the launcher, if any
+/// (Performance Mode never gives that one high priority at the same time).
+pub fn eco_pid(app: &AppHandle) -> Option<u32> {
+    *launcher(app).games.eco_pid.lock().unwrap()
 }
 
 /* ---------------------------------------------------------------- */
@@ -534,6 +544,7 @@ pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
 /// Monitor hook: the running list changed.
 pub fn on_change(app: &AppHandle, list: Value) {
     send(app, "game:running", list.clone());
+    performance::reconcile(app);
     schedule_pause(app);
     update_sleep(app);
     if truthy(&setting(app, "controllerPassthrough")) {
@@ -558,6 +569,7 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64, is_app: bool) {
         send(app, "game:exited", json!({ "id": id, "minutes": minutes, "app": true, "shortLived": minutes < 1 }));
         return;
     }
+    performance::reconcile(app);
     let l = launcher(app);
     // It quit while still starting: stop keeping the launcher on top for it.
     // The watch itself goes on for a moment, in case a launcher process handed over.
@@ -992,6 +1004,7 @@ pub fn quit(app: &AppHandle) {
             let _ = sys.request("resume", json!({ "pid": p }), 8000).await;
         });
     }
+    performance::restore_power_now(app);
     // (The helper also gives games their own mode back when it exits.)
     if let Some(p) = *l.games.eco_pid.lock().unwrap() {
         let sys = l.system.clone();

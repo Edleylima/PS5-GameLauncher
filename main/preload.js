@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('api', {
   sgdbApply: invoke('sgdb:apply'),
   backgroundFromFile: invoke('background:fromFile'),
   backgroundFromSgdb: invoke('background:fromSgdb'),
+  backgroundFromSteam: invoke('background:fromSteam'),
   backgroundRemove: invoke('background:remove'),
   gameLocation: invoke('game:location'),
   pickProfileImage: invoke('profile:pickImage'),
@@ -163,6 +164,9 @@ contextBridge.exposeInMainWorld('api', {
   debugState: invoke('debug:state'),
   debugOpenFolder: invoke('debug:openFolder'),
   power: invoke('power:action'),
+  closeStores: invoke('stores:close'),
+  closeUnusedStores: invoke('stores:closeUnused'),
+  performancePrepare: invoke('performance:prepare'),
 
   pathForFile: (file) => webUtils.getPathForFile(file),
 

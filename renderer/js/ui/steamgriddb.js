@@ -157,7 +157,7 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
         render(!reset, reset ? 0 : oldLength);
         // Backgrounds: keep filling the grid (next pages) until there is
         // plenty to choose from, instead of stopping at a handful.
-        if (background && !exhausted && items.length < 24) more();
+        if (background && !exhausted && items.length < 48) more();
       } catch (e) {
         if (ctl.closed || token !== generation) return;
         loading = false; error = errorText(e);
@@ -270,7 +270,10 @@ function chooseSteamGridDBGame(name) {
       if (!results.length) list.append(h('div', { class: 'match-empty', text: error || t('No games found. Try another name.') }));
       nav = new FocusList(els, { index: results.length ? 1 : 0,
         onChange: el => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) });
-      loadThumbnails(els.filter(el => el._row.kind === 'result'), token);
+      // Thumbnails only for the first screenful of results: the list can
+      // hold 30 games now, and fetching art for all of them up front is
+      // exactly the weight a weak processor does not need.
+      loadThumbnails(els.filter(el => el._row.kind === 'result').slice(0, 12), token);
 
     }
 

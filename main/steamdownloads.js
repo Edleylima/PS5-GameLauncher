@@ -722,6 +722,57 @@ class SteamDownloads {
   }
 
   /**
+   * Performance Mode: pause every active Steam download except the game
+   * being opened, in one Steam restart (manifest StateFlags, batched).
+   * True when nothing active is left unpaused; false when a download
+   * could not be paused, so the caller keeps Steam open to protect it.
+   * Never while a game is running: Steam restarts in the background.
+   */
+  pauseActive(excludeAppid) {
+    const run = async () => {
+      if (!this.steamPath || this.monitor.hasGame()) return false;
+      await this.refreshManifests().catch(() => {});
+      const active = this.items()
+        .filter((i) => ['starting', 'queued', 'downloading', 'installing'].includes(i.status))
+        .map((i) => String(i.appid))
+        .filter((appid) => appid !== String(excludeAppid || ''));
+      if (!active.length) return true;
+      const targets = active.map((appid) => this.apps.get(appid)).filter(Boolean);
+      if (targets.length !== active.length) return false; // a starting install has no manifest yet
+      const wasRunning = await this.steamProcess();
+      this.restartingSteam = wasRunning;
+      this.publish(true);
+      try {
+        await this.stopSteam(); // Steam writes its manifests as it closes: change them after
+        for (const a of targets) {
+          const text = await fsp.readFile(a.file, 'utf8');
+          const m = /("StateFlags"\s+")(\d+)(")/.exec(text);
+          if (!m) return false;
+          const flags = (Number(m[2]) & ~S.updateRunning) | S.updateRequired | S.updateStarted | S.updatePaused;
+          if (flags !== Number(m[2])) {
+            await fsp.writeFile(a.file, text.slice(0, m.index) + m[1] + flags + m[3] + text.slice(m.index + m[0].length), 'utf8');
+          }
+        }
+        if (wasRunning) await this.startSteam();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.restartingSteam = false;
+        for (const appid of active) {
+          this.requests.delete(appid);
+          this.waitingSteam.delete(appid);
+        }
+        await this.readAllManifests().catch(() => {});
+        this.publish(true);
+      }
+    };
+    const next = (this.restartQueue || Promise.resolve()).then(run, run);
+    this.restartQueue = next.catch(() => {});
+    return next;
+  }
+
+  /**
    * Install a game the user owns: Steam's install dialog opens (in front of
    * the launcher); once the user confirms, the download shows up like an update.
    */

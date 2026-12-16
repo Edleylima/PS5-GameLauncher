@@ -207,6 +207,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             if has("pauseGames") {
                 games::schedule_pause(&app);
             }
+            if patch.as_object().is_some_and(|p| p.keys().any(|k| k.starts_with("performance"))) {
+                crate::performance::reconcile(&app);
+            }
             if patch.as_object().is_some_and(|p| p.keys().any(|k| k.starts_with("capture"))) {
                 let a = app.clone();
                 tauri::async_runtime::spawn(async move { obs::on_settings(&a).await });
@@ -418,6 +421,28 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             let dir = l.dirs.art.join("theme-background");
             tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
             let Some(name) = metadata::download(&[url], &dir.join(format!("sgdb-{}", now_ms()))).await else {
+                return Err("The artwork could not be downloaded. Please try again.".into());
+            };
+            Ok(json!({ "url": format!("app://art/theme-background/{name}") }))
+        }
+        // Official Steam art as the Home background: the game's own
+        // library hero, for when SteamGridDB search comes up short.
+        // Only the appid comes from the renderer; the URLs are built
+        // here, best first, and only the chosen picture downloads.
+        "background:fromSteam" => {
+            let appid = arg_str(&args, 0);
+            if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
+                return Err("The artwork could not be downloaded. Please try again.".into());
+            }
+            let base = format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}");
+            let urls = vec![
+                format!("{base}/library_hero_2x.jpg"),
+                format!("{base}/library_hero.jpg"),
+                format!("{base}/header.jpg"),
+            ];
+            let dir = l.dirs.art.join("theme-background");
+            tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+            let Some(name) = metadata::download(&urls, &dir.join(format!("steam-{}", now_ms()))).await else {
                 return Err("The artwork could not be downloaded. Please try again.".into());
             };
             Ok(json!({ "url": format!("app://art/theme-background/{name}") }))
@@ -1224,6 +1249,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
             Ok(json!({ "fullscreen": w.is_fullscreen().unwrap_or(false) }))
         }
+        "performance:prepare" => Ok(crate::performance::prepare(&app, &arg_str(&args, 0)).await),
         "stores:close" => Ok(crate::stores::close_stores().await),
         "stores:closeUnused" => {
             // Keep-lists from the renderer: the launched game's store, then

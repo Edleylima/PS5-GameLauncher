@@ -25,6 +25,7 @@ mod monitor;
 mod obs;
 mod overlay;
 mod pcinfo;
+mod performance;
 mod protocol;
 mod scanner;
 mod secure;
@@ -66,6 +67,7 @@ pub struct Launcher {
     pub system: Arc<system::SystemBridge>,
     pub monitor: monitor::GameMonitor,
     pub games: games::GamesState,
+    pub performance: performance::PerformanceState,
     pub overlay: overlay::OverlayState,
     pub controller: controller::ControllerState,
     pub discord: discord::Discord,
@@ -313,6 +315,7 @@ fn main() {
             system: Arc::new(system::SystemBridge::new(system::helper_path())),
             monitor: monitor::GameMonitor::new(monitor::Hooks { on_change: Box::new(games::on_change), on_ended: Box::new(games::on_ended) }),
             games: games::GamesState::default(),
+            performance: performance::PerformanceState::default(),
             overlay: overlay::OverlayState::default(),
             controller: controller::ControllerState::default(),
             discord: discord::Discord::new(dirs.data.join("discord.json")),
@@ -357,6 +360,9 @@ fn main() {
             updater::start(&handle);
             overlay::create(&handle);
             monitor::GameMonitor::start(&handle);
+            // A power plan left on High performance by a crash goes back
+            // now; a game already running gets Performance Mode instead.
+            performance::reconcile(&handle);
             {
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {

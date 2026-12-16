@@ -1233,6 +1233,76 @@ pub async fn control(app: &AppHandle, appid: &str, what: &str) -> Result<Value, 
     Ok(json!(true))
 }
 
+/// Performance Mode: pause every active Steam download except the game
+/// being opened, in one Steam restart (the same manifest change as
+/// control(..., "pause"), batched). True when nothing active is left
+/// unpaused; false when a download could not be paused (an install dialog
+/// with no manifest yet, Steam refusing to close or sign in), so the caller
+/// keeps Steam open to protect it. Never called while a game is running:
+/// Steam restarts in the background, exactly as a manual pause does.
+pub async fn pause_active(app: &AppHandle, exclude_appid: &str) -> bool {
+    if steam_path(app).is_none() || !launcher(app).monitor.is_empty() {
+        return false;
+    }
+    {
+        let a = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || refresh_manifests(&a)).await;
+    }
+    let active: Vec<String> = items(app)
+        .iter()
+        .filter(|it| it["source"] == "steam" && matches!(it["status"].as_str(), Some("starting" | "queued" | "downloading" | "installing")))
+        .filter_map(|it| it["appid"].as_str().map(str::to_string))
+        .filter(|appid| appid != exclude_appid)
+        .collect();
+    if active.is_empty() {
+        return true;
+    }
+    let targets: Vec<App> = {
+        let i = d(app).inner.lock().unwrap();
+        active.iter().filter_map(|appid| i.apps.iter().find(|a| &a.appid == appid).cloned()).collect()
+    };
+    if targets.len() != active.len() {
+        return false; // a starting install has no manifest to mark yet
+    }
+    let _one = d(app).restart_queue.lock().await;
+    let was_running = steam_process();
+    d(app).restarting_steam.store(was_running, Ordering::SeqCst);
+    publish(app, true);
+    let r: Result<(), String> = async {
+        stop_steam(app).await?; // Steam writes its manifests as it closes: change them after
+        for a in &targets {
+            let text = fs::read_to_string(&a.file).map_err(|e| e.to_string())?;
+            static FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"("StateFlags"\s+")(\d+)(")"#).unwrap());
+            let Some(m) = FLAGS.captures(&text) else { return Err("That download can't be changed here.".into()) };
+            let old: u32 = m[2].parse().unwrap_or(0);
+            let flags = (old & !UPDATE_RUNNING) | UPDATE_REQUIRED | UPDATE_STARTED | UPDATE_PAUSED;
+            if flags != old {
+                let whole = m.get(0).unwrap();
+                let new_text = format!("{}{}{}{}{}", &text[..whole.start()], &m[1], flags, &m[3], &text[whole.end()..]);
+                crate::util::atomic_write(Path::new(&a.file), new_text)?;
+            }
+        }
+        if was_running {
+            start_steam(app).await?;
+        }
+        Ok(())
+    }
+    .await;
+    d(app).restarting_steam.store(false, Ordering::SeqCst);
+    {
+        let mut i = d(app).inner.lock().unwrap();
+        for appid in &active {
+            i.requests.remove(appid);
+            i.waiting_steam.remove(appid);
+        }
+    }
+    let a2 = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || read_all_manifests(&a2)).await;
+    publish(app, true);
+    schedule(app);
+    r.is_ok()
+}
+
 /// Install a game the user owns: Steam's install dialog opens (in front of the
 /// launcher); once the user confirms, the download shows up like an update.
 pub async fn install(app: &AppHandle, appid: &str, name: &str, game_id: Value) -> Result<Value, String> {

@@ -108,6 +108,8 @@ class OverlayManager {
       this.win.setAlwaysOnTop(true, 'screen-saver');
       this.toastShown = true;
     }
+    // Performance Mode gives high priority back while a toast is up.
+    this.onIdle();
     this.holdForToasts();
   }
 

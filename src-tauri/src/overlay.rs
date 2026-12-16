@@ -231,6 +231,8 @@ pub async fn popup(app: &AppHandle, n: Value) {
         winapi::show_topmost_at(games::hwnd_of(&win), rect);
         o.toast_shown.store(true, Ordering::SeqCst);
     }
+    // Performance Mode gives high priority back while a toast is up.
+    crate::performance::reconcile(app);
     hold_for_toasts(app);
 }
 

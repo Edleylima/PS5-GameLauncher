@@ -4,6 +4,7 @@
 
 import { on, state } from '../state.js';
 import { appearance, APPEARANCES, derivedGameEffect, gameThemeForGame } from '../appearance.js';
+import { Ps5Particles } from './ps5particles.js';
 
 const root = document.getElementById('hero-bg');
 const canvas = document.createElement('canvas');
@@ -878,11 +879,42 @@ function stop() {
   canvas.classList.remove('on');
 }
 
+// The manual "PS5 Effect": the console's own background particles
+// (ui/ps5particles.js, the login preset, golden/blue flakes rising and
+// tumbling out of focus), picked by hand over any theme or background —
+// the same ones Home's Explore stage shows, without its light, so the
+// art underneath stays. All GPU; paused asleep/hidden like every effect.
+let ps5Fx = null; // { canvas, particles } once made; false without WebGL2
+function syncPs5Fx(on) {
+  if (on && ps5Fx === null) {
+    const el = document.createElement('canvas');
+    el.className = 'theme-fx-ps5';
+    root.append(el);
+    const particles = new Ps5Particles(el, 'bottom');
+    if (!particles.ok) {
+      particles.destroy?.();
+      el.remove();
+      ps5Fx = false;
+    } else { particles.gain = 2.6; ps5Fx = { el, particles }; }
+  }
+  if (!ps5Fx) return false;
+  if (on) {
+    const tint = EFFECT_COLORS[state.settings?.themeEffectColor]?.[0];
+    ps5Fx.particles.setTint(tint ? tint.split(',').map((v) => Number(v) / 255) : null);
+    ps5Fx.el.classList.add('on');
+    ps5Fx.particles.start();
+  } else {
+    ps5Fx.el.classList.remove('on');
+    ps5Fx.particles.stop();
+  }
+  return true;
+}
+
 let palette = '';
 
 export function syncThemeFx() {
   const t = effectTheme();
-  const next = wanted();
+  let next = wanted();
   const manual = (state.settings?.themeEffect || 'auto') !== 'auto';
   colors = EFFECT_COLORS[state.settings?.themeEffectColor]
     || (manual && MANUAL[next])
@@ -890,8 +922,20 @@ export function syncThemeFx() {
   if (next === 'off') {
     kind = 'off';
     stop();
+    syncPs5Fx(false);
     return;
   }
+  if (next === 'ps5fx') {
+    // The console's particles replace the 2D field; without WebGL2 the
+    // PS5 Light below is the closest thing, so fall through to it.
+    if (syncPs5Fx(true)) {
+      kind = 'ps5fx';
+      stop();
+      return;
+    }
+    next = 'ps5';
+    if (!EFFECT_COLORS[state.settings?.themeEffectColor]) colors = CLASSIC.ps5;
+  } else syncPs5Fx(false);
   const changed = next !== kind || colors.join() !== palette;
   const wasOn = kind !== 'off' && canvas.classList.contains('on');
   palette = colors.join();

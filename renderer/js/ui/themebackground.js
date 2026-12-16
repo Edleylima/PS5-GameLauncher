@@ -75,6 +75,50 @@ async function chooseBackgroundFit(anchor) {
   }
 }
 
+/**
+ * Official Steam art: search Steam by game name (the same abbreviation
+ * expansion as the SteamGridDB search, so "gta 5" finds Grand Theft
+ * Auto V) and use that game's own library hero as the background.
+ * Only the chosen picture downloads, in the host.
+ */
+const STEAM_ALIASES = { gta: 'grand theft auto', cod: 'call of duty', rdr: 'red dead redemption', tlou: 'the last of us', gow: 'god of war', nfs: 'need for speed' };
+const STEAM_ROMAN = { 1: 'i', 2: 'ii', 3: 'iii', 4: 'iv', 5: 'v', 6: 'vi' };
+const expandSteamTerm = (term) => term.toLowerCase().split(/\s+/).filter(Boolean)
+  .map(w => STEAM_ALIASES[w] || STEAM_ROMAN[w] || w).join(' ');
+
+async function chooseSteamArt(anchor) {
+  const term = await textDialog({ title: 'Search Steam', value: '' });
+  if (!term?.trim()) return;
+  const wanted = term.trim();
+  const expanded = expandSteamTerm(wanted);
+  const seen = new Map();
+  for (const query of [...new Set([wanted, expanded])]) {
+    for (const hit of await api.searchSteam(query).catch(() => [])) {
+      if (hit.appid && !seen.has(hit.appid)) seen.set(hit.appid, hit);
+    }
+  }
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const results = [...seen.values()]
+    .sort((a, b) => (norm(b.name).startsWith(expanded) - norm(a.name).startsWith(expanded))
+      || a.name.length - b.name.length)
+    .slice(0, 12);
+  if (!results.length) {
+    pushNotification({ error: true, title: "Can't change background", body: t('No games found. Try another name.'), icon: 'info', template: 'A' });
+    return;
+  }
+  const pick = await optionsMenu({
+    title: 'Official Steam Art',
+    anchor,
+    items: results.map(hit => ({ value: hit.appid, label: hit.name, icon: 'image', hint: 'Official Steam background' })),
+  });
+  if (!pick) return;
+  const hit = results.find(r => r.appid === pick.value);
+  const saved = await api.backgroundFromSteam(pick.value);
+  if (!saved || !saved.url) throw new Error('The artwork could not be downloaded. Please try again.');
+  await apply({ url: saved.url, name: hit?.name || wanted, source: 'steam' });
+  pushNotification({ title: 'Background updated', body: hit?.name || '', icon: 'image', silent: false });
+}
+
 /** The Home Background row's menu. anchor: the settings row it opens beside. */
 export async function chooseCustomBackground(anchor) {
   for (;;) {
@@ -87,6 +131,7 @@ export async function chooseCustomBackground(anchor) {
         ...(state.settings.sgdbKey?.trim() || state.info?.sgdb
           ? [{ value: 'sgdb', label: 'Choose from SteamGridDB…', icon: 'image', hint: 'Search a game name for its background art' }]
           : []),
+        { value: 'steam', label: 'Official Steam Art…', icon: 'image', hint: 'Use the game’s official Steam background' },
         ...(cur ? [{ value: 'fit', label: 'Background Fit…', icon: 'image', hint: 'Fill, fit whole, stretch, zoom and position' }] : []),
         ...(cur ? [{ value: 'default', label: 'Back to Default', icon: 'refresh', hint: 'The theme’s own background again' }] : []),
       ],
@@ -109,6 +154,10 @@ export async function chooseCustomBackground(anchor) {
         if (!saved || !saved.url) throw new Error('That image could not be used. Choose another image.');
         await apply({ url: saved.url, name: saved.name || file.split(/[\\/]/).pop(), source: 'file' });
         pushNotification({ title: 'Background updated', body: saved.name || '', icon: 'image', silent: false });
+        continue;
+      }
+      if (choice.value === 'steam') {
+        await chooseSteamArt(anchor);
         continue;
       }
       // SteamGridDB: ask the game name first, then the artwork grid.

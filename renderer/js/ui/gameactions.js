@@ -52,6 +52,21 @@ export function downloadProtectedStores(items) {
 
 const reduced = () => document.body.classList.contains('reduce-motion');
 
+/** Performance Mode and one of its parts (parts default on). */
+export function performancePart(settings, key) {
+  return !!(settings && settings.performanceMode === true && settings[key] !== false);
+}
+
+/**
+ * Stores still protected after Performance Mode tried to pause downloads:
+ * a Steam download that really paused no longer needs Steam kept open.
+ * Epic Launcher downloads cannot be paused from outside, so Epic stays.
+ */
+export function performanceProtectedStores(items, prepared) {
+  const keep = downloadProtectedStores(items);
+  return prepared && prepared.pausedSteamDownloads ? keep.filter((store) => store !== 'steam') : keep;
+}
+
 /** The launch screen's art: the game's background (unless the ripple draws it), a shade, its logo (or name). */
 function launchArt(game, status, { bg = true } = {}) {
   const hero = artUrl(game, 'hero');
@@ -545,12 +560,19 @@ ${t('You’ll lose any unsaved progress.')}`,
   let timeout;
   try {
     await sleep(650);
+    // Performance Mode: pause what can be paused before the game opens
+    // (Steam has to restart for that, so it cannot be done afterwards).
+    // Best effort only: a failure here never stops the game opening.
+    let prepared = null;
+    if (!isAppEntry(game) && performancePart(state.settings, 'performancePauseDownloads') && typeof api.performancePrepare === 'function') {
+      prepared = await api.performancePrepare(game.id).catch(() => null);
+    }
     const result = await api.launch(game.id);
-    // Optional, off by default: once the game is starting, close the other
-    // store apps in the background (never awaited, so launching never waits
-    // on it and nothing polls afterwards).
-    if (!isAppEntry(game) && state.settings.closeUnusedStoresOnLaunch === true && !(result && typeof result.continued === 'boolean')) {
-      api.closeUnusedStores(storesToKeepForGame(game), downloadProtectedStores(state.downloads.items)).catch(() => {});
+    // Optional, off by default (or Performance Mode): once the game is
+    // starting, close the other store apps in the background (never
+    // awaited, so launching never waits on it and nothing polls afterwards).
+    if (!isAppEntry(game) && (state.settings.closeUnusedStoresOnLaunch === true || performancePart(state.settings, 'performanceCloseStores')) && !(result && typeof result.continued === 'boolean')) {
+      api.closeUnusedStores(storesToKeepForGame(game), performanceProtectedStores(state.downloads.items, prepared)).catch(() => {});
     }
     // The monitor can find an already-running game during the ripple. In
     // that case the host switches to it and never sends game:started.
@@ -675,6 +697,120 @@ export async function gameOptions(game, anchor, opts) {
   }
 }
 
+/* Per-game settings shared by installed and not-yet-installed games: what
+ * makes sense to choose before downloading (theme music, pausing in
+ * menus, the controller) is set here and saved on the library entry, so
+ * it is already in place when the game is installed. */
+
+function favoriteItem(game) {
+  return {
+    label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
+    icon: game.favorite ? 'starFill' : 'star',
+    run: () => api.updateGame(game.id, { favorite: !game.favorite }),
+  };
+}
+
+function homePinItem(game) {
+  return {
+    label: game.homePin ? 'Remove from Home Screen' : 'Add to Home Screen',
+    icon: 'fHome',
+    run: () => api.updateGame(game.id, game.homePin ? { homePin: false } : { homePin: true, hidden: false }),
+  };
+}
+
+function themeMusicItem(game, anchor) {
+  return isAppEntry(game) ? null : { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) };
+}
+
+function trailerItems(game, saved) {
+  return [
+    !isAppEntry(game) && trailersEnabled()
+      ? { label: saved ? 'Download Trailer Again' : 'Download Trailer', icon: 'download', hint: saved ? t('Saved · {size}', { size: fmtBytes(saved.size || 0) }) : undefined, run: () => downloadTrailer(findGame(game.id) || game) }
+      : null,
+    saved ? { label: 'Delete Downloaded Trailer', icon: 'trash', danger: true, run: () => deleteSavedTrailer(findGame(game.id) || game) } : null,
+  ];
+}
+
+const PAUSE_MODES = [
+  { value: 'auto', label: 'Automatic', hint: 'Only while the game is offline' },
+  { value: 'always', label: 'Always' },
+  { value: 'never', label: 'Never' },
+];
+
+function pauseInMenusItem(game, anchor) {
+  if (isAppEntry(game)) return null;
+  const pauseMode = game.pauseMode || 'auto';
+  return {
+    label: 'Pause in Menus',
+    icon: 'pause',
+    hint: (PAUSE_MODES.find((m) => m.value === pauseMode) || PAUSE_MODES[0]).label,
+    submenu: true,
+    run: async () => {
+      const choice = await optionsMenu({
+        title: 'Pause While Menus Are Open',
+        anchor,
+        items: PAUSE_MODES.map((m) => ({ ...m, checked: m.value === pauseMode })),
+      });
+      if (choice) await api.updateGame(game.id, { pauseMode: choice.value });
+    },
+  };
+}
+
+// Controller passthrough: single-player games that use the DualSense's own
+// features (HD haptics, adaptive triggers) can get the real controller and
+// are paused while a menu is open instead. With the virtual one, each game
+// can have its own kind of controller (an Xbox one for a game that only
+// knows Xbox buttons, say).
+function controllerItem(game, anchor) {
+  if (isAppEntry(game) || !state.settings.controllerPassthrough) return null;
+  return { label: 'Controller', icon: 'gamepad', submenu: true, run: () => pickControllerMode(game, anchor) };
+}
+
+// Store games can start through their store (kept hidden) or straight from
+// their own executable, without the store client. Installed games only:
+// how a game starts is no use before it is on the PC.
+const STORE_NAMES = { steam: 'Steam', epic: 'Epic Games', ubisoft: 'Ubisoft Connect' };
+
+function launchMethodItem(game, anchor) {
+  const store = STORE_NAMES[game.source];
+  const canDirect = !!(game.direct && game.direct.target) || (game.source === 'steam' && !!game.installDir);
+  if (!store || !canDirect) return null;
+  const LAUNCH_MODES = [
+    { value: 'auto', label: 'Automatic', hint: t(state.settings.preferDirect && game.directSafe ? 'Directly' : 'Through {store}', { store }) },
+    { value: 'direct', label: 'Directly', hint: t('Without {store}', { store }) },
+    { value: 'store', label: t('Through {store}', { store }) },
+  ];
+  const launchMode = game.launchMode || 'auto';
+  return {
+    label: 'Launch Method',
+    icon: 'play',
+    hint: (LAUNCH_MODES.find((m) => m.value === launchMode) || LAUNCH_MODES[0]).label,
+    submenu: true,
+    run: async () => {
+      const choice = await optionsMenu({
+        title: 'Launch Method',
+        anchor,
+        items: LAUNCH_MODES.map((m) => ({ ...m, checked: m.value === launchMode })),
+      });
+      if (!choice || choice.value === launchMode) return;
+      if (choice.value === 'direct') {
+        const ok = await confirmDialog({
+          title: 'Start this game directly?',
+          message: t(
+            game.source === 'ubisoft'
+              ? 'The game starts from its own executable. Ubisoft games still need Ubisoft Connect, which they start in the background themselves. Games with anti-cheat (like BattlEye) may refuse to start this way.'
+              : "The game starts from its own executable without {store}. Online games that need a {store} sign-in may not connect, and some games restart themselves through {store}.",
+            { store }
+          ),
+          confirmLabel: 'Start Directly',
+        });
+        if (!ok) return;
+      }
+      await api.updateGame(game.id, { launchMode: choice.value });
+    },
+  };
+}
+
 async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   const id = game.id;
   const running = isRunningEntry(game);
@@ -689,102 +825,30 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     dl && (dl.status === 'available' || dl.status === 'error' || dl.status === 'paused')
       ? { label: dl.status === 'paused' ? 'Resume Update' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
       : null,
-    {
-      label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
-      icon: game.favorite ? 'starFill' : 'star',
-      run: () => api.updateGame(id, { favorite: !game.favorite }),
-    },
-    {
-      label: game.homePin ? 'Remove from Home Screen' : 'Add to Home Screen',
-      icon: 'fHome',
-      run: () => api.updateGame(id, game.homePin ? { homePin: false } : { homePin: true, hidden: false }),
-    },
+    favoriteItem(game),
+    homePinItem(game),
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
-    isAppEntry(game) ? null : { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
-    !isAppEntry(game) && trailersEnabled()
-      ? { label: saved ? 'Download Trailer Again' : 'Download Trailer', icon: 'download', hint: saved ? t('Saved · {size}', { size: fmtBytes(saved.size || 0) }) : undefined, run: () => downloadTrailer(findGame(id) || game) }
-      : null,
-    saved ? { label: 'Delete Downloaded Trailer', icon: 'trash', danger: true, run: () => deleteSavedTrailer(findGame(id) || game) } : null,
-  ];
-  const PAUSE_MODES = [
-    { value: 'auto', label: 'Automatic', hint: 'Only while the game is offline' },
-    { value: 'always', label: 'Always' },
-    { value: 'never', label: 'Never' },
-  ];
-  const pauseMode = game.pauseMode || 'auto';
-  if (!isAppEntry(game)) items.push({
-    label: 'Pause in Menus',
-    icon: 'pause',
-    hint: (PAUSE_MODES.find((m) => m.value === pauseMode) || PAUSE_MODES[0]).label,
-    submenu: true,
-    run: async () => {
-      const choice = await optionsMenu({
-        title: 'Pause While Menus Are Open',
-        anchor,
-        items: PAUSE_MODES.map((m) => ({ ...m, checked: m.value === pauseMode })),
-      });
-      if (choice) await api.updateGame(id, { pauseMode: choice.value });
-    },
-  });
-  // Controller passthrough: single-player games that use the DualSense's own
-  // features (HD haptics, adaptive triggers) can get the real controller and
-  // are paused while a menu is open instead. With the virtual one, each game
-  // can have its own kind of controller (an Xbox one for a game that only
-  // knows Xbox buttons, say).
-  if (!isAppEntry(game) && state.settings.controllerPassthrough) {
-    items.push({ label: 'Controller', icon: 'gamepad', submenu: true, run: () => pickControllerMode(game, anchor) });
-  }
-  // Store games can start through their store (kept hidden) or straight from
-  // their own executable, without the store client.
-  const STORES = { steam: 'Steam', epic: 'Epic Games', ubisoft: 'Ubisoft Connect' };
-  const canDirect = !!(game.direct && game.direct.target) || (game.source === 'steam' && !!game.installDir);
-  if (STORES[game.source] && canDirect) {
-    const store = STORES[game.source];
-    const LAUNCH_MODES = [
-      { value: 'auto', label: 'Automatic', hint: t(state.settings.preferDirect && game.directSafe ? 'Directly' : 'Through {store}', { store }) },
-      { value: 'direct', label: 'Directly', hint: t('Without {store}', { store }) },
-      { value: 'store', label: t('Through {store}', { store }) },
-    ];
-    const launchMode = game.launchMode || 'auto';
-    items.push({
-      label: 'Launch Method',
-      icon: 'play',
-      hint: (LAUNCH_MODES.find((m) => m.value === launchMode) || LAUNCH_MODES[0]).label,
-      submenu: true,
-      run: async () => {
-        const choice = await optionsMenu({
-          title: 'Launch Method',
-          anchor,
-          items: LAUNCH_MODES.map((m) => ({ ...m, checked: m.value === launchMode })),
-        });
-        if (!choice || choice.value === launchMode) return;
-        if (choice.value === 'direct' && game.source !== 'xbox') {
-          const ok = await confirmDialog({
-            title: 'Start this game directly?',
-            message: t(
-              game.source === 'ubisoft'
-                ? 'The game starts from its own executable. Ubisoft games still need Ubisoft Connect, which they start in the background themselves. Games with anti-cheat (like BattlEye) may refuse to start this way.'
-                : "The game starts from its own executable without {store}. Online games that need a {store} sign-in may not connect, and some games restart themselves through {store}.",
-              { store }
-            ),
-            confirmLabel: 'Start Directly',
-          });
-          if (!ok) return;
-        }
-        await api.updateGame(id, { launchMode: choice.value });
-      },
-    });
-  }
-  items.push(
+    themeMusicItem(game, anchor),
+    ...trailerItems(game, saved),
+    pauseInMenusItem(game, anchor),
+    controllerItem(game, anchor),
+    launchMethodItem(game, anchor),
     // Its files, name, where it shows, its start arguments and removing it, in
     // a block of its own at the bottom (where the PS5 has Eject Disc).
     { section: true },
-    { label: 'Manage', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) }
-  );
+    { label: 'Manage', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) },
+  ];
   return optionsMenu({ title: game.name, anchor, wide: true, items: items.filter(Boolean) });
 }
 
-/** A Steam or Epic game that isn't on this PC: download it, or tidy up its library entry. */
+/**
+ * A game that isn't on this PC yet: download it, and set up everything that
+ * makes sense before downloading — the same per-game settings an installed
+ * game has, in the same order. They are saved on the library entry, so
+ * they are already in place when the game is installed. What only makes
+ * sense with the game on disk (closing it, its file location, deleting it)
+ * stays out.
+ */
 async function notInstalledOptions(game, anchor, dl) {
   const id = game.id;
   const saved = !isAppEntry(game) && trailersEnabled() ? await savedTrailer(game) : null;
@@ -793,21 +857,15 @@ async function notInstalledOptions(game, anchor, dl) {
     anchor,
     items: [
       dl ? null : { label: 'Download', icon: 'download', run: () => startInstall(findGame(id) || game) },
-      {
-        label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
-        icon: game.favorite ? 'starFill' : 'star',
-        run: () => api.updateGame(id, { favorite: !game.favorite }),
-      },
-    {
-        label: game.homePin ? 'Remove from Home Screen' : 'Add to Home Screen',
-        icon: 'fHome',
-        run: () => api.updateGame(id, game.homePin ? { homePin: false } : { homePin: true, hidden: false }),
-      },
+      favoriteItem(game),
+      homePinItem(game),
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
-      !isAppEntry(game) && trailersEnabled()
-        ? { label: saved ? 'Download Trailer Again' : 'Download Trailer', icon: 'download', hint: saved ? t('Saved · {size}', { size: fmtBytes(saved.size || 0) }) : undefined, run: () => downloadTrailer(findGame(id) || game) }
-        : null,
-      saved ? { label: 'Delete Downloaded Trailer', icon: 'trash', danger: true, run: () => deleteSavedTrailer(findGame(id) || game) } : null,
+      themeMusicItem(game, anchor),
+      ...trailerItems(game, saved),
+      pauseInMenusItem(game, anchor),
+      controllerItem(game, anchor),
+      // No Launch Method here: how the game starts only matters once it is
+      // on the PC, so it stays with the installed games.
       // Steam's: the launcher's own Steam Store page; Epic's: its store in the Epic Games Launcher.
       game.source === 'steam' && game.steamAppId ? { label: 'View in Steam Store', icon: 'bag', run: () => emit('open-store', { appid: String(game.steamAppId) }) } : null,
       game.source === 'epic' && game.epicSlug ? { label: 'View in Epic Games Store', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(game.epicSlug)}`) } : null,

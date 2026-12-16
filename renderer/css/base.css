@@ -1266,7 +1266,8 @@ body.asleep *::after,
 
 
 /* Dynamic game-theme effect (ui/themefx.js), over the art and its scrim. */
-.theme-fx {
+.theme-fx,
+.theme-fx-ps5 {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1276,4 +1277,5 @@ body.asleep *::after,
   opacity: 0;
   transition: opacity 0.6s var(--ease);
 }
-.theme-fx.on { opacity: 1; }
+.theme-fx.on,
+.theme-fx-ps5.on { opacity: 1; }

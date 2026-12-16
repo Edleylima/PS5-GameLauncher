@@ -165,13 +165,178 @@ async fn request(user_key: &str, endpoint: &str) -> Result<Value, String> {
     get(&access, endpoint, 1).await
 }
 
+/// Smarter search (mirrored in main/sgdb.js): "gta 5" must find Grand
+/// Theft Auto V, not a pile of mods. The term is expanded (known
+/// abbreviations, numbers to roman numerals) and every variant is
+/// asked; results merge, dedupe and rank exact/main games first, mods
+/// and fangames last. Only runs when the user searches.
+fn normalize(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars() {
+        let c = match c {
+            'à'..='å' | 'À'..='Å' => 'a',
+            'è'..='ë' | 'È'..='Ë' => 'e',
+            'ì'..='ï' | 'Ì'..='Ï' => 'i',
+            'ò'..='ö' | 'Ò'..='Ö' => 'o',
+            'ù'..='ü' | 'Ù'..='Ü' => 'u',
+            'ç' | 'Ç' => 'c',
+            'ñ' | 'Ñ' => 'n',
+            '&' => {
+                out.push_str(" and ");
+                continue;
+            }
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn expand_term(term: &str, roman: bool) -> String {
+    normalize(term)
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let alias = match w {
+                "gta" => Some("grand theft auto"),
+                "cod" => Some("call of duty"),
+                "rdr" => Some("red dead redemption"),
+                "tlou" => Some("the last of us"),
+                "gow" => Some("god of war"),
+                "nfs" => Some("need for speed"),
+                "ff" => Some("final fantasy"),
+                "mk" => Some("mortal kombat"),
+                "sf" => Some("street fighter"),
+                "cs" => Some("counter strike"),
+                "lol" => Some("league of legends"),
+                "wow" => Some("world of warcraft"),
+                "dbd" => Some("dead by daylight"),
+                "ow" => Some("overwatch"),
+                "re" => Some("resident evil"),
+                "ac" => Some("assassins creed"),
+                "dmc" => Some("devil may cry"),
+                "kh" => Some("kingdom hearts"),
+                "botw" => Some("breath of the wild"),
+                "totk" => Some("tears of the kingdom"),
+                _ => None,
+            };
+            if let Some(a) = alias {
+                return a.to_string();
+            }
+            if roman {
+                let r = match w {
+                    "1" => Some("i"), "2" => Some("ii"), "3" => Some("iii"),
+                    "4" => Some("iv"), "5" => Some("v"), "6" => Some("vi"),
+                    "7" => Some("vii"), "8" => Some("viii"), "9" => Some("ix"),
+                    "10" => Some("x"), "11" => Some("xi"), "12" => Some("xii"),
+                    "13" => Some("xiii"), "14" => Some("xiv"), "15" => Some("xv"),
+                    "16" => Some("xvi"),
+                    _ => None,
+                };
+                if let Some(r) = r {
+                    return r.to_string();
+                }
+            }
+            w.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn search_terms(term: &str) -> Vec<String> {
+    let roman = expand_term(term, true);
+    let mut out: Vec<String> = Vec::new();
+    for variant in [
+        term.trim().to_string(),
+        expand_term(term, false),
+        roman.clone(),
+        roman.replacen("grand theft auto", "gta", 1),
+    ] {
+        if !variant.is_empty() && !out.iter().any(|v| normalize(v) == normalize(&variant)) {
+            out.push(variant);
+        }
+    }
+    out.truncate(4);
+    out
+}
+
+fn rank_score(name: &str, queries: &[String], verified: bool, order: usize) -> i64 {
+    let n = normalize(name);
+    let words: Vec<&str> = n.split(' ').collect();
+    let mut best = 0i64;
+    for q in queries {
+        let tokens: Vec<&str> = q.split(' ').filter(|w| !w.is_empty()).collect();
+        let mut score = tokens.iter().filter(|w| words.contains(w)).count() as i64 * 80;
+        if !tokens.is_empty() && tokens.iter().all(|w| words.contains(w)) {
+            score += 500;
+        }
+        if n == *q {
+            score += 1000;
+        } else if n.starts_with(q.as_str()) {
+            score += 700;
+        }
+        best = best.max(score);
+    }
+    best -= (words.len().saturating_sub(4) as i64) * 8;
+    if verified {
+        best += 120;
+    }
+    if words.iter().any(|w| ["mod", "fangame", "unofficial", "fanmade"].contains(w))
+        || n.contains("fan game")
+        || name.to_lowercase().contains("(mod)")
+    {
+        best -= 350;
+    }
+    best - order.min(20) as i64
+}
+
 pub async fn search(key: &str, term: &str) -> Result<Value, String> {
     let term: String = term.trim().chars().take(200).collect();
     if term.is_empty() {
         return Ok(json!([]));
     }
-    let data = request(key, &format!("/search/autocomplete/{}", crate::util::encode_uri_component(&term))).await?;
-    Ok(Value::Array(data.as_array().into_iter().flatten().map(|g| json!({ "id": g["id"], "name": g["name"] })).collect()))
+    let mut games: Vec<Value> = Vec::new();
+    let mut last_err: Option<String> = None;
+    for variant in search_terms(&term) {
+        match request(key, &format!("/search/autocomplete/{}", crate::util::encode_uri_component(&variant))).await {
+            Ok(data) => {
+                for g in data.as_array().into_iter().flatten() {
+                    if g["id"].is_null() || g["name"].as_str().unwrap_or("").is_empty() {
+                        continue;
+                    }
+                    if !games.iter().any(|seen| seen["id"] == g["id"]) {
+                        games.push(json!({
+                            "id": g["id"], "name": g["name"],
+                            "verified": g["verified"] == true,
+                        }));
+                    }
+                }
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if games.is_empty() {
+        if let Some(e) = last_err {
+            return Err(e);
+        }
+    }
+    let mut queries = vec![normalize(&term), expand_term(&term, false), expand_term(&term, true)];
+    queries.sort();
+    queries.dedup();
+    let mut scored: Vec<(i64, Value)> = games
+        .into_iter()
+        .enumerate()
+        .map(|(order, g)| {
+            let score = rank_score(g["name"].as_str().unwrap_or(""), &queries, g["verified"] == true, order);
+            (score, g)
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    Ok(Value::Array(scored.into_iter().take(30).map(|(_, g)| g).collect()))
 }
 
 pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Result<Value, String> {
@@ -256,6 +421,17 @@ mod tests {
         assert_eq!(valid_proxy("https://u:p@a.example"), None);
         assert_eq!(valid_proxy("https://a.example/?x=1"), None);
         assert_eq!(valid_proxy(""), None);
+    }
+
+    #[test]
+    fn gta_5_search_expands_and_ranks_the_main_game_first() {
+        let terms = search_terms("gta 5");
+        assert!(terms.iter().any(|t| t == "grand theft auto v"), "{terms:?}");
+        let queries = vec![normalize("gta 5"), expand_term("gta 5", true)];
+        let main = rank_score("Grand Theft Auto V", &queries, true, 5);
+        let modded = rank_score("GTA IV: San Andreas (Mod)", &queries, false, 0);
+        let underground = rank_score("GTA: Underground", &queries, false, 1);
+        assert!(main > modded && main > underground);
     }
 
     #[test]

@@ -4,6 +4,36 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.31.0': {
+    from: '2.30.0',
+    sections: [
+      {
+        id: 'library',
+        icon: 'gamepad',
+        title: 'Library',
+        items: [
+          ['Set Up Before Downloading', 'A game that is not installed yet now has the settings that make sense before downloading, in its Options: Theme Music, Pause in Menus and the controller choice, just like an installed game. They are saved and already in place when the game is installed. What only makes sense with the game on the PC stays with the installed games.'],
+        ],
+      },
+      {
+        id: 'performance',
+        icon: 'power',
+        title: 'Performance',
+        items: [
+          ['Performance Mode, If You Want It', 'Settings › System now has Performance Mode, made for a weak processor. Turn it on and, when a game opens, the launcher closes the other stores, pauses the downloads that can be paused, gives the game high processor priority and switches Windows to the High performance power plan while you play. When the game closes, everything goes back to how it was. Tools in Apps, like DS4Windows, are never closed, an Epic download cannot be paused from outside so Epic stays open while it downloads, and if any part fails the game still opens. It comes turned off; each part can be turned off on its own.'],
+        ],
+      },
+      {
+        id: 'appearance',
+        icon: 'image',
+        title: 'Appearance',
+        items: [
+          ['Finding a Background That Works', 'Choosing a Home background from SteamGridDB got smarter: searching “gta 5” now finds Grand Theft Auto V first instead of a pile of mods, with many more games to scroll through and many more background pictures per game. And there is a new Official Steam Art choice in the same menu, which uses the game’s own official Steam background when SteamGridDB comes up short.'],
+          ['The PS5 Effect, Anywhere', 'The console’s own background particles — the golden and blue flakes rising and floating out of focus — can now be picked by hand as PS5 Effect in Settings › System › Appearance › Theme Effect, over any theme or background, not just on the PS5 design. It keeps its own colours, or takes the Effect Colour if you pick one, and pauses while a game is running.'],
+        ],
+      },
+    ],
+  },
   '2.30.0': {
     from: '2.29.0',
     sections: [

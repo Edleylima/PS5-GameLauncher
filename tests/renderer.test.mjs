@@ -733,3 +733,133 @@ test('V30 power menu can restart the launcher itself', async () => {
   const legacy = await readFile(new URL('../main/main.js', import.meta.url), 'utf8');
   assert.match(legacy, /app\.relaunch\(\); app\.exit\(0\)/);
 });
+
+test('V31 not-installed games get the settings that make sense before downloading', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  const notes = releaseNotes('2.31.0');
+  assert.match(notes, /Novidades da V31/);
+  assert.match(notes, /Configurar antes de baixar/);
+  for (const v of ['2.25.0', '2.26.0', '2.27.0', '2.28.0', '2.29.0', '2.30.0', '2.31.0']) assert.ok(releaseNotes(v), v);
+  const actions = await readFile(new URL('../renderer/js/ui/gameactions.js', import.meta.url), 'utf8');
+  const notInstalled = actions.slice(actions.indexOf('async function notInstalledOptions'), actions.indexOf('async function manageGame'));
+  // Theme music, pause in menus and the controller choice can be set
+  // before downloading and are saved on the library entry.
+  assert.match(notInstalled, /themeMusicItem\(game, anchor\)/);
+  assert.match(notInstalled, /pauseInMenusItem\(game, anchor\)/);
+  assert.match(notInstalled, /controllerItem\(game, anchor\)/);
+  // How the game starts is no use before it is on the PC: no Launch
+  // Method (and no closing/deleting) for a game that is not installed.
+  assert.doesNotMatch(notInstalled, /launchMethodItem\(/);
+  assert.doesNotMatch(notInstalled, /Close Game/);
+  const installed = actions.slice(actions.indexOf('async function gameOptionsMenu'), actions.indexOf('async function notInstalledOptions'));
+  assert.match(installed, /launchMethodItem\(game, anchor\)/);
+  assert.match(installed, /themeMusicItem\(game, anchor\)/);
+  assert.match(installed, /pauseInMenusItem\(game, anchor\)/);
+});
+
+test('V31 SteamGridDB background search finds the main game and Steam art is an option', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { createRequire } = await import('node:module');
+  const sgdb = createRequire(import.meta.url)('../main/sgdb.js');
+  // "gta 5" expands to the real title, roman numeral included.
+  assert.ok(sgdb.searchTerms('gta 5').includes('grand theft auto v'));
+  const ranked = sgdb.rankResults([
+    { id: 1, name: 'GTA: Underground' },
+    { id: 2, name: 'GTA IV: San Andreas (Mod)' },
+    { id: 3, name: 'Grand Theft Auto V', verified: true },
+  ], 'gta 5');
+  assert.equal(ranked[0].name, 'Grand Theft Auto V');
+  assert.equal(ranked.at(-1).name, 'GTA IV: San Andreas (Mod)');
+  // The Rust backend mirrors the expansion and ranking.
+  const rust = await readFile(new URL('../src-tauri/src/sgdb.rs', import.meta.url), 'utf8');
+  assert.match(rust, /fn search_terms/);
+  assert.match(rust, /grand theft auto/);
+  assert.match(rust, /take\(30\)/);
+  // Official Steam art sits beside SteamGridDB in the background menu,
+  // and only the chosen picture downloads (host builds the URLs).
+  const bg = await readFile(new URL('../renderer/js/ui/themebackground.js', import.meta.url), 'utf8');
+  assert.match(bg, /Official Steam Art…/);
+  assert.match(bg, /backgroundFromSteam/);
+  const ipc = await readFile(new URL('../src-tauri/src/ipc.rs', import.meta.url), 'utf8');
+  assert.match(ipc, /"background:fromSteam"/);
+  assert.match(ipc, /library_hero_2x\.jpg/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.31.0'), /Achar um fundo que presta/);
+});
+
+test('V31 PS5 Effect is a manual effect over any theme or background', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
+  assert.match(schema, /\{ value: 'ps5fx', label: 'PS5 Effect' \}/);
+  const fx = await readFile(new URL('../renderer/js/ui/themefx.js', import.meta.url), 'utf8');
+  // The console's own particles (login preset, no light of their own, so
+  // the theme/background underneath stays), paused asleep like the rest.
+  assert.match(fx, /new Ps5Particles\(el, 'bottom'\)/);
+  assert.match(fx, /next === 'ps5fx'/);
+  assert.match(fx, /syncPs5Fx\(false\)/);
+  // Effect Colour tints it; Automatic keeps the golden/blue original.
+  assert.match(fx, /setTint\(tint \?/);
+  const particles = await readFile(new URL('../renderer/js/ui/ps5particles.js', import.meta.url), 'utf8');
+  assert.match(particles, /uniform vec4 uTint/);
+  assert.match(particles, /uTint\.a > 0\.0/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.31.0'), /O Efeito PS5, em qualquer lugar/);
+});
+
+test('V31 Performance Mode frees the processor and puts everything back', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { createRequire } = await import('node:module');
+  const { performancePart, performanceProtectedStores } = await import('../renderer/js/ui/gameactions.js');
+  // Off by default; parts default on once the mode is on.
+  assert.equal(performancePart({}, 'performanceCloseStores'), false);
+  assert.equal(performancePart({ performanceMode: true }, 'performanceCloseStores'), true);
+  assert.equal(performancePart({ performanceMode: true, performanceCloseStores: false }, 'performanceCloseStores'), false);
+  const items = [
+    { source: 'steam', status: 'downloading' },
+    { source: 'epic', status: 'downloading' },
+  ];
+  // Epic cannot be paused from outside: it stays protected either way.
+  // Steam is only unprotected once its downloads really paused.
+  assert.deepEqual(performanceProtectedStores(items, null).sort(), ['epic', 'steam']);
+  assert.deepEqual(performanceProtectedStores(items, { pausedSteamDownloads: true }), ['epic']);
+  // Settings and defaults, both backends.
+  const schema = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
+  assert.match(schema, /onOff\('performanceMode', 'Performance Mode'/);
+  assert.match(schema, /performanceCloseStores/);
+  assert.match(schema, /performancePauseDownloads/);
+  assert.match(schema, /performanceHighPriority/);
+  assert.match(schema, /performancePowerPlan/);
+  const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
+  assert.equal(defaults.performanceMode, false);
+  assert.equal(defaults.performancePreviousPowerPlan, null);
+  const legacyMain = await readFile(new URL('../main/main.js', import.meta.url), 'utf8');
+  assert.match(legacyMain, /performanceMode: false/);
+  assert.match(legacyMain, /'performance:prepare'/);
+  assert.match(legacyMain, /'stores:closeUnused'/);
+  // Power plan GUID parsing works in any Windows language.
+  const perf = createRequire(import.meta.url)('../main/performance.js');
+  assert.equal(perf.parseActiveScheme('GUID do Esquema de Energia: 8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C  (Alto desempenho)'), perf.HIGH_PERFORMANCE);
+  assert.equal(perf.parseActiveScheme('no guid'), null);
+  assert.ok(perf.validGuid(perf.HIGH_PERFORMANCE));
+  assert.equal(perf.validGuid('not-a-guid'), false);
+  // Rust mirror: prepare, priority, power restore, anti-cheat left alone.
+  const rust = await readFile(new URL('../src-tauri/src/performance.rs', import.meta.url), 'utf8');
+  assert.match(rust, /8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c/);
+  assert.match(rust, /has_anti_cheat/);
+  assert.match(rust, /performancePreviousPowerPlan/);
+  assert.match(rust, /pause_active/);
+  const ipc = await readFile(new URL('../src-tauri/src/ipc.rs', import.meta.url), 'utf8');
+  assert.match(ipc, /"performance:prepare"/);
+  // The helper knows high priority and restores the original afterwards.
+  const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
+  assert.match(helper, /HIGH_PRIORITY = 0x80/);
+  assert.match(helper, /"high"/);
+  // Steam batch pause exists on both backends; Epic is never promised.
+  const steamRust = await readFile(new URL('../src-tauri/src/steamdownloads.rs', import.meta.url), 'utf8');
+  assert.match(steamRust, /pub async fn pause_active/);
+  const steamLegacy = await readFile(new URL('../main/steamdownloads.js', import.meta.url), 'utf8');
+  assert.match(steamLegacy, /pauseActive\(excludeAppid\)/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.31.0'), /Modo desempenho, se tu quiser/);
+});

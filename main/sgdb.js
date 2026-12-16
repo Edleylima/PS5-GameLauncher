@@ -46,11 +46,83 @@ async function request(key, endpoint) {
   return json.data;
 }
 
+// Smarter search (mirrored in sgdb.rs): "gta 5" must find Grand Theft
+// Auto V, not a pile of mods. The term is expanded (known abbreviations,
+// numbers to roman numerals) and every variant is asked; results merge,
+// dedupe and rank exact/main games first, mods and fangames last.
+const ALIASES = {
+  gta: 'grand theft auto', cod: 'call of duty', rdr: 'red dead redemption',
+  tlou: 'the last of us', gow: 'god of war', nfs: 'need for speed',
+  ff: 'final fantasy', mk: 'mortal kombat', sf: 'street fighter',
+  cs: 'counter strike', lol: 'league of legends', wow: 'world of warcraft',
+  dbd: 'dead by daylight', ow: 'overwatch', re: 'resident evil',
+  ac: 'assassins creed', dmc: 'devil may cry', kh: 'kingdom hearts',
+  botw: 'breath of the wild', totk: 'tears of the kingdom',
+};
+const ROMAN = { 1: 'i', 2: 'ii', 3: 'iii', 4: 'iv', 5: 'v', 6: 'vi', 7: 'vii', 8: 'viii', 9: 'ix', 10: 'x', 11: 'xi', 12: 'xii', 13: 'xiii', 14: 'xiv', 15: 'xv', 16: 'xvi' };
+
+function normalize(value) {
+  return String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function expandTerm(term, roman = false) {
+  return normalize(term).split(' ').filter(Boolean)
+    .map(w => ALIASES[w] || (roman && ROMAN[w]) || w).join(' ');
+}
+
+function searchTerms(term) {
+  const out = [];
+  for (const variant of [term, expandTerm(term), expandTerm(term, true), expandTerm(term, true).replace(/^grand theft auto/, 'gta')]) {
+    const clean = String(variant || '').trim();
+    if (clean && !out.some(v => normalize(v) === normalize(clean))) out.push(clean);
+  }
+  return out.slice(0, 4);
+}
+
+function rankScore(name, queries, verified, order) {
+  const n = normalize(name);
+  const words = new Set(n.split(' '));
+  let best = 0;
+  for (const q of queries) {
+    const tokens = q.split(' ').filter(Boolean);
+    let score = tokens.filter(w => words.has(w)).length * 80;
+    if (tokens.length && tokens.every(w => words.has(w))) score += 500;
+    if (n === q) score += 1000;
+    else if (n.startsWith(q)) score += 700;
+    best = Math.max(best, score);
+  }
+  best -= Math.max(0, words.size - 4) * 8;
+  if (verified) best += 120;
+  if (/\b(mod|fangame|fan game|unofficial|fan-made|fanmade)\b/.test(n) || /\(mod\)/.test(String(name).toLowerCase())) best -= 350;
+  return best - Math.min(order, 20);
+}
+
+function rankResults(results, term) {
+  const queries = [...new Set([normalize(term), expandTerm(term), expandTerm(term, true)])].filter(Boolean);
+  return results
+    .map((g, order) => ({ g, score: rankScore(g.name, queries, g.verified, order) }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ g }) => g);
+}
+
 async function search(key, term) {
   term = String(term || '').trim().slice(0, 200);
   if (!term) return [];
-  const data = await request(key, `/search/autocomplete/${encodeURIComponent(term)}`);
-  return (data || []).map(g => ({ id: g.id, name: g.name }));
+  const byId = new Map();
+  let lastError = null;
+  for (const variant of searchTerms(term)) {
+    try {
+      const data = await request(key, `/search/autocomplete/${encodeURIComponent(variant)}`);
+      for (const g of data || []) {
+        if (g && g.id && g.name && !byId.has(g.id)) {
+          byId.set(g.id, { id: g.id, name: g.name, verified: g.verified === true });
+        }
+      }
+    } catch (e) { lastError = e; }
+  }
+  if (!byId.size && lastError) throw lastError;
+  return rankResults([...byId.values()], term).slice(0, 30);
 }
 
 async function list(key, gameId, kind, page = 0) {
@@ -82,4 +154,4 @@ async function artwork(key, kind, id) {
   return url;
 }
 
-module.exports = { search, list, artwork, keyFor };
+module.exports = { search, list, artwork, keyFor, searchTerms, rankResults, expandTerm };

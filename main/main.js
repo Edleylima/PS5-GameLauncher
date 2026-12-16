@@ -28,6 +28,8 @@ const { gpuPreference } = require('./gpu');
 const emulators = require('./emulators');
 const steamStore = require('./steamstore');
 const trailers = require('./trailers');
+const stores = require('./stores');
+const { PerformanceMode } = require('./performance');
 
 const DEFAULT_SETTINGS = {
   // Library
@@ -87,6 +89,12 @@ const DEFAULT_SETTINGS = {
   overlay: true,
   overlayHotkey: true,
   pauseGames: true,
+  performanceMode: false,
+  performanceCloseStores: true,
+  performancePauseDownloads: true,
+  performanceHighPriority: true,
+  performancePowerPlan: true,
+  performancePreviousPowerPlan: null,
   qmHidden: [],
   restoreOnExit: true,
   welcomeScreen: true,
@@ -384,6 +392,8 @@ function start() {
   let sleepTimer = null;
   const launcherInFront = () => !!(win && win.isVisible() && !win.isMinimized() && win.isFocused());
   function updateSleep(immediate = false) {
+    // Focus/menu changes also decide Performance Mode's high priority.
+    performance?.reconcile();
     clearTimeout(sleepTimer);
     const idle = monitor.hasGame() && !launcherInFront() && !overlay.visible && !overlay.toastShown;
     if (!idle) return setSleep(false);
@@ -469,11 +479,13 @@ function start() {
     if (nav) send('navigate', nav);
   }
 
+  let performance = null; // created with the downloads, below
   const monitor = new GameMonitor({
     library,
     system,
     onChange: (list) => {
       send('game:running', list);
+      performance?.reconcile();
       schedulePause();
       updateSleep();
       if (settings.data.controllerPassthrough) applyPassthrough(false);
@@ -487,6 +499,7 @@ function start() {
         send('game:exited', { id, minutes, app: true, shortLived: minutes < 1 });
         return;
       }
+      performance?.reconcile();
       if (launchingPad?.id === id) launchingPad = null;
       // It quit while still starting: stop keeping the launcher on top for it. The
       // watch itself goes on for a moment, in case a launcher process handed over.
@@ -916,6 +929,7 @@ function start() {
   let obsClosed = false;
   app.on('before-quit', (e) => {
     if (pausedPid) system.request('resume', { pid: pausedPid }).catch(() => {});
+    performance?.restorePowerNow().catch(() => {});
     // Close OBS cleanly first (it was started by the launcher, in the tray).
     // That can take a while (giving OBS its own profile and scenes back, then
     // waiting for it to exit), so the launcher is gone from the screen at once
@@ -983,6 +997,7 @@ function start() {
     }
     if ('overlayHotkey' in patch) applyHotkey();
     if ('pauseGames' in patch) schedulePause();
+    if (Object.keys(patch).some((k) => k.startsWith('performance'))) performance?.reconcile();
     if (Object.keys(patch).some((k) => k.startsWith('capture'))) {
       obs.onSettings().catch(() => {});
       applyCaptureButton();
@@ -1111,6 +1126,18 @@ function start() {
     const url = await sgdb.artwork(settings.data.sgdbKey, kind === 'grid' ? 'grid' : 'hero', artworkId);
     await fs.promises.mkdir(bgDir, { recursive: true });
     const name = await downloadArt([url], path.join(bgDir, `sgdb-${Date.now()}`));
+    if (!name) throw new Error('The artwork could not be downloaded. Please try again.');
+    return { url: `app://art/theme-background/${name}` };
+  });
+  ipcMain.handle('background:fromSteam', async (_e, appid) => {
+    // Official Steam art (see ipc.rs): URLs built here from the appid.
+    if (!/^\d+$/.test(String(appid || ''))) throw new Error('The artwork could not be downloaded. Please try again.');
+    const base = `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}`;
+    await fs.promises.mkdir(bgDir, { recursive: true });
+    const name = await downloadArt(
+      [`${base}/library_hero_2x.jpg`, `${base}/library_hero.jpg`, `${base}/header.jpg`],
+      path.join(bgDir, `steam-${Date.now()}`),
+    );
     if (!name) throw new Error('The artwork could not be downloaded. Please try again.');
     return { url: `app://art/theme-background/${name}` };
   });
@@ -1259,6 +1286,10 @@ function start() {
     await library.scan({ silent: true });
     return emulatorInfo();
   });
+
+  ipcMain.handle('performance:prepare', (_e, id) => performance.prepare(id));
+  ipcMain.handle('stores:close', () => stores.closeStores());
+  ipcMain.handle('stores:closeUnused', (_e, keep, protectedStores) => stores.closeStoresExcept(keep, protectedStores));
 
   ipcMain.handle('game:launch', async (_e, id) => {
     const g = library.find(id);

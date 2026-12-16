@@ -325,7 +325,7 @@ namespace PS5GameLauncher
                 case "storeControl": return StoreInstalls.Control(Str(req, "productId"), Str(req, "action"));
                 case "procQos":
                     var pids = req.ContainsKey("pids") && req["pids"] is System.Collections.ArrayList ? ((System.Collections.ArrayList)req["pids"]).Cast<object>().Select(o => Convert.ToInt32(o)) : Enumerable.Empty<int>();
-                    return Qos.Apply(pids, Bool(req, "eco"), Bool(req, "lower"), Bool(req, "trim"), Bool(req, "game"));
+                    return Qos.Apply(pids, Bool(req, "eco"), Bool(req, "lower"), Bool(req, "trim"), Bool(req, "game"), Bool(req, "high"));
                 default: throw new ArgumentException("unknown command");
             }
         }
@@ -7608,7 +7608,7 @@ namespace PS5GameLauncher
         static readonly HashSet<int> games = new HashSet<int>();
 
         const uint SET_QUOTA = 0x0100, SET_INFORMATION = 0x0200, QUERY_LIMITED = 0x1000;
-        const uint NORMAL_PRIORITY = 0x20, BELOW_NORMAL_PRIORITY = 0x4000;
+        const uint NORMAL_PRIORITY = 0x20, HIGH_PRIORITY = 0x80, BELOW_NORMAL_PRIORITY = 0x4000;
         const uint EXECUTION_SPEED = 0x1, IGNORE_TIMER_RESOLUTION = 0x4;
 
         /// <summary>
@@ -7623,10 +7623,13 @@ namespace PS5GameLauncher
         /// trim: page out what isn't in use.
         /// game: a game process; efficiency mode off then means "Windows decides",
         /// as it was before we touched it.
+        /// high: Performance Mode's high priority for the game in front. It is
+        /// the opposite of eco/lower: whichever was asked for last wins, and
+        /// turning both off gives back the priority the game started with.
         /// </summary>
         [DllImport("kernel32", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
 
-        public static int Apply(IEnumerable<int> pids, bool eco, bool lower, bool trim, bool game = false)
+        public static int Apply(IEnumerable<int> pids, bool eco, bool lower, bool trim, bool game = false, bool high = false)
         {
             var n = 0;
             var access = SET_INFORMATION | QUERY_LIMITED | (trim ? SET_QUOTA : 0u);
@@ -7642,7 +7645,7 @@ namespace PS5GameLauncher
                         var st = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = !eco && game ? 0 : mask, StateMask = eco ? mask : 0 };
                         if (game)
                         {
-                            if (eco) games.Add(pid);
+                            if (eco || high) games.Add(pid);
                             else games.Remove(pid);
                         }
                         if (!SetProcessInformation(h, 4 /* ProcessPowerThrottling */, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE))))
@@ -7652,26 +7655,29 @@ namespace PS5GameLauncher
                             st.StateMask = eco ? EXECUTION_SPEED : 0;
                             SetProcessInformation(h, 4, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
                         }
-                        if (eco && lower)
+                        if ((eco && lower) || high)
                         {
-                            // (Lowered again before being put back: keep the first, its own.)
+                            // (Changed again before being put back: keep the
+                            // first, its own. A game already at high priority
+                            // by its own choice keeps that as its own.)
                             if (!saved.ContainsKey(pid))
                             {
                                 var own = GetPriorityClass(h);
                                 if (own != 0) saved[pid] = own;
                             }
-                            SetPriorityClass(h, BELOW_NORMAL_PRIORITY);
+                            SetPriorityClass(h, high ? HIGH_PRIORITY : BELOW_NORMAL_PRIORITY);
                         }
                         else
                         {
                             // Only if it's still at ours: Chromium sets a page's
                             // renderer itself as it shows or hides (the quick menu
                             // shows as the launcher wakes), and its call wins.
-                            // (Never lowered by us: left as Chromium set it.)
+                            // (Never changed by us: left as Chromium set it.)
                             uint own;
                             if (saved.TryGetValue(pid, out own))
                             {
-                                if (GetPriorityClass(h) == BELOW_NORMAL_PRIORITY) SetPriorityClass(h, own);
+                                var now = GetPriorityClass(h);
+                                if (now == BELOW_NORMAL_PRIORITY || now == HIGH_PRIORITY) SetPriorityClass(h, own);
                                 saved.Remove(pid);
                             }
                         }

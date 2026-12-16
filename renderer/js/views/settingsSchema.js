@@ -1344,6 +1344,7 @@ export function buildSchema(router) {
                 { value: 'ps3', label: 'PS3 Waves' },
                 { value: 'ps4', label: 'PS4 Particles' },
                 { value: 'ps5', label: 'PS5 Light' },
+                { value: 'ps5fx', label: 'PS5 Effect' },
                 { value: 'waves2', label: 'Double Waves' },
                 { value: 'vwaves', label: 'Vertical Waves' },
                 { value: 'grid', label: 'Light Grid' },
@@ -1356,7 +1357,7 @@ export function buildSchema(router) {
                 { value: 'sonar', label: 'Sonar Waves' },
                 { value: 'off', label: 'Off' },
               ],
-              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams, aurora, spiral, sonar) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. It pauses while a game is running.',
+              desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams, aurora, spiral, sonar) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. PS5 Effect is the console’s own background particles — golden and blue flakes rising out of focus — over any theme or background, in their own colours unless Effect Colour tints them. It pauses while a game is running.',
             },
             {
               type: 'choice',
@@ -1521,6 +1522,18 @@ export function buildSchema(router) {
               },
             },
             ...passthroughItems(),
+          ],
+        },
+        {
+          label: 'Performance',
+          items: () => [
+            onOff('performanceMode', 'Performance Mode', 'Free the processor for the game: close the other stores, pause downloads that can be paused, give the game high priority and use the High performance power plan while it runs. Everything is put back when the game closes, and tools in Apps, like DS4Windows and MSI Afterburner, are never closed. If any part fails, the game still opens.'),
+            ...(state.settings.performanceMode ? [
+              onOff('performanceCloseStores', 'Close the Other Stores', 'After the game starts, close the other store apps. The game’s own store stays open, and local shortcuts keep Steam and the EA App open. A store with a known download that could not be paused stays open too; downloads inside Ubisoft Connect or the EA App cannot be detected.'),
+              onOff('performancePauseDownloads', 'Pause Downloads', 'Before the game opens, pause Steam downloads (Steam restarts in the background, so opening can take a little longer) and downloads running through the launcher. The Epic Games Launcher does not let downloads be paused from outside, so an Epic download keeps Epic open instead. Paused downloads stay paused until you resume them.'),
+              onOff('performanceHighPriority', 'High Game Priority', 'While you play, Windows gives the game high processor priority. It goes back to normal when the game closes or when you return to the launcher. Games with anti-cheat are left alone.'),
+              onOff('performancePowerPlan', 'High Performance Power Plan', 'While a game runs, Windows uses the High performance power plan. Your previous plan comes back when the game closes.'),
+            ] : []),
           ],
         },
         {

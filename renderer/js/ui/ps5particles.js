@@ -420,6 +420,8 @@ uniform vec4 uDark;   // begin, end, intensity, on
 uniform vec3 uDarkW;
 uniform int uGroup;
 uniform int uPattern;
+uniform vec4 uTint; // rgb + mix: the manual PS5 Effect's Effect Colour (0 = the console's own)
+uniform float uGain; // brightness over a picture (0/1 = as drawn into the light)
 
 const vec3 PS[4] = vec3[4](vec3(0.913725, 0.329412, 0.435294), vec3(0.788235, 0.498039, 0.701961), vec3(0.0, 0.627451, 0.533333), vec3(0.345098, 0.501961, 0.756863));
 const vec3 WARM[3] = vec3[3](vec3(0.693767, 0.459286, 0.204934), vec3(0.420054, 0.187302, 0.075132), vec3(0.501961, 0.329412, 0.211765));
@@ -457,6 +459,7 @@ void main() {
   }
   int k3 = vId % 3;
   vec3 col = uPattern != 0 ? PS[vId % 4] : (uGroup == 6 && k3 == 2 ? vec3(0.420054, 0.2549, 0.142295) : WARM[k3]);
+  if (uTint.a > 0.0) col = mix(col, uTint.rgb * (0.55 + 0.9 * length(col)), uTint.a);
   // The disc's edge: the flake's outline when sharp, the soft boundary when blurred.
   vec2 dir = r < 1e-6 ? vec2(0.0) : uv / r;
   float eSharp = inversesqrt(dot(abs(vUV.zw) * dir, abs(vUV.zw) * dir) + 1e-6);
@@ -466,7 +469,7 @@ void main() {
   if (uDark.w > 0.5) dark = ss(clamp((dot(uDarkW, vView) - uDark.x) / (uDark.y - uDark.x), 0.0, 1.0)) * (uDark.z - 1.0) + 1.0;
   float fadeOut = ss(clamp(2.0 * vLife.x, 0.0, 1.0));
   float fadeIn = ss(clamp(2.0 * (vLife.y - vLife.x), 0.0, 1.0));
-  vec3 rgb = col * ((diffuse + ambient + spec) * edge * dark * fadeOut * fadeIn * vLife.w);
+  vec3 rgb = col * ((diffuse + ambient + spec) * edge * dark * fadeOut * fadeIn * vLife.w) * (uGain > 0.0 ? uGain : 1.0);
   outColor = vec4(rgb, 0.0);
 }
 `;
@@ -539,6 +542,8 @@ export class Ps5Particles {
     this.respawn = true;
     this.fadeAt = Infinity;
     this.alpha = 1; // the particles' strength in the light
+    this.tint = null; // [r, g, b] 0-1 or null: Effect Colour over the manual PS5 Effect
+    this.gain = 1; // over a picture the light's gamma is missing; the manual effect turns this up
     this.alphaFade = null;
     // The cold boot (ui/coldboot.js): its particles drawn in with these, and
     // the light's strength; these wait (held) until it lets them start.
@@ -633,6 +638,11 @@ export class Ps5Particles {
    */
   setLayer(layer) {
     this.layer = layer;
+  }
+
+  /** Tint every particle toward one colour ([r, g, b] 0-1), or null for the console's own bronze/blue. */
+  setTint(rgb) {
+    this.tint = rgb || null;
   }
 
   /** Hold this preset's particles back (none drawn) until release(), which starts their intro then. */
@@ -861,6 +871,9 @@ export class Ps5Particles {
     // instead of the bronze ones. The PS5 sets it with the 30th Anniversary
     // designs (its login screen's particles take the symbols' colours).
     gl.uniform1i(p.u('uPattern'), currentLightTheme() > 0 ? 1 : 0);
+    const tint = this.tint;
+    gl.uniform4f(p.u('uTint'), tint ? tint[0] : 0, tint ? tint[1] : 0, tint ? tint[2] : 0, tint ? 0.85 : 0);
+    gl.uniform1f(p.u('uGain'), this.gain || 1);
     gl.bindVertexArray(this.drawVao);
     DRAW.forEach((d, i) => {
       const count = drawn[i];
