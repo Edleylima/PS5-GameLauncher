@@ -921,3 +921,21 @@ test('V33 game news translated, quick menu never open frozen', async () => {
   assert.match(releaseNotes('2.33.0'), /Notícias dos jogos no teu idioma/);
   assert.match(releaseNotes('2.33.0'), /O menu rápido responde de novo/);
 });
+
+test('V34: quick menu cannot trap the pad invisible', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const overlayRs = await readFile(new URL('../src-tauri/src/overlay.rs', import.meta.url), 'utf8');
+  // Window shown and page awake before the open event is sent.
+  const shown = overlayRs.indexOf('winapi::show_topmost_at(hwnd, rect);');
+  const sent = overlayRs.indexOf('send_to(app, LABEL, "overlay:open", info);');
+  assert.ok(shown > 0 && sent > shown);
+  assert.match(overlayRs, /pub fn stuck/);
+  assert.match(overlayRs, /let restore_focus = restore_focus && !games::launcher_in_front\(app\);/);
+  const controllerRs = await readFile(new URL('../src-tauri/src/controller.rs', import.meta.url), 'utf8');
+  assert.match(controllerRs, /overlay::stuck\(app\)/);
+  assert.match(controllerRs, /on_guide_fresh/);
+  const overlayJs = await readFile(new URL('../main/overlay.js', import.meta.url), 'utf8');
+  assert.match(overlayJs, /stuck\(\)/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.34.0'), /O menu rápido abre de novo, em qualquer lugar/);
+});

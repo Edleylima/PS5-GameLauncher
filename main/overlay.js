@@ -140,14 +140,34 @@ class OverlayManager {
     this.win.setIgnoreMouseEvents(false);
     this.visible = true;
     this.opened = false;
+    this.shownAt = Date.now();
     const fg = await this.system.foreground();
     this.prevForeground = fg && fg.hwnd ? fg.hwnd : null;
     const display = fg && fg.w > 0 ? screen.getDisplayMatching({ x: fg.x, y: fg.y, width: fg.w, height: fg.h }) : screen.getPrimaryDisplay();
     this.win.setBounds(display.bounds);
-    this.send('overlay:open', info);
     this.win.showInactive();
     this.win.setAlwaysOnTop(true, 'screen-saver');
     this.win.moveTop();
+    this.awake(true);
+    // Open event only once the window is up and the page awake: sent to a
+    // throttled page it could be lost, leaving a transparent focused
+    // window over the game with the pad trapped and no menu on screen.
+    this.send('overlay:open', info);
+    // Watchdog from the ask, not after the focus dance.
+    clearTimeout(this.openTimer);
+    const watchdog = (attempt) => {
+      this.openTimer = setTimeout(async () => {
+        if (!this.visible || this.opened) return;
+        if (attempt === 0) {
+          this.awake(true);
+          this.send('overlay:open', info);
+          watchdog(1);
+        } else {
+          await this.hideNow({ restoreFocus: true });
+        }
+      }, 1200);
+    };
+    watchdog(0);
     // Buttons forwarding before the menu counts as open (bounded wait).
     await Promise.race([Promise.resolve(this.system.setPadForward(true)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
     if (!this.visible) return;
@@ -174,24 +194,6 @@ class OverlayManager {
         return;
       }
     }
-    // Watchdog: the page must answer overlay:open. A menu on screen whose
-    // page never woke looks frozen and swallows the pad; wake it once
-    // more, ask again, and if it still does not answer, close it and hand
-    // the game back — navigable or not at all, never open and frozen.
-    clearTimeout(this.openTimer);
-    const watchdog = (attempt) => {
-      this.openTimer = setTimeout(async () => {
-        if (!this.visible || this.opened) return;
-        if (attempt === 0) {
-          this.awake(true);
-          this.send('overlay:open', info);
-          watchdog(1);
-        } else {
-          await this.hideNow({ restoreFocus: true });
-        }
-      }, 1500);
-    };
-    watchdog(0);
     clearInterval(this.focusTimer);
     this.focusTimer = setInterval(async () => {
       if (!this.visible || !this.win) return clearInterval(this.focusTimer);
@@ -204,8 +206,13 @@ class OverlayManager {
   }
 
   /** Ask the overlay page to play its closing animation (it calls hideNow after). */
+  stuck() {
+    return this.visible && !this.opened && Date.now() - (this.shownAt || 0) > 4000;
+  }
+
   requestClose() {
     if (!this.visible) return;
+    if (this.stuck()) { this.hideNow({ restoreFocus: true }); return; }
     this.send('overlay:close');
     clearTimeout(this.hideTimer);
     this.hideTimer = setTimeout(() => this.hideNow(), 900);
@@ -217,7 +224,7 @@ class OverlayManager {
     if (!this.win || !this.visible) return;
     this.visible = false;
     clearInterval(this.focusTimer);
-    this.system.setPadForward(false);
+    await Promise.race([Promise.resolve(this.system.setPadForward(false)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
     // Whatever is still open in the page goes too (it opened the launcher, or
     // the game ended), so it never shows up again with the next menu or toast.
     this.send('overlay:hidden');

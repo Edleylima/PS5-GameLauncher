@@ -123,10 +123,25 @@ pub fn on_guide(app: &AppHandle) {
         return;
     }
     c.last_guide.store(now, Ordering::SeqCst);
+    if overlay::stuck(app) {
+        // A menu the host thinks is open but that never showed: clear it
+        // (pad back, game resumed) and treat this press as a fresh one, so
+        // PS in the launcher opens the menu instead of returning to the game.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            overlay::hide_now(&app, !games::launcher_in_front(&app)).await;
+            on_guide_fresh(&app);
+        });
+        return;
+    }
     if overlay::visible(app) {
         overlay::request_close(app);
         return;
     }
+    on_guide_fresh(app);
+}
+
+fn on_guide_fresh(app: &AppHandle) {
     if games::launcher_in_front(app) {
         send_to(app, "main", "pad:action", "guide");
         return;

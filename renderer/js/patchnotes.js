@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.34.0': {
+    from: '2.33.0',
+    sections: [
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['The Quick Menu Opens Again, Everywhere', 'The last version broke the quick menu: pressing the PS button in a game or an app did not show it, the controller stopped answering in the game, and pressing PS back in the launcher returned to the game instead of opening the menu. The menu is now only asked to open once its window is up and its page awake, it is checked from that moment, and a menu that never answers is cleared on the spot with the controller handed straight back. PS in the launcher opens the quick menu again, and closing a menu while you are in the launcher never throws you back into the game.'],
+        ],
+      },
+    ],
+  },
   '2.33.0': {
     from: '2.32.0',
     sections: [

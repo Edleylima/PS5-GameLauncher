@@ -32,6 +32,9 @@ pub struct OverlayState {
     /// The page answered overlay:open for the menu now showing (it is awake
     /// and navigable). The watchdog in show() checks it.
     opened: AtomicBool,
+    /// When show() started: a menu still unanswered long after is stuck
+    /// (visible to the host, nothing navigable on screen, pad swallowed).
+    shown_at: AtomicI64,
     /// Bumped on every show / hide: a pending freeze checks it.
     sleep_gen: AtomicU64,
     /// Something chosen in the menu opens in the launcher: the window stays up
@@ -304,6 +307,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     o.opened.store(false, Ordering::SeqCst);
+    o.shown_at.store(now_ms(), Ordering::SeqCst);
     let (mut rect, mut prev) = target_rect(app).await;
     if !current() {
         return;
@@ -378,9 +382,17 @@ pub async fn show(app: &AppHandle, info: Value) {
         crate::debug::note("overlay", serde_json::json!({ "exclusive": true, "picture": o.backdrop.lock().unwrap().is_some() }));
     }
     let info_again = info.clone();
+    winapi::show_topmost_at(hwnd, rect);
+    winapi::move_top(hwnd);
+    // Awake again now the window is really up: resuming a suspended page
+    // only counts once it is visible. The open event goes only after this:
+    // sent to a still-suspended page it was lost, and the host then held a
+    // transparent, focused window over the game — no menu on screen, the
+    // pad forwarded to a page with nothing open, the game dead under it.
+    awake(app, true);
     send_to(app, LABEL, "overlay:open", info);
     if exclusive {
-        // Shown once the page has the picture up (0.3 s at most).
+        // The picture goes under the menu before focus is claimed (0.3 s at most).
         for _ in 0..30 {
             if o.backdrop_up.load(Ordering::SeqCst) {
                 break;
@@ -391,11 +403,35 @@ pub async fn show(app: &AppHandle, info: Value) {
     if !current() {
         return;
     }
-    winapi::show_topmost_at(hwnd, rect);
-    winapi::move_top(hwnd);
-    // Awake again now the window is really up: resuming a suspended page
-    // only counts once it is visible.
-    awake(app, true);
+    // Watchdog from the moment the menu is asked for, not after the focus
+    // dance: the page must answer overlay:open. A menu whose page never
+    // woke (suspended, starved behind a game at 100% CPU) looks frozen and
+    // swallows the pad; wake it once more, ask again, and if it still does
+    // not answer, close it and hand the game back — navigable or not at
+    // all, never open and frozen, never invisible with the pad trapped.
+    {
+        let app = app.clone();
+        let info = info_again.clone();
+        tauri::async_runtime::spawn(async move {
+            for attempt in 0..2 {
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                let o = state(&app);
+                if !visible(&app) || o.focus_gen.load(Ordering::SeqCst) != token || o.opened.load(Ordering::SeqCst) {
+                    return;
+                }
+                crate::debug::note("overlay", serde_json::json!({ "pageAsleep": attempt }));
+                if attempt == 0 {
+                    awake(&app, true);
+                    if let Some(w) = app.get_webview_window(LABEL) {
+                        crate::webview2::focus_page(&w);
+                    }
+                    send_to(&app, LABEL, "overlay:open", info.clone());
+                } else {
+                    hide_now(&app, !games::launcher_in_front(&app)).await;
+                }
+            }
+        });
+    }
     // Buttons must be forwarding before the menu is considered open: a menu
     // that shows before the helper flips this on looks frozen on the pad.
     // Bounded, so a slow helper never holds the menu hostage.
@@ -451,34 +487,6 @@ pub async fn show(app: &AppHandle, info: Value) {
         return;
     }
     crate::webview2::focus_page(&win);
-    // Watchdog: the page must answer overlay:open. A menu on screen whose
-    // page never woke (suspended, starved behind a game at 100% CPU) looks
-    // frozen and swallows the pad; wake it once more, ask again, and if it
-    // still does not answer, close it and hand the game back — a menu that
-    // opens navigable or not at all, never open and frozen.
-    {
-        let app = app.clone();
-        let info = info_again;
-        tauri::async_runtime::spawn(async move {
-            for attempt in 0..2 {
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                let o = state(&app);
-                if !visible(&app) || o.focus_gen.load(Ordering::SeqCst) != token || o.opened.load(Ordering::SeqCst) {
-                    return;
-                }
-                crate::debug::note("overlay", serde_json::json!({ "pageAsleep": attempt }));
-                if attempt == 0 {
-                    awake(&app, true);
-                    if let Some(w) = app.get_webview_window(LABEL) {
-                        crate::webview2::focus_page(&w);
-                    }
-                    send_to(&app, LABEL, "overlay:open", info.clone());
-                } else {
-                    hide_now(&app, true).await;
-                }
-            }
-        });
-    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -637,9 +645,23 @@ pub fn release_focus(app: &AppHandle) {
     state(app).focus_gen.fetch_add(1, Ordering::SeqCst);
 }
 
+/// The host thinks the menu is up but its page never answered: nothing
+/// navigable is on screen and the pad is trapped. Never treat that as an
+/// open menu (the PS button then "closed" it by handing focus back to the
+/// game, even from the launcher).
+pub fn stuck(app: &AppHandle) -> bool {
+    let o = state(app);
+    visible(app) && !o.opened.load(Ordering::SeqCst) && now_ms() - o.shown_at.load(Ordering::SeqCst) > 4000
+}
+
 /// Ask the overlay page to play its closing animation (it calls hide_now after).
 pub fn request_close(app: &AppHandle) {
     if !visible(app) || leaving(app) {
+        return;
+    }
+    if stuck(app) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { hide_now(&app, !games::launcher_in_front(&app)).await });
         return;
     }
     send_to(app, LABEL, "overlay:close", Value::Null);
@@ -654,6 +676,9 @@ pub fn request_close(app: &AppHandle) {
 }
 
 pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
+    // Already back in the launcher: closing a menu must never yank focus
+    // back into the game from under the user.
+    let restore_focus = restore_focus && !games::launcher_in_front(app);
     let l = launcher(app);
     let o = state(app);
     // A late second "closed" must not invalidate an exclusive return already in progress.
@@ -666,10 +691,9 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     o.opened.store(false, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(LABEL) else { return };
     o.focus_gen.fetch_add(1, Ordering::SeqCst);
-    {
-        let sys = l.system.clone();
-        tauri::async_runtime::spawn(async move { sys.set_pad_forward(false).await });
-    }
+    // The pad goes back now, awaited (bounded), not in a loose spawn that
+    // could land after the next menu's "on" or never be seen to land.
+    let _ = tokio::time::timeout(Duration::from_millis(800), l.system.set_pad_forward(false)).await;
     // Back to a game that was in exclusive fullscreen: the game first, onto
     // its own monitor, while this window still shows its picture (the
     // desktop never shows in between); this window goes once it's back.

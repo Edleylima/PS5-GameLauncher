@@ -565,10 +565,17 @@ function start() {
     const now = Date.now();
     if (now - lastGuide < 250) return;
     lastGuide = now;
+    if (overlay.stuck && overlay.stuck()) {
+      overlay.hideNow({ restoreFocus: !(win && win.isVisible() && !win.isMinimized() && win.isFocused()) }).then(() => onGuideFresh());
+      return;
+    }
     if (overlay.visible) {
       overlay.requestClose();
       return;
     }
+    onGuideFresh();
+  }
+  function onGuideFresh() {
     const launcherActive = win && win.isVisible() && !win.isMinimized() && win.isFocused();
     if (launcherActive) {
       win.webContents.send('pad:action', 'guide');

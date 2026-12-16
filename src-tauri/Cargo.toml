@@ -1,6 +1,6 @@
 [package]
 name = "ps5-game-launcher"
-version = "2.33.0"
+version = "2.34.0"
 description = "A controller-first game launcher for Windows with a PS5-style interface"
 authors = ["Aris"]
 license = "MIT"
@@ -73,5 +73,3 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-
-# V33
