@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.38.0': {
+    from: '2.37.0',
+    sections: [
+      {
+        id: 'explore',
+        icon: 'image',
+        title: 'Explore',
+        items: [
+          ['Temperatures in This PC', 'The bottom of the This PC card swapped the Windows version line for temperatures, processor first: the CPU read from MSI Afterburner while it runs in the background, the graphics card straight from AMD’s driver and the motherboard thermal zone Windows reports, updating every second. With Afterburner closed the card says to open it instead of inventing a number — anything that is not really read stays out.'],
+        ],
+      },
+    ],
+  },
   '2.37.0': {
     from: '2.36.0',
     sections: [

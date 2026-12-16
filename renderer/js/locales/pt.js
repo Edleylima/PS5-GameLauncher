@@ -2080,4 +2080,15 @@ export default {
   "The This PC card already read your processor, graphics card, memory and system straight from Windows; now it also shows the processor’s real clock right now, updating every second beside the base clock — turbo above it, idle below. Anything Windows will not say is still left out instead of invented.": "O cartão Este computador já lia processador, placa de vídeo, memória e sistema direto do Windows; agora ele também mostra a frequência de verdade do processador neste momento, atualizando a cada segundo do lado da frequência base: turbo acima, parado abaixo. O que o Windows não disser continua de fora, sem inventar.",
   "Holding PS Is Xbox’s Alone": "Segurar o PS é só do Xbox",
   "Holding the PS button still opened our quick menu alongside the Xbox windows when you were in the launcher: the helper already waited for a short tap, but the launcher’s own controller reading fired on the press. Now every road decides on release — a short tap opens our menu, holding PS opens only Xbox, in the launcher just as in a game.": "Segurar o botão PS ainda abria o nosso menu rápido junto com as janelas do Xbox quando tu estava no launcher: o ajudante já esperava o toque rápido, mas a leitura do controle do próprio launcher disparava no aperto. Agora todos os caminhos decidem ao soltar: toque rápido abre o nosso menu, segurar o PS abre só o Xbox, no launcher igualzinho ao jogo.",
+  // V38: temperaturas no cartão Este computador
+  "Temperatures": "Temperaturas",
+  "GPU {c} °C": "GPU {c} °C",
+  "Motherboard {c} °C": "Placa-mãe {c} °C",
+  "Not reported by Windows": "Não informado pelo Windows",
+  "CPU {c} °C": "CPU {c} °C",
+  "CPU temperature by MSI Afterburner": "Temperatura do CPU pelo MSI Afterburner",
+  "CPU: open MSI Afterburner": "CPU: abra o MSI Afterburner",
+  "CPU: turn on CPU temperature in MSI Afterburner": "CPU: ative a temperatura do CPU no MSI Afterburner",
+  "Temperatures in This PC": "Temperaturas no Este computador",
+  "The bottom of the This PC card swapped the Windows version line for temperatures, processor first: the CPU read from MSI Afterburner while it runs in the background, the graphics card straight from AMD’s driver and the motherboard thermal zone Windows reports, updating every second. With Afterburner closed the card says to open it instead of inventing a number — anything that is not really read stays out.": "A parte de baixo do cartão Este computador trocou a linha da versão do Windows pelas temperaturas, processador primeiro: o CPU lido do MSI Afterburner enquanto ele roda em segundo plano, a placa de vídeo direto do driver da AMD e a zona térmica da placa-mãe que o Windows informa, atualizando a cada segundo. Com o Afterburner fechado o cartão diz pra abrir ele em vez de inventar um número — o que não for lido de verdade fica de fora.",
 };

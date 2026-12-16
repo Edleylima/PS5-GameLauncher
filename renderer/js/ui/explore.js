@@ -610,6 +610,16 @@ export class ExploreHub {
         : t('{size} of video memory', { size: gb(pc.gpuVram) });
       if (vram.textContent !== text) vram.textContent = text;
     } else if (pc.gpuName && pc.gpuVram) return false;
+    const temps = w.el.querySelector('[data-pc-sub="temps"]');
+    if (temps) {
+      const text = this.pcTempsText(pc);
+      if (temps.textContent !== text) temps.textContent = text;
+      const hint = w.el.querySelector('[data-pc-sub="cputemp"]');
+      if (hint) {
+        const hintText = this.pcCpuTempHint(pc);
+        if (hint.textContent !== hintText) hint.textContent = hintText;
+      } else return false;
+    } else if (row('temps')) return false;
     const ram = row('ram');
     if (ram && pc.ramTotal) {
       const value = ram.querySelector('.ex-pc-value');
@@ -1035,6 +1045,28 @@ export class ExploreHub {
       ${d ? `<span class="ex-dl-name">${escapeHtml(d.name || '')}</span><span class="ex-bar"><i style="width:${Math.max(1, p)}%"></i></span><span class="ex-dim ex-dl-info">${escapeHtml(info)}</span><span class="ex-dim ex-dl-hint">${escapeHtml([more, t('Open to pause or cancel')].filter(Boolean).join(' · '))}</span>` : `<span class="ex-dim">${escapeHtml(t('No downloads'))}</span>`}`;
   }
 
+  /** The temperatures line of the This PC card, processor first: the
+   *  CPU read from MSI Afterburner's shared memory (Windows never
+   *  reports it to a normal program), the graphics card from AMD's
+   *  driver and the motherboard thermal zone from Windows — each only
+   *  when it is really read, never invented. */
+  pcTempsText(pc) {
+    const parts = [];
+    if (typeof pc.cpuTempC === 'number') parts.push(t('CPU {c} °C', { c: pc.cpuTempC }));
+    if (typeof pc.gpuTempC === 'number') parts.push(t('GPU {c} °C', { c: pc.gpuTempC }));
+    if (typeof pc.boardTempC === 'number') parts.push(t('Motherboard {c} °C', { c: pc.boardTempC }));
+    return parts.length ? parts.join(' · ') : t('Not reported by Windows');
+  }
+
+  /** Under the temperatures: where the CPU number comes from, or what
+   *  to open when there is none. */
+  pcCpuTempHint(pc) {
+    if (typeof pc.cpuTempC === 'number') return t('CPU temperature by MSI Afterburner');
+    return pc.cpuTempSource === 'no-source'
+      ? t('CPU: turn on CPU temperature in MSI Afterburner')
+      : t('CPU: open MSI Afterburner');
+  }
+
   buildPc() {
     const pc = this.pc;
     const head = `<span class="ex-head big">${icon('system')}<span>${escapeHtml(t('This PC'))}</span></span>`;
@@ -1106,26 +1138,20 @@ export class ExploreHub {
         pctLabel: `${Math.round((used / pc.ramTotal) * 100)}%`,
       });
     }
-    if (pc.osName) {
-      const up = pc.uptimeSecs || 0;
-      const uptime = up >= 86400
-        ? t('On for {d}d {h}h', { d: Math.floor(up / 86400), h: Math.floor((up % 86400) / 3600) })
-        : up >= 3600
-          ? t('On for {h}h {m}min', { h: Math.floor(up / 3600), m: Math.floor((up % 3600) / 60) })
-          : up >= 60 ? t('On for {m}min', { m: Math.floor(up / 60) }) : '';
-      const screen = pc.displayW && pc.displayH
-        ? `${pc.displayW}×${pc.displayH}${pc.displayHz ? ` · ${pc.displayHz} Hz` : ''}`
-        : '';
-      rows.push({
-        key: 'os',
-        label: t('System'), value: clean(pc.osName),
-        subs: [{ text: join([clean(pc.osVersion), clean(pc.board)]) }, { text: join([screen, uptime]) }],
-        pct: null, pctLabel: '',
-      });
-    }
+    rows.push({
+      key: 'temps',
+      label: t('Temperatures'),
+      value: this.pcTempsText(pc),
+      valueSub: 'temps',
+      subs: [
+        { sub: 'cputemp', text: this.pcCpuTempHint(pc) },
+        { text: clean(pc.board) },
+      ],
+      pct: null, pctLabel: '',
+    });
     return `${head}<span class="ex-pc-rows">${rows.map((r) => `<span class="ex-pc-row" data-pc="${r.key}">
         <span class="ex-pc-label">${escapeHtml(r.label)}${r.pctLabel ? `<b class="ex-pc-pct">${escapeHtml(r.pctLabel)}</b>` : ''}</span>
-        <span class="ex-pc-value">${escapeHtml(r.value)}</span>
+        <span class="ex-pc-value"${r.valueSub ? ` data-pc-sub="${r.valueSub}"` : ''}>${escapeHtml(r.value)}</span>
         ${r.subs.filter((sub) => sub.text).map((sub) => `<span class="ex-pc-sub"${sub.sub ? ` data-pc-sub="${sub.sub}"` : ''}>${escapeHtml(sub.text)}${sub.extra ? ` · <span data-pc-sub="${sub.extra.sub}">${escapeHtml(sub.extra.text)}</span>` : ''}</span>`).join('')}
         ${r.pct !== null ? `<span class="ex-bar"><i style="width:${Math.max(1, Math.min(100, r.pct))}%"></i></span>` : ''}
       </span>`).join('')}</span>`;

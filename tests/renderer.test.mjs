@@ -1051,3 +1051,34 @@ test('V37: holding PS is Xbox alone, on every road', async () => {
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.37.0'), /Segurar o PS é só do Xbox/);
 });
+
+test('V38: temperatures replace the system line in This PC', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const explore = await readFile(new URL('../renderer/js/ui/explore.js', import.meta.url), 'utf8');
+  // The Windows-version row is gone; a temperatures row stands there,
+  // updated in place by the live tick.
+  assert.doesNotMatch(explore, /pc\.osName/);
+  assert.match(explore, /label: t\('Temperatures'\)/);
+  assert.match(explore, /data-pc-sub="temps"/);
+  assert.match(explore, /pcTempsText\(pc\)/);
+  // Only really-read numbers: CPU first, from MSI Afterburner's
+  // shared memory (read-only, stale mappings rejected), GPU from
+  // AMD's driver library, board from the thermal-zone counter, all
+  // in the live tick and the full read; with Afterburner closed the
+  // card says to open it instead of inventing a CPU number.
+  const pcinfo = await readFile(new URL('../src-tauri/src/pcinfo.rs', import.meta.url), 'utf8');
+  assert.match(pcinfo, /MAHMSharedMemory/);
+  assert.match(pcinfo, /OpenFileMappingW/);
+  assert.match(pcinfo, /cpu temperature/);
+  assert.match(pcinfo, /atiadlxx\.dll/);
+  assert.match(pcinfo, /ADL2_Overdrive5_Temperature_Get/);
+  assert.match(pcinfo, /Thermal Zone Information/);
+  assert.equal((pcinfo.match(/"cpuTempC": cpu_temp_c,/g) || []).length, 2);
+  assert.equal((pcinfo.match(/"gpuTempC": gpu_temp_c\(\)/g) || []).length, 2);
+  assert.equal((pcinfo.match(/"boardTempC": board_temp_c\(\)/g) || []).length, 2);
+  assert.match(explore, /CPU \{c\} °C/);
+  assert.match(explore, /CPU: open MSI Afterburner/);
+  assert.doesNotMatch(explore, /Windows does not report it/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.38.0'), /Temperaturas no Este computador/);
+});

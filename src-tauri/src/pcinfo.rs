@@ -1,4 +1,4 @@
-//! "This PC" card on Home's Explore: CPU, GPU, RAM and Windows, read
+//! "This PC" card on Home's Explore: CPU, GPU, RAM and temperatures, read
 //! straight from Windows (registry + DXGI + SMBIOS + a few kernel32 calls).
 //! The static parts (names, core counts, totals, driver, board) are cached
 //! after the first call; while Explore is expanded the renderer asks
@@ -578,6 +578,325 @@ fn cpu_mhz_now(base_mhz: u32) -> Option<u32> {
     }
 }
 
+
+/// The graphics card's real temperature in °C, from AMD's own driver
+/// library (ADL, loaded from atiadlxx.dll at runtime — no build-time
+/// dependency, and simply absent on a PC without an AMD card). The
+/// RX 580 answers Overdrive5 (and 6); the value comes back in
+/// millidegrees. None when the driver won't say, so the card leaves
+/// the number out instead of inventing one. The ADL context is created
+/// once and kept; a tick is one driver query.
+fn gpu_temp_c() -> Option<i32> {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(name: *const u16) -> isize;
+        fn GetProcAddress(module: isize, name: *const u8) -> usize;
+    }
+    #[link(name = "ucrtbase")]
+    extern "system" {
+        fn malloc(size: usize) -> *mut c_void;
+    }
+    unsafe extern "system" fn adl_malloc(size: i32) -> *mut c_void {
+        unsafe { malloc(size.max(1) as usize) }
+    }
+    #[repr(C)]
+    struct AdlTemperature {
+        size: i32,
+        temperature: i32, // millidegrees Celsius
+    }
+    type Create = unsafe extern "system" fn(
+        Option<unsafe extern "system" fn(i32) -> *mut c_void>,
+        i32,
+        *mut isize,
+    ) -> i32;
+    type Count = unsafe extern "system" fn(isize, *mut i32) -> i32;
+    type Temp5 = unsafe extern "system" fn(isize, i32, i32, *mut AdlTemperature) -> i32;
+    type Temp6 = unsafe extern "system" fn(isize, i32, *mut i32) -> i32;
+    struct Adl {
+        context: isize,
+        adapters: i32,
+        temp5: Option<Temp5>,
+        temp6: Option<Temp6>,
+    }
+    // Only ever touched under the Mutex below.
+    unsafe impl Send for Adl {}
+    static ADL: Mutex<Option<Option<Adl>>> = Mutex::new(None);
+    let mut slot = ADL.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(unsafe {
+            let mut lib = 0isize;
+            for name in ["atiadlxx.dll", "atiadlxy.dll"] {
+                let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                lib = LoadLibraryW(wide.as_ptr());
+                if lib != 0 {
+                    break;
+                }
+            }
+            if lib == 0 {
+                None
+            } else {
+                let proc = |name: &[u8]| GetProcAddress(lib, name.as_ptr());
+                let create = proc(b"ADL2_Main_Control_Create\0");
+                let count = proc(b"ADL2_Adapter_NumberOfAdapters_Get\0");
+                let temp5 = proc(b"ADL2_Overdrive5_Temperature_Get\0");
+                let temp6 = proc(b"ADL2_Overdrive6_Temperature_Get\0");
+                if create == 0 || count == 0 || (temp5 == 0 && temp6 == 0) {
+                    None
+                } else {
+                    let create: Create = std::mem::transmute(create);
+                    let count: Count = std::mem::transmute(count);
+                    let mut context = 0isize;
+                    let mut adapters = 0i32;
+                    if create(Some(adl_malloc), 1, &mut context) != 0
+                        || context == 0
+                        || count(context, &mut adapters) != 0
+                        || adapters <= 0
+                    {
+                        None
+                    } else {
+                        Some(Adl {
+                            context,
+                            adapters,
+                            temp5: if temp5 != 0 {
+                                Some(std::mem::transmute(temp5))
+                            } else {
+                                None
+                            },
+                            temp6: if temp6 != 0 {
+                                Some(std::mem::transmute(temp6))
+                            } else {
+                                None
+                            },
+                        })
+                    }
+                }
+            }
+        });
+    }
+    let adl = slot.as_ref().unwrap().as_ref()?;
+    // First adapter that answers with a believable temperature wins
+    // (on this PC there is only the RX 580; the Xeon has no graphics).
+    for adapter in 0..adl.adapters {
+        let mut milli = 0i32;
+        let ok = unsafe {
+            if let Some(temp5) = adl.temp5 {
+                let mut t = AdlTemperature {
+                    size: std::mem::size_of::<AdlTemperature>() as i32,
+                    temperature: 0,
+                };
+                if temp5(adl.context, adapter, 0, &mut t) == 0 {
+                    milli = t.temperature;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        let ok = ok
+            || unsafe {
+                match adl.temp6 {
+                    Some(temp6) => temp6(adl.context, adapter, &mut milli) == 0,
+                    None => false,
+                }
+            };
+        if ok {
+            let c = (milli as f64 / 1000.0).round() as i32;
+            if (1..=120).contains(&c) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+/// The motherboard thermal zone in °C, from Windows' "Thermal Zone
+/// Information" counter (the ACPI zone the firmware declares — a board
+/// sensor, not the processor die, which Windows does not expose to a
+/// normal program at all). The counter reports Kelvin; a value outside
+/// a believable range, or no zone at all, reads as None so the card
+/// leaves it out instead of showing a made-up number.
+fn board_temp_c() -> Option<i32> {
+    use windows::core::w;
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+        PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
+        PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    };
+    struct Counter {
+        query: PDH_HQUERY,
+        temp: PDH_HCOUNTER,
+    }
+    // Only ever touched under the Mutex below.
+    unsafe impl Send for Counter {}
+    static COUNTER: Mutex<Option<Option<Counter>>> = Mutex::new(None);
+    let mut slot = COUNTER.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+                None
+            } else {
+                let mut temp = PDH_HCOUNTER::default();
+                if PdhAddEnglishCounterW(
+                    query,
+                    w!("\\Thermal Zone Information(*)\\Temperature"),
+                    0,
+                    &mut temp,
+                ) != 0
+                {
+                    let _ = PdhCloseQuery(query);
+                    None
+                } else {
+                    Some(Counter { query, temp })
+                }
+            }
+        });
+    }
+    let counter = slot.as_ref().unwrap().as_ref()?;
+    unsafe {
+        if PdhCollectQueryData(counter.query) != 0 {
+            return None;
+        }
+        let (mut size, mut count) = (0u32, 0u32);
+        PdhGetFormattedCounterArrayW(counter.temp, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+        if PdhGetFormattedCounterArrayW(
+            counter.temp,
+            PDH_FMT_DOUBLE,
+            &mut size,
+            &mut count,
+            Some(items),
+        ) != 0
+        {
+            return None;
+        }
+        let mut best: Option<i32> = None;
+        for i in 0..count as usize {
+            let kelvin = (*items.add(i)).FmtValue.Anonymous.doubleValue;
+            // A few firmwares report deci-Kelvin through this counter.
+            let kelvin = if kelvin > 1000.0 { kelvin / 10.0 } else { kelvin };
+            let c = (kelvin - 273.15).round() as i32;
+            if (5..=100).contains(&c) {
+                best = Some(best.map_or(c, |b| b.max(c)));
+            }
+        }
+        best
+    }
+}
+
+/// The processor's real temperature in °C, read from MSI Afterburner's
+/// hardware-monitoring shared memory ("MAHMSharedMemory") when it is
+/// running — which it already is on this PC, in the background. Windows
+/// itself never tells a normal program the CPU temperature (that needs
+/// a kernel driver), and bundling one (LibreHardwareMonitor/PawnIO:
+/// administrator prompt, driver install, antivirus attention in Xbox
+/// mode) or asking for HWiNFO (another install, shared memory off by
+/// default, free edition stops publishing after 12 hours) is far more
+/// friction than reading what Afterburner already publishes. Read-only
+/// mapping, opened and closed per tick while Explore is expanded, so
+/// Afterburner starting or closing is picked up on the next second.
+/// Returns the temperature plus why there is none: "closed" (no shared
+/// memory — Afterburner is not running) or "no-source" (running, but
+/// its CPU temperature graph is not active). Never an invented number.
+fn cpu_temp_c() -> (Option<i32>, &'static str) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> isize;
+        fn MapViewOfFile(
+            mapping: isize,
+            access: u32,
+            offset_high: u32,
+            offset_low: u32,
+            bytes: usize,
+        ) -> *const u8;
+        fn UnmapViewOfFile(view: *const u8) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    const FILE_MAP_READ: u32 = 0x0004;
+    let name: Vec<u16> = "MAHMSharedMemory".encode_utf16().chain([0]).collect();
+    unsafe {
+        let mapping = OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr());
+        if mapping == 0 {
+            return (None, "closed");
+        }
+        let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+        if view.is_null() {
+            CloseHandle(mapping);
+            return (None, "closed");
+        }
+        let u32_at = |off: usize| u32::from_le_bytes(view.add(off).cast::<[u8; 4]>().read_unaligned());
+        // 'MAHM' valid, 0xDEAD marked for deallocation (Afterburner closing).
+        let signature = u32_at(0);
+        let header_size = u32_at(8) as usize;
+        let entries = u32_at(12) as usize;
+        let entry_size = u32_at(16) as usize;
+        let mut result = (None, "no-source");
+        if (signature == 0x4D41_484D || signature == 0x4D48_414D)
+            && (24..=256).contains(&header_size)
+            && entries <= 512
+            && (1304..=4096).contains(&entry_size)
+        {
+            // Last polling time (time_t after the five header DWORDs):
+            // a mapping nobody has polled for half a minute is stale,
+            // not a live temperature.
+            let polled = view.add(20).cast::<i64>().read_unaligned();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if polled > 1_500_000_000 && now - polled > 30 {
+                result = (None, "closed");
+            } else {
+                // Entry: five MAX_PATH strings (name, units, localized
+                // name, localized units, format), then the float data.
+                let text = |off: usize| {
+                    let bytes = std::slice::from_raw_parts(view.add(off), 260);
+                    let end = bytes.iter().position(|&b| b == 0).unwrap_or(260);
+                    String::from_utf8_lossy(&bytes[..end]).to_lowercase()
+                };
+                let (mut package, mut hottest_core) = (None::<i32>, None::<i32>);
+                for i in 0..entries {
+                    let at = header_size + i * entry_size;
+                    let src = text(at);
+                    let localized = text(at + 520);
+                    let is_cpu_temp = (src.contains("cpu") && src.contains("temperature"))
+                        || (localized.contains("cpu") && localized.contains("temperatura"));
+                    if !is_cpu_temp {
+                        continue;
+                    }
+                    let data = view.add(at + 1300).cast::<f32>().read_unaligned();
+                    // FLT_MAX means "not available right now" in MAHM.
+                    if !data.is_finite() || data >= f32::MAX / 2.0 {
+                        continue;
+                    }
+                    let c = data.round() as i32;
+                    if !(1..=120).contains(&c) {
+                        continue;
+                    }
+                    if src == "cpu temperature" || src.contains("package") {
+                        package = Some(package.map_or(c, |p| p.max(c)));
+                    } else {
+                        hottest_core = Some(hottest_core.map_or(c, |h| h.max(c)));
+                    }
+                }
+                if let Some(c) = package.or(hottest_core) {
+                    result = (Some(c), "ok");
+                }
+            }
+        }
+        UnmapViewOfFile(view);
+        CloseHandle(mapping);
+        result
+    }
+}
+
 /// Primary display's current mode: (width, height, Hz), zeros when unknown.
 fn display() -> (u32, u32, u32) {
     use windows::core::PCWSTR;
@@ -605,6 +924,7 @@ pub fn live() -> Value {
     let s = specs();
     let (ram_total, ram_free) = memory();
     let (gpu_percent, gpu_vram_used) = gpu_usage(&s.gpu_luid);
+    let (cpu_temp_c, cpu_temp_source) = cpu_temp_c();
     json!({
         "cpuPercent": cpu_percent(),
         "cpuMhzNow": cpu_mhz_now(s.cpu_mhz),
@@ -612,6 +932,10 @@ pub fn live() -> Value {
         "gpuVramUsed": gpu_vram_used,
         "ramTotal": ram_total,
         "ramFree": ram_free,
+        "cpuTempC": cpu_temp_c,
+        "cpuTempSource": cpu_temp_source,
+        "gpuTempC": gpu_temp_c(),
+        "boardTempC": board_temp_c(),
     })
 }
 
@@ -621,6 +945,7 @@ pub fn info() -> Value {
     let (_, _, _, dxgi_vram_used, _) = gpu();
     let (gpu_percent, pdh_vram_used) = gpu_usage(&s.gpu_luid);
     let gpu_vram_used = if dxgi_vram_used > 0 { dxgi_vram_used } else { pdh_vram_used };
+    let (cpu_temp_c, cpu_temp_source) = cpu_temp_c();
     let (display_w, display_h, display_hz) = display();
     let uptime_secs = unsafe {
         windows::Win32::System::SystemInformation::GetTickCount64() / 1000
@@ -654,5 +979,9 @@ pub fn info() -> Value {
         "displayH": display_h,
         "displayHz": display_hz,
         "uptimeSecs": uptime_secs,
+        "cpuTempC": cpu_temp_c,
+        "cpuTempSource": cpu_temp_source,
+        "gpuTempC": gpu_temp_c(),
+        "boardTempC": board_temp_c(),
     })
 }
