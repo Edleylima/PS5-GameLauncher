@@ -357,8 +357,8 @@ pub fn count(path: &str) -> u64 {
 /// for the bin, Windows itself asks (FOF_WANTNUKEWARNING).
 fn trash(path: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{BOOL, HWND};
+    use windows::core::{BOOL, PCWSTR};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::{
         SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE,
     };
