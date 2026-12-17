@@ -309,6 +309,26 @@ class GameMonitor {
     }
   }
 
+  /** Force-close a running game now (the emergency sequence): the process
+   *  tree ends at once, no asking its windows first. */
+  async forceClose(id) {
+    const r = this.running.get(id);
+    if (!r) return false;
+    await this.system.request('resume', { pid: r.pid }).catch(() => {});
+    await new Promise((res) => {
+      require('child_process').execFile('taskkill', ['/PID', String(r.pid), '/T', '/F'], { windowsHide: true }, () => res());
+    });
+    await this.tick();
+    const next = this.running.get(id);
+    if (next && next.pid !== r.pid) {
+      await new Promise((res) => {
+        require('child_process').execFile('taskkill', ['/PID', String(next.pid), '/T', '/F'], { windowsHide: true }, () => res());
+      });
+      await this.tick();
+    }
+    return true;
+  }
+
   /** Close a running game: ask its windows to close, then end the process. */
   async close(id) {
     const r = this.running.get(id);

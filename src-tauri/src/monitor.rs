@@ -677,6 +677,36 @@ pub async fn close(app: &AppHandle, id: &str) -> bool {
     true
 }
 
+/// Force-close a running game now (the emergency sequence): no asking
+/// its windows first, the process tree ends at once. A second round
+/// covers a game still running under another process, like close().
+pub async fn force_close(app: &AppHandle, id: &str) -> bool {
+    let Some(mut r) = monitor(app).get(id) else {
+        crate::debug::note("forceClose", json!({ "game": id, "running": false }));
+        return false;
+    };
+    for round in 0..2 {
+        // A paused game can't die cleanly; let it run so it can end.
+        let _ = system(app).request("resume", json!({ "pid": r.pid }), 8000).await;
+        let p = r.pid.to_string();
+        let out = tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("taskkill").args(["/PID", &p, "/T", "/F"]).creation_flags(0x0800_0000).output()
+        })
+        .await;
+        crate::debug::note(
+            "forceClose",
+            json!({ "game": id, "pid": r.pid, "killed": match out { Ok(Ok(o)) => json!({ "code": o.status.code() }), _ => json!("not started") } }),
+        );
+        tick_fresh(app).await;
+        match monitor(app).get(id) {
+            Some(next) if round == 0 && next.pid != r.pid => r = next,
+            _ => break,
+        }
+    }
+    true
+}
+
 async fn close_pid(app: &AppHandle, id: &str, pid: u32) {
     let sys = system(app);
     let t0 = std::time::Instant::now();

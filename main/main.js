@@ -625,6 +625,36 @@ function start() {
   }
   system.on('emergency', onEmergency);
 
+  // Emergency force-close (L1 + R1 + Share held for three seconds,
+  // detected in the helper): when even the emergency return cannot take
+  // the screen back. The running game — only the game, never an Apps-tab
+  // tool like DS4Windows or MSI Afterburner — is ended at once, any quick
+  // menu open or stuck goes away, and the launcher comes forward. With no
+  // game running it just brings the launcher forward.
+  let lastEmergencyKill = 0;
+  async function onEmergencyKill() {
+    const now = Date.now();
+    if (now - lastEmergencyKill < 2000) return;
+    lastEmergencyKill = now;
+    if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
+    const cur = monitor.current();
+    if (cur) {
+      closingPid = cur.pid;
+      try {
+        if (pausedPid) await resumeNow();
+        await monitor.forceClose(cur.id);
+      } finally {
+        closingPid = null;
+      }
+    }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 500));
+      await showLauncher();
+      if (win && win.isVisible() && !win.isMinimized() && win.isFocused()) break;
+    }
+  }
+  system.on('emergencyKill', onEmergencyKill);
+
   /* ---- Captures: the Create button opens the capture menu ----------
      A bar over the game (Save Recent Gameplay, Take Screenshot, Start
      Recording…). Unlike the quick menu it never pauses the game. */

@@ -1324,6 +1324,7 @@ export function buildSchema(router) {
             { type: 'header', label: 'Controller' },
             { type: 'info', label: 'Quick Menu', value: 'Guide / PS button' },
             { type: 'info', label: 'Emergency Return to the Launcher', value: 'Hold L1 + R1 + Options for 2 seconds', desc: 'For a game where neither the quick menu nor the Xbox windows show: hold L1, R1 and Options together for two seconds and the launcher comes back to the front. The game is not closed.' },
+            { type: 'info', label: 'Emergency Force-Close', value: 'Hold L1 + R1 + Share for 3 seconds', desc: 'If even that does not take the screen back: hold L1, R1 and Share together for three seconds and the game is closed by force and the launcher comes back to the front. Unsaved progress is lost. Apps like DS4Windows and MSI Afterburner are never closed.' },
             { type: 'info', label: 'Options', value: 'Menu / Options button' },
             { type: 'info', label: 'Switch Tabs', value: 'LB / RB' },
             { type: 'header', label: 'Keyboard' },
@@ -1568,6 +1569,7 @@ export function buildSchema(router) {
             onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
             onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)', 'Ctrl+Alt+Home works as the PS button, and Ctrl+Alt+End as the Create button.'),
             { type: 'info', label: 'Emergency Return to the Launcher', value: 'Hold L1 + R1 + Options for 2 seconds', desc: 'For a game where neither the quick menu nor the Xbox windows show: hold L1, R1 and Options together for two seconds and the launcher comes back to the front. The game is not closed.' },
+            { type: 'info', label: 'Emergency Force-Close', value: 'Hold L1 + R1 + Share for 3 seconds', desc: 'If even that does not take the screen back: hold L1, R1 and Share together for three seconds and the game is closed by force and the launcher comes back to the front. Unsaved progress is lost. Apps like DS4Windows and MSI Afterburner are never closed.' },
             onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
             {
               type: 'toggle',

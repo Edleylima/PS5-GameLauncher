@@ -1298,7 +1298,7 @@ test('V40: file explorer manages files, system folders protected, delete goes to
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
   const fb = await read('../renderer/js/ui/filebrowser.js');
   // The protection tiers, run for real from the shipped source.
-  const fn = fb.match(/export function classifyPath[\s\S]*?\n\}\n/)[0].replace('export ', '');
+  const fn = fb.match(/export function classifyPath[\s\S]*?\r?\n\}\r?\n/)[0].replace('export ', '');
   const classifyPath = new Function(`${fn}; return classifyPath;`)();
   const dataDir = 'C:\\Users\\Edley\\AppData\\Roaming\\PS5 Game Launcher';
   assert.equal(classifyPath('C:\\'), 'refuse');
@@ -1502,4 +1502,53 @@ test('V40: emergency return — hold L1 + R1 + Options for two seconds', async (
   assert.match(pt, /"Hold L1 \+ R1 \+ Options for 2 seconds": "Segura L1 \+ R1 \+ Options por 2 segundos"/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.40.0'), /Voltar pro launcher numa emergência/);
+});
+
+test('V40: emergency force-close — hold L1 + R1 + Share for three seconds', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // The helper detects the harder combo the same global way: three
+  // seconds, latched until let go, one report for the same pad twice.
+  const helper = await read('../main/native/syshelper.cs');
+  assert.match(helper, /const int EmergencyKillMask = L1 \| R1 \| SELECT;/);
+  assert.match(helper, /const long EmergencyKillHoldMs = 3000;/);
+  assert.match(helper, /EmergencyKillSince\[src\] = Now\(\);/);
+  assert.match(helper, /EmergencyKillFired\.Add\(src\);/);
+  assert.match(helper, /now - lastEmergencyKillEmit <= 5000/);
+  assert.match(helper, /Emit\(outbox, "emergencyKill", null, false\);/);
+  // Share with a shoulder already down is the combo forming, not capture.
+  assert.match(helper, /bit == SELECT && src\.StartsWith\("h"\) && \(mask & \(L1 \| R1\)\) == 0/);
+  // Both hosts force-close only the current game (never an app), drop any
+  // stuck quick menu and bring the launcher forward.
+  const controllerRs = await read('../src-tauri/src/controller.rs');
+  assert.match(controllerRs, /"emergencyKill" => on_emergency_kill\(app\),/);
+  assert.match(controllerRs, /monitor\.current\(\)/);
+  assert.match(controllerRs, /games::force_close\(&app, &id\)\.await;/);
+  const gamesRs = await read('../src-tauri/src/games.rs');
+  assert.match(gamesRs, /pub async fn force_close/);
+  assert.match(gamesRs, /if l\.monitor\.is_app\(id\) \{\s*\n\s*return false;/);
+  const monitorRs = await read('../src-tauri/src/monitor.rs');
+  assert.match(monitorRs, /pub async fn force_close/);
+  assert.match(monitorRs, /"taskkill"\)\.args\(\["\/PID", &p, "\/T", "\/F"\]\)/);
+  const mainJs = await read('../main/main.js');
+  assert.match(mainJs, /system\.on\('emergencyKill', onEmergencyKill\);/);
+  assert.match(mainJs, /monitor\.forceClose\(cur\.id\)/);
+  const monitorJs = await read('../main/gamemonitor.js');
+  assert.match(monitorJs, /async forceClose\(id\)/);
+  // current() never returns an app, in either host.
+  assert.match(monitorRs, /filter\(\|\(id, _\)\| st\.index\.get\(id\)\.is_some_and\(\|e\| !e\.app\)\)/);
+  assert.match(monitorJs, /filter\(\(r\) => !r\.app\)/);
+  // Written down beside the first sequence, warning about unsaved
+  // progress, in Portuguese; release notes say it too.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.equal((schema.match(/label: 'Emergency Force-Close', value: 'Hold L1 \+ R1 \+ Share for 3 seconds'/g) || []).length, 2);
+  const guide = await read('../renderer/js/views/guide.js');
+  assert.match(guide, /Hold L1, R1 and Share together for three seconds/);
+  const pt = await read('../renderer/js/locales/pt.js');
+  assert.match(pt, /"Emergency Force-Close": "Fechar o jogo à força numa emergência"/);
+  assert.match(pt, /"Hold L1 \+ R1 \+ Share for 3 seconds": "Segura L1 \+ R1 \+ Share por 3 segundos"/);
+  assert.match(pt, /Progresso não salvo é perdido/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.40.0'), /Fechar o jogo à força numa emergência/);
+  assert.match(releaseNotes('2.40.0'), /L1, R1 e Share juntos por três segundos/);
 });

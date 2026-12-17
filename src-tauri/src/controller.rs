@@ -33,6 +33,7 @@ pub struct ControllerState {
     launching_pad: Mutex<Option<(String, i64)>>,
     last_guide: AtomicI64,
     last_emergency: AtomicI64,
+    last_emergency_kill: AtomicI64,
     last_share: AtomicI64,
     last_mute_btn: AtomicI64,
     dualsense: Mutex<Value>,
@@ -52,6 +53,7 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
     match event {
         "guide" => on_guide(app),
         "emergency" => on_emergency(app),
+        "emergencyKill" => on_emergency_kill(app),
         "mute" => on_mute(app),
         "share" => {
             if setting(app, "captureCreateButton") != false {
@@ -166,6 +168,39 @@ pub fn on_emergency(app: &AppHandle) {
         // first, without handing focus back to the game.
         if overlay::visible(&app) {
             overlay::hide_now(&app, false).await;
+        }
+        for attempt in 0..4 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            games::show_launcher(&app, None).await;
+            if games::launcher_in_front(&app) {
+                break;
+            }
+        }
+    });
+}
+
+/// Emergency force-close (L1 + R1 + Share held for three seconds,
+/// detected in the helper): when even the emergency return cannot take
+/// the screen back. The running game — only the game, never an Apps-tab
+/// tool like DS4Windows or MSI Afterburner — is ended at once, any quick
+/// menu open or stuck goes away, and the launcher comes forward. With no
+/// game running it just brings the launcher forward.
+pub fn on_emergency_kill(app: &AppHandle) {
+    let c = &launcher(app).controller;
+    let now = now_ms();
+    if now - c.last_emergency_kill.load(Ordering::SeqCst) < 2000 {
+        return;
+    }
+    c.last_emergency_kill.store(now, Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if overlay::visible(&app) {
+            overlay::hide_now(&app, false).await;
+        }
+        if let Some((id, _)) = launcher(&app).monitor.current() {
+            games::force_close(&app, &id).await;
         }
         for attempt in 0..4 {
             if attempt > 0 {

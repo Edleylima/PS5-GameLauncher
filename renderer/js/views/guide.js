@@ -93,6 +93,7 @@ export function guideCategory(router) {
           step(2, 'The Xbox Game Bar can open on the Xbox button. In Windows Settings › Gaming › Game Bar, turn off "Open Game Bar using this button on a controller".'),
           step(3, 'In games, the quick menu also opens with Ctrl+Alt+Home on the keyboard. You can turn the overlay and the shortcut on or off in Settings › System › In-Game Overlay.'),
           step(4, 'Stuck in a game where neither the quick menu nor the Xbox windows show? Hold L1, R1 and Options together for two seconds: the launcher comes back to the front and the game stays open behind it.'),
+          step(5, 'Still stuck, even after that? Hold L1, R1 and Share together for three seconds: the game is closed by force and the launcher comes back to the front. Unsaved progress is lost, so use it only when nothing else works.'),
           { type: 'action', icon: 'settings', label: 'Go to Overlay Settings', run: go('system', 'In-Game Overlay') },
         ],
       },

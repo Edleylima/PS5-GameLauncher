@@ -986,6 +986,23 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
     r
 }
 
+/// Emergency force-close (L1 + R1 + Share held for three seconds): the
+/// game ends now, without the graceful ask. Only ever called for a real
+/// game — Apps-tab tools are never force-closed.
+pub async fn force_close(app: &AppHandle, id: &str) -> bool {
+    let l = launcher(app);
+    if l.monitor.is_app(id) {
+        return false;
+    }
+    *l.games.closing_pid.lock().unwrap() = l.monitor.get(id).map(|r| r.pid);
+    if l.games.paused_pid.lock().unwrap().is_some() {
+        resume_now(app).await;
+    }
+    let r = monitor::force_close(app, id).await;
+    *l.games.closing_pid.lock().unwrap() = None;
+    r
+}
+
 /* ---------------------------------------------------------------- */
 /* Steam downloads: while Steam is asked to update a game it shows    */
 /* its window; the launcher stays in front of it.                     */

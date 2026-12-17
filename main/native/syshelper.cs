@@ -5282,6 +5282,16 @@ namespace PS5GameLauncher
         static readonly Dictionary<string, long> EmergencySince = new Dictionary<string, long>();
         static readonly HashSet<string> EmergencyFired = new HashSet<string>();
         static long lastEmergencyEmit;
+        // The harder emergency: hold L1 + R1 + Share for three seconds and
+        // the host force-closes the running game and brings the launcher
+        // forward. For when even the return above cannot take the screen
+        // back. Same detection, same latching, longer hold because this
+        // one ends the game (unsaved progress goes with it).
+        const int EmergencyKillMask = L1 | R1 | SELECT;
+        const long EmergencyKillHoldMs = 3000;
+        static readonly Dictionary<string, long> EmergencyKillSince = new Dictionary<string, long>();
+        static readonly HashSet<string> EmergencyKillFired = new HashSet<string>();
+        static long lastEmergencyKillEmit;
         // Same double source, other buttons: one press, one report.
         static readonly Dictionary<string, long> LastPadEmit = new Dictionary<string, long>();
         static readonly Dictionary<string, long> HoldSince = new Dictionary<string, long>();
@@ -5340,6 +5350,15 @@ namespace PS5GameLauncher
                     EmergencySince.Remove(src);
                     EmergencyFired.Remove(src);
                 }
+                if ((mask & EmergencyKillMask) == EmergencyKillMask)
+                {
+                    if (!EmergencyKillSince.ContainsKey(src) && !EmergencyKillFired.Contains(src)) EmergencyKillSince[src] = Now();
+                }
+                else
+                {
+                    EmergencyKillSince.Remove(src);
+                    EmergencyKillFired.Remove(src);
+                }
                 var pressed = mask & ~prev;
                 if (pressed != 0)
                 {
@@ -5357,7 +5376,9 @@ namespace PS5GameLauncher
                         else
                         {
                             // Create button of a PlayStation controller: the capture menu.
-                            if (bit == SELECT && src.StartsWith("h")) Emit(outbox, "share", null, false);
+                            // With a shoulder already down it is the emergency-kill
+                            // combo forming, not a capture request.
+                            if (bit == SELECT && src.StartsWith("h") && (mask & (L1 | R1)) == 0) Emit(outbox, "share", null, false);
                             {
                                 long last;
                                 var now = Now();
@@ -5447,7 +5468,6 @@ namespace PS5GameLauncher
         // combo is answered as soon as its time is up).
         static void EmergencyCheck(List<Dictionary<string, object>> outbox)
         {
-            if (EmergencySince.Count == 0) return;
             var now = Now();
             foreach (var src in EmergencySince.Keys.ToList())
             {
@@ -5463,6 +5483,21 @@ namespace PS5GameLauncher
                 if (now - lastEmergencyEmit <= 5000) continue; // the same pad's other source
                 lastEmergencyEmit = now;
                 Emit(outbox, "emergency", null, false);
+            }
+            foreach (var src in EmergencyKillSince.Keys.ToList())
+            {
+                int mask;
+                if (!Prev.TryGetValue(src, out mask) || (mask & EmergencyKillMask) != EmergencyKillMask)
+                {
+                    EmergencyKillSince.Remove(src);
+                    continue;
+                }
+                if (now - EmergencyKillSince[src] < EmergencyKillHoldMs) continue;
+                EmergencyKillSince.Remove(src);
+                EmergencyKillFired.Add(src);
+                if (now - lastEmergencyKillEmit <= 5000) continue; // the same pad's other source
+                lastEmergencyKillEmit = now;
+                Emit(outbox, "emergencyKill", null, false);
             }
         }
 
