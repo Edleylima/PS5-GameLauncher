@@ -543,6 +543,44 @@ pub fn eco_pid(app: &AppHandle) -> Option<u32> {
 
 /* ---------------------------------------------------------------- */
 
+/// After Restart Launcher (--restart-focus): this copy was started by a
+/// hidden PowerShell, so Windows gave it no foreground rights and it
+/// showed without input focus — controller dead until a mouse click,
+/// only on this road (a normal start is the user's, and AnyFSE hands the
+/// home app the focus). Claim it the way show_launcher does, through the
+/// helper, until it lands once; then stop, so a later switch away (Xbox
+/// switcher, a game) is never fought.
+pub fn claim_focus_on_restart(app: &AppHandle) {
+    if !std::env::args().any(|a| a == "--restart-focus") {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..24 {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            let Some(win) = main_window(&app) else { continue };
+            let h = hwnd_of(&win);
+            if h == 0 || !winapi::is_visible(h) {
+                continue; // still loading: not shown yet
+            }
+            if winapi::foreground_hwnd() == h && !winapi::is_iconic(h) {
+                crate::webview2::focus_page(&win);
+                on_focus(&app);
+                return;
+            }
+            winapi::restore_and_show(h);
+            if !launcher(&app).system.focus_window(h).await {
+                let _ = win.set_focus();
+            }
+            if winapi::foreground_hwnd() == h {
+                crate::webview2::focus_page(&win);
+                on_focus(&app);
+                return;
+            }
+        }
+    });
+}
+
 /// Bring the launcher to the front, optionally navigating somewhere.
 pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
     let Some(win) = main_window(app) else { return };
@@ -693,11 +731,34 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
     }
-    // A game that was in exclusive fullscreen goes back onto its own monitor first.
-    let ok = match overlay::fullscreen_window_of(app, r.pid) {
-        Some((h, rect)) => l.system.focus_window_onto(h, rect).await,
-        None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
-    };
+    // Back to the game, with retries: after the emergency return the game
+    // sits minimized (an exclusive-fullscreen one especially), and one
+    // focus try often landed while it was still restoring — foreground
+    // never became the game and the menu said it couldn't switch. A game
+    // that was in exclusive fullscreen goes back onto its own monitor
+    // first (the emergency return records that window too, not only the
+    // quick menu); if the pid's own window can't be found or won't take
+    // the focus, the game's install folder's windows are tried as well
+    // (a child process can own the window the monitor's pid doesn't).
+    let mut ok = false;
+    for attempt in 0..8 {
+        ok = match overlay::fullscreen_window_of(app, r.pid) {
+            Some((h, rect)) => l.system.focus_window_onto(h, rect).await,
+            None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
+        };
+        let fg = winapi::foreground_hwnd();
+        if ok && fg != 0 && fg != main_hwnd(app) && !winapi::is_iconic(fg) {
+            break;
+        }
+        ok = false;
+        if attempt == 2 {
+            if focus_game_window_in_dirs(app, id).await {
+                ok = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
     if ok && setting(app, "onLaunch") == "minimize" {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -710,6 +771,51 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         });
     }
     json!({ "continued": ok })
+}
+
+/// Continue's fallback: the biggest window running from the game's own
+/// folders (installDir, altDirs, its exe's folder), minimized ones
+/// included, brought forward onto its monitor. True when it took focus.
+async fn focus_game_window_in_dirs(app: &AppHandle, id: &str) -> bool {
+    let l = launcher(app);
+    let Some(g) = library::find(app, id) else { return false };
+    let mut dirs: Vec<String> = std::iter::once(g["installDir"].clone())
+        .chain(g["altDirs"].as_array().cloned().unwrap_or_default())
+        .filter_map(|d| d.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+        .collect();
+    if dirs.is_empty() {
+        if let Some(e) = g["exe"].as_str().filter(|e| !e.is_empty()) {
+            dirs.push(crate::util::dirname(e));
+        }
+    }
+    if dirs.is_empty() {
+        return false;
+    }
+    let wins = l
+        .system
+        .request("dirWindows", json!({ "dirs": dirs, "includeMinimized": true }), 4000)
+        .await
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let main = main_hwnd(app) as i64;
+    let over = overlay::hwnd(app) as i64;
+    let mut wins: Vec<&Value> = wins.iter().filter(|w| w["hwnd"].as_i64().is_some_and(|h| h != 0 && h != main && h != over)).collect();
+    wins.sort_by(|a, b| {
+        let area = |w: &Value| crate::util::num(&w["w"]) * crate::util::num(&w["h"]);
+        area(b).partial_cmp(&area(a)).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for w in wins.into_iter().take(3) {
+        let h = w["hwnd"].as_i64().unwrap_or(0) as isize;
+        let done = match winapi::window_monitor_rect(h) {
+            Some(rect) if winapi::is_iconic(h) => l.system.focus_window_onto(h, rect).await,
+            _ => l.system.focus_window(h).await,
+        };
+        if done && winapi::foreground_hwnd() == h && !winapi::is_iconic(h) {
+            return true;
+        }
+    }
+    false
 }
 
 pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {

@@ -182,6 +182,20 @@ class Library {
   }
 
   /** Merge scan results into the library. Returns the newly added games. */
+  // The user's chosen program for a folder game (Options › Game
+  // Program): it starts the game, whatever the scan guessed, and a
+  // rescan never overwrites it. Mirror of library.rs apply_exe_choice.
+  applyExeChoice(g, choice) {
+    if (/\.(bat|cmd)$/i.test(choice)) {
+      g.launch = { type: 'shell', target: choice };
+    } else {
+      const args = g.argsEdited && g.launch && g.launch.args ? g.launch.args : '';
+      g.launch = { type: 'exe', target: choice, args, cwd: path.dirname(choice) };
+      g.exe = choice;
+    }
+    g.exeNeedsChoice = false;
+  }
+
   merge(found) {
     for (const g of this.games) for (const k of ['update', 'updateRequested', 'manifest', 'steamRoot']) delete g[k];
     const s = this.settings.data;
@@ -199,6 +213,13 @@ class Library {
     const claimed = new Set();
     for (const r of found) if (r.source !== 'folder') claimed.add(scanner.launchKey(r));
     for (const g of this.games) if (g.source === 'manual') claimed.add(scanner.launchKey(g));
+    // A saved Game Program choice claims that program too.
+    for (const g of this.games) {
+      if (!g.exeChoice) continue;
+      const probe = { ...g };
+      this.applyExeChoice(probe, g.exeChoice);
+      claimed.add(scanner.launchKey(probe));
+    }
     claimed.delete(null);
     const seen = new Set();
     const added = [];
@@ -216,9 +237,11 @@ class Library {
       const g = byId.get(r.id);
       if (g) {
         const ownArgs = g.argsEdited && g.launch && g.launch.type === 'exe' ? g.launch.args : null;
-        for (const k of ['launch', 'direct', 'directSafe', 'storeId', 'altDirs', 'path', 'folder', 'installDir', 'exe', 'sizeOnDisk', 'steamPlaytime', 'steamLastPlayed', 'installed', 'epicInstall', 'epicSlug']) {
+        for (const k of ['launch', 'direct', 'directSafe', 'storeId', 'altDirs', 'path', 'folder', 'installDir', 'exe', 'exeCandidates', 'exeNeedsChoice', 'sizeOnDisk', 'steamPlaytime', 'steamLastPlayed', 'installed', 'epicInstall', 'epicSlug']) {
           if (r[k] !== undefined) g[k] = r[k];
         }
+        // The user's Game Program choice wins over the scan's guess.
+        if (g.source === 'folder' && g.exeChoice && fs.existsSync(g.exeChoice)) this.applyExeChoice(g, g.exeChoice);
         // Arguments the user set for a shortcut/.exe game win over the shortcut's own.
         if (ownArgs !== null && g.launch && g.launch.type === 'exe') g.launch = { ...g.launch, args: ownArgs };
         if (!g.nameLocked && !g.meta?.title) g.name = r.name;
@@ -545,6 +568,22 @@ class Library {
       else delete g.themeMusic;
     }
     if ('name' in patch) g.nameLocked = true;
+    // Options › Game Program (mirror of library.rs update).
+    if ('exeChoice' in patch) {
+      const c = patch.exeChoice;
+      if (typeof c === 'string' && c.length < 1024 && /\.(exe|bat|cmd)$/i.test(c)) {
+        g.exeChoice = c;
+        this.applyExeChoice(g, c);
+      } else {
+        delete g.exeChoice;
+        const first = Array.isArray(g.exeCandidates) && g.exeCandidates[0] && g.exeCandidates[0].file;
+        if (first) {
+          const args = g.argsEdited && g.launch && g.launch.args ? g.launch.args : '';
+          g.exe = first;
+          g.launch = { type: 'exe', target: first, args, cwd: path.dirname(first) };
+        }
+      }
+    }
     if (patch.launchArgs !== undefined) {
       if (g.launch && g.launch.type === 'exe') {
         g.launch.args = patch.launchArgs;

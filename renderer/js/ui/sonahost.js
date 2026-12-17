@@ -13,7 +13,7 @@
 import { state, api, setSetting, on } from '../state.js';
 import { h } from '../util.js';
 import { t } from '../i18n.js';
-import { FUN_CLIPS } from './sonaoffline.js';
+import { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK, PROP_ITEMS, editorNameFor, FUN_STOCK } from './sonaclips.js';
 import { SonaFrame, isManifest, avatarShouldShow } from './sona.js';
 import { OfflineAvatar } from './sonaoffline.js';
 
@@ -36,11 +36,45 @@ export async function saveAvatarModel(frame, manifest) {
     await setSetting('avatarModel', url);
     await setSetting('avatarModelFor', manifest);
     if (old && old !== url) api.removeProfileImage(old).catch(() => {});
+    // The stock action clips ride along when the native exporter is
+    // present (below); failing that, the editor model above is enough.
+    await ensureStockModel(manifest).catch(() => false);
     return true;
   } catch {
     return false;
   } finally {
     exporting = false;
+  }
+}
+
+let stockExporting = false;
+
+/**
+ * Export the stock action model (kick, drive, punch…) for this exact
+ * figure, through the backend's native 360sona exporter when it is
+ * present beside the launcher. The export needs the connection once;
+ * after it, those clips play offline like the rest. No exporter, no
+ * connection or a refused export: false, and the editor model keeps
+ * standing on its own — nothing breaks and no error shows.
+ */
+export async function ensureStockModel(manifest) {
+  if (stockExporting || !isManifest(manifest)) return false;
+  if (state.settings.avatarStockModel && state.settings.avatarStockModelFor === manifest) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (!api.exportAvatarStock) return false;
+  stockExporting = true;
+  try {
+    const url = await api.exportAvatarStock(manifest);
+    if (!url) return false;
+    const old = state.settings.avatarStockModel;
+    await setSetting('avatarStockModel', url);
+    await setSetting('avatarStockModelFor', manifest);
+    if (old && old !== url) api.removeProfileImage(old).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  } finally {
+    stockExporting = false;
   }
 }
 
@@ -57,22 +91,75 @@ export class SonaHost {
     );
     this.funIdx = 0;
     this.pendingTurn = 0; // spin asked for while only the live frame is up
+    this.idleTimer = 0;
+    this.faceTimer = 0; // left side/back-on, he turns back front (below)
+    this.returnWave = false; // a game just closed: wave as he reappears
+    this.lastActivity = Date.now(); // for bored/sleepy when left alone
+    this.sleeping = false;
+    this.greeted = false; // time-of-day greeting, once per Home session
+    this.dlActive = null; // downloads in flight, to spot one finishing
     // A click (or tap) on him pokes him: a fun gesture, like Y.
     this.el.addEventListener('click', () => this.handleAction('y'));
     // An achievement landed while he is standing there: he celebrates.
     // While a game runs the host is torn down, so this costs nothing.
     this.offAch = on('achievements', (e) => {
-      if (e && e.appId && (this.offline || this.live)) this.celebrate();
+      if (e && e.appId && this.reactionsOn() && (this.offline || this.live)) this.celebrate();
+    });
+    // A download finishing while he stands there: he celebrates it.
+    // The event also ticks with progress, so this only compares the
+    // handful of in-flight ids — no polling of our own. The first
+    // snapshot just records what was already running.
+    this.offDl = on('downloads', () => {
+      const items = (state.downloads && state.downloads.items) || [];
+      const active = new Set(items.filter((d) => d.status === 'downloading' || d.status === 'installing').map((d) => d.appid));
+      const was = this.dlActive;
+      this.dlActive = active;
+      if (!was || this.kind !== 'home' || !this.reactionsOn()) return;
+      const finished = [...was].some((id) => !active.has(id) && items.some((d) => d.appid === id && d.status !== 'error'));
+      if (finished && this.el.classList.contains('on') && !this.deep) this.celebrate();
     });
     this.live = null;
     this.offline = null;
     this.shownFor = null;
     this.offSettings = on('settings', (k) => {
-      if (k === null || ['avatar3d', 'avatarOnBoot', 'avatarWhere', 'avatarManifest', 'avatarModel', 'profileName'].includes(k)) this.sync();
+      if (k === null || ['avatar3d', 'avatarOnBoot', 'avatarWhere', 'avatarManifest', 'avatarModel', 'avatarStockModel', 'profileName', 'avatarReactions'].includes(k)) this.sync();
     });
-    this.offSleep = on('sleep', () => this.sync());
+    this.offSleep = on('sleep', (asleep) => {
+      // Back from a game (or the PC waking): he waves hello as Home
+      // comes back, once he is actually standing there again.
+      if (!asleep && this.kind === 'home') {
+        this.returnWave = true;
+        // Only for the return itself: if he is off-screen (a game tile
+        // with "main" where) and shows up much later, no stale wave.
+        clearTimeout(this.returnTimer);
+        this.returnTimer = setTimeout(() => (this.returnWave = false), 20000);
+      }
+      this.sync();
+    });
     this._vis = () => this.sync();
     document.addEventListener('visibilitychange', this._vis);
+    // Home is drawn behind the boot stage from the first moment; the
+    // figure must wait for Home itself, never stand on the dark logo or
+    // press-PS screens (V41). The stage owns body.booting, so watch it:
+    // booting on tears the Home figure down, booting off brings him in
+    // with Home's build-in. The welcome host lives inside the stage and
+    // is untouched by this.
+    this._booting = document.body.classList.contains('booting');
+    this._bootObs = new MutationObserver(() => {
+      const booting = document.body.classList.contains('booting');
+      if (booting === this._booting) return;
+      this._booting = booting;
+      if (this.kind === 'home') this.sync();
+    });
+    this._bootObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  /** Reactions to the quiet screens (idle gestures, return wave,
+   *  celebration). He does not react to the selected game.
+   *  avatarReactions off in Settings silences them all; the direct
+   *  LT/RT/X/Y commands are Edley's and always stay. */
+  reactionsOn() {
+    return state.settings.avatarReactions !== false;
   }
 
   get active() {
@@ -81,14 +168,88 @@ export class SonaHost {
 
   /** Home rolled down into the cards: he steps aside (see avatar.css). */
   setDeep(deep) {
+    if (this.deep === !!deep) return;
     this.deep = !!deep;
+    // Stepped aside: no idle gestures behind the cards.
+    this.scheduleIdle();
+  }
+
+  /** Edley did something: the bored/sleepy clock starts over, and a
+   *  sleeping figure wakes with a start. */
+  activity() {
+    this.lastActivity = Date.now();
+    if (this.sleeping) {
+      this.sleeping = false;
+      if (this.reactionsOn() && this.el.classList.contains('on')) this.gesture('confused');
+    }
+  }
+
+  /** One named gesture on whichever figure is up. */
+  gesture(name) {
+    if (this.offline) this.offline.gesture(name);
+    else if (this.live) this.live.play(editorNameFor(name)).catch(() => {});
   }
 
   /** Home tells him which tile is selected (explore/store/epicstore/game…). */
   setContext(type) {
     if (this.context === type) return;
     this.context = type;
+    this.activity();
     this.sync();
+  }
+
+  /**
+   * Standing idle on Home, he does a quiet gesture of his own every so
+   * often — long, irregular gaps, and only while he is actually there:
+   * torn down, deep in the cards, reactions off or a game running all
+   * stop the clock outright.
+   */
+  scheduleIdle() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = 0;
+    if (this.kind !== 'home' || this.deep || !this.reactionsOn()) return;
+    if (!this.offline && !this.live) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = 0;
+      if (this.el.classList.contains('on') && !this.deep && this.reactionsOn()) {
+        // How long Edley has left him alone decides the mood: a quiet
+        // gesture now and then, bored after ~4 minutes, asleep after
+        // ~8 (and he stays asleep, snoring now and then, until any
+        // navigation or command wakes him — see activity()). On
+        // Explore he looks over the cards; in a store he shows off.
+        const alone = Date.now() - this.lastActivity;
+        let pool = IDLE_STOCK;
+        if (alone > 8 * 60000) {
+          pool = SLEEP_STOCK;
+          this.sleeping = true;
+        } else if (alone > 4 * 60000) pool = BORED_STOCK;
+        else if (this.context === 'explore') pool = EXPLORE_STOCK;
+        else if (this.context === 'store' || this.context === 'epicstore') pool = STORE_STOCK;
+        if (this.offline && alone <= 4 * 60000 && this.propPerformance(true)) {
+          // A prop performing now and then, online only (above).
+        } else if (this.offline) this.offline.idleGesture(pool);
+        else if (this.live) this.live.play(editorNameFor(pool[Math.floor(Math.random() * pool.length)])).catch(() => {});
+      }
+      this.scheduleIdle();
+    }, 45000 + Math.random() * 45000);
+  }
+
+  /**
+   * First time he stands on Home this session, he greets by the hour:
+   * a stretch in the morning, a wave through the day, a yawn late at
+   * night. Once only — the welcome screen and the return-from-game
+   * wave are their own moments.
+   */
+  greet() {
+    if (this.kind !== 'home' || this.greeted || this.returnWave || !this.reactionsOn()) return;
+    this.greeted = true;
+    const hour = new Date().getHours();
+    setTimeout(() => {
+      if (!this.el.classList.contains('on') || this.deep) return;
+      if (hour >= 22 || hour < 6) this.gesture('yawn');
+      else if (hour < 12) this.gesture('stretch');
+      else this.wave();
+    }, 900);
   }
 
   sync() {
@@ -103,6 +264,7 @@ export class SonaHost {
       onBoot: s.avatarOnBoot !== false,
       where: s.avatarWhere || 'main',
       context: this.context || 'explore',
+      booting: document.body.classList.contains('booting'),
     });
     if (!show) {
       this.teardown();
@@ -110,25 +272,42 @@ export class SonaHost {
     }
     const manifest = isManifest(s.avatarManifest) ? s.avatarManifest : null;
     const modelFresh = s.avatarModel && manifest && s.avatarModelFor === manifest;
-    const key = modelFresh ? `glb:${s.avatarModel}` : `live:${manifest || 'starter'}`;
-    if (key === this.shownFor && (this.live || this.offline)) return;
+    const stockFresh = modelFresh && s.avatarStockModel && s.avatarStockModelFor === manifest;
+    const key = modelFresh ? `glb:${s.avatarModel}:${stockFresh ? s.avatarStockModel : ''}` : `live:${manifest || 'starter'}`;
+    if (key === this.shownFor && (this.live || this.offline)) {
+      // Already standing there (a settings flip, say): idle follows.
+      this.scheduleIdle();
+      return;
+    }
     this.teardown();
     this.shownFor = key;
-    if (modelFresh) this.showOffline(s.avatarModel);
+    if (modelFresh) this.showOffline(s.avatarModel, stockFresh ? s.avatarStockModel : null, manifest);
     else this.showLive(manifest);
   }
 
-  async showOffline(model) {
+  async showOffline(model, stockModel = null, manifest = null) {
     const url = window.appUrl ? window.appUrl(model) : model;
+    const stockUrl = stockModel ? (window.appUrl ? window.appUrl(stockModel) : stockModel) : null;
     const off = new OfflineAvatar(this.stage);
     this.offline = off;
-    const ok = await off.show(url, { wave: this.kind === 'welcome' }).catch(() => false);
+    const ok = await off.show(url, { wave: this.kind === 'welcome', stockUrl }).catch(() => false);
+    // No stock action model yet for this figure: export it once in the
+    // background (needs the connection); when it lands, sync() stands
+    // him back up with kick/drive in the Y cycle.
+    if (ok && !stockModel && manifest) ensureStockModel(manifest).catch(() => false);
     if (this.offline !== off) return;
     if (ok) {
       this.el.classList.add('on');
       if (this.pendingTurn) {
         off.turnBy(this.pendingTurn);
         this.pendingTurn = 0;
+        this.scheduleFaceFront();
+      }
+      this.scheduleIdle();
+      this.greet();
+      if (this.returnWave) {
+        this.returnWave = false;
+        if (this.reactionsOn()) setTimeout(() => this.offline === off && this.wave(), 700);
       }
     }
     else {
@@ -152,6 +331,12 @@ export class SonaHost {
       const shown = await frame.show(manifest, { clip: this.kind === 'welcome' ? 'GenericWave' : 'idle' });
       if (this.live !== frame) return;
       this.el.classList.add('on');
+      this.scheduleIdle();
+      this.greet();
+      if (this.returnWave) {
+        this.returnWave = false;
+        if (this.reactionsOn()) setTimeout(() => this.live === frame && this.wave(), 700);
+      }
       if (isManifest(shown) && shown !== state.settings.avatarManifest) await setSetting('avatarManifest', shown);
       // Keep an offline copy of exactly this figure for next time.
       if (isManifest(shown) && state.settings.avatarModelFor !== shown) {
@@ -187,8 +372,79 @@ export class SonaHost {
   }
 
   playFun() {
+    // Y mixes the two roads Edley asked for: the stock clips from the
+    // saved model (offline), and now and then — only with a connection
+    // — a real carryable prop performing its own animation online.
+    // No connection, or the performance fails: the stock gesture plays
+    // instead, with no error on screen.
+    this.yPresses = (this.yPresses || 0) + 1;
+    if (this.yPresses % 5 === 0 && this.propPerformance()) return;
     if (this.offline) this.offline.interact();
-    else if (this.live) this.live.play(FUN_CLIPS[this.funIdx++ % FUN_CLIPS.length]).catch(() => {});
+    else if (this.live) this.live.play(editorNameFor(FUN_STOCK[this.funIdx++ % FUN_STOCK.length])).catch(() => {});
+  }
+
+  /**
+   * A prop performance, online only: the live 360sona frame stands in
+   * the same stage wearing a real carryable (or the one he already
+   * wears) and plays its own 'Prop' clip; the saved offline figure
+   * waits hidden underneath and comes back after. The item streams
+   * from 360sona for these seconds and is never saved; his manifest
+   * in Settings is untouched. At most once in ten minutes from the
+   * idle reactions; Y asks directly. Returns false at once when it
+   * cannot run (offline, no manifest, already performing, a game
+   * running tears the host down anyway).
+   */
+  propPerformance(fromIdle = false) {
+    if (this.propBusy || this.kind !== 'home' || this.deep) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    const manifest = isManifest(state.settings.avatarManifest) ? state.settings.avatarManifest : null;
+    if (!manifest || !this.offline) return false;
+    const now = Date.now();
+    if (fromIdle && now - (this.lastPropAt || 0) < 10 * 60000) return false;
+    this.lastPropAt = now;
+    this.propBusy = true;
+    const item = PROP_ITEMS[(this.propIdx = ((this.propIdx || 0) + 1) % PROP_ITEMS.length)];
+    const wrap = h('div', { class: 'sona-prop-stage' });
+    wrap.style.cssText = 'position:absolute;inset:0;opacity:0;transition:opacity .35s ease';
+    this.stage.append(wrap);
+    const frame = new SonaFrame(wrap);
+    this.propFrame = frame;
+    const done = () => {
+      clearTimeout(this.propTimer);
+      this.propTimer = 0;
+      if (this.propFrame === frame) this.propFrame = null;
+      frame.destroy();
+      wrap.remove();
+      const canvas = this.stage.querySelector('canvas');
+      if (canvas) canvas.style.visibility = '';
+      this.propBusy = false;
+    };
+    this.propDone = done;
+    (async () => {
+      try {
+        await frame.show(manifest, { clip: null });
+        if (this.propFrame !== frame) return;
+        // Already wearing a carryable of his own? That one performs.
+        const worn = await frame.call('worn').catch(() => null);
+        const own = worn && Array.isArray(worn.worn) && worn.worn.some((w) => w && (w.section === 'carryable' || String(w.id || '').startsWith('00001000-')));
+        if (!own) await frame.call('wear', { id: item.id });
+        if (this.propFrame !== frame) return;
+        await frame.play('Prop');
+        if (this.propFrame !== frame) return;
+        const canvas = this.stage.querySelector('canvas');
+        if (canvas) canvas.style.visibility = 'hidden';
+        wrap.style.opacity = '1';
+        this.propTimer = setTimeout(done, 7000);
+      } catch {
+        // No connection after all, or the service refused: the stock
+        // gesture takes the moment, nothing breaks on screen.
+        if (this.propFrame === frame) {
+          done();
+          if (this.offline) this.offline.interact();
+        }
+      }
+    })();
+    return true;
   }
 
   /**
@@ -201,6 +457,14 @@ export class SonaHost {
   handleAction(action) {
     if (this.deep) return false; // stepped aside while the cards are up
     if ((!this.offline && !this.live) || !this.el.classList.contains('on')) return false;
+    // Mid prop performance the figure on screen is the live frame:
+    // direct commands wait the few seconds out instead of moving the
+    // hidden offline figure or navigating behind him.
+    if (this.propBusy && ['l2', 'r2', 'x', 'y'].includes(action)) return true;
+    this.activity();
+    // Any direct command is Edley playing with him: the turn-back-front
+    // count below starts over, so it never fights whoever is spinning.
+    if (action === 'l2' || action === 'r2' || action === 'x' || action === 'y') this.scheduleFaceFront();
     if (action === 'l2' || action === 'r2') {
       const deg = action === 'r2' ? 30 : -30;
       if (this.offline) this.offline.turnBy(deg);
@@ -221,13 +485,45 @@ export class SonaHost {
     return false;
   }
 
+  /**
+   * Left side-on or back-on, he turns back to face front on his own
+   * after a few seconds untouched (Edley's ask, V41): every LT/RT (or
+   * X/Y) press restarts the count, and a gesture still playing is
+   * waited out rather than turned through — the turn
+   * itself is the offline figure's slow faceFront(). Home only; the
+   * editor keeps whatever angle Edley leaves it at. Still only the
+   * live frame up: the remembered spin is simply dropped, so a model
+   * landing later does not turn him after the moment has passed.
+   */
+  scheduleFaceFront() {
+    if (this.kind !== 'home') return;
+    clearTimeout(this.faceTimer);
+    this.faceTimer = setTimeout(() => this.faceFrontWhenFree(0), 4500);
+  }
+
+  faceFrontWhenFree(waited) {
+    this.faceTimer = 0;
+    if (this.offline && this.offline.playing && waited < 8000) {
+      this.faceTimer = setTimeout(() => this.faceFrontWhenFree(waited + 600), 600);
+      return;
+    }
+    if (this.offline) this.offline.faceFront();
+    else this.pendingTurn = 0;
+  }
+
   celebrate() {
     if (this.offline) this.offline.celebrate();
     else if (this.live) this.live.play('Hooray!').catch(() => {});
   }
 
   teardown() {
+    if (this.propDone) this.propDone();
+    this.propDone = null;
     this.pendingTurn = 0;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = 0;
+    clearTimeout(this.faceTimer);
+    this.faceTimer = 0;
     this.el.classList.remove('on');
     this.shownFor = null;
     if (this.live) this.live.destroy();
@@ -239,9 +535,11 @@ export class SonaHost {
 
   destroy() {
     this.teardown();
+    this._bootObs && this._bootObs.disconnect();
     this.offSettings && this.offSettings();
     this.offSleep && this.offSleep();
     this.offAch && this.offAch();
+    this.offDl && this.offDl();
     document.removeEventListener('visibilitychange', this._vis);
     this.el.remove();
   }

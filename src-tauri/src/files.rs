@@ -236,8 +236,9 @@ pub fn dir_size(d: &Path) -> u64 {
 }
 
 /* ------------------------------------------------------------------ */
-/* Managing files (Settings › Storage › Files): move, copy and delete, */
-/* the Recycle Bin and system folders protected. Port of the fs:move  */
+/* Managing files (Settings › Storage › Files): move, copy and delete  */
+/* (delete is permanent; a replaced file still goes to the Recycle    */
+/* Bin), system folders protected. Port of the fs:move                */
 /* and fs:delete handlers in main/main.js — keep the two in step.     */
 /* ------------------------------------------------------------------ */
 
@@ -381,15 +382,61 @@ fn trash(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Delete a file or folder: to the Recycle Bin, after the protection check.
+/// Delete a file or folder for good — no Recycle Bin (the file
+/// explorer's Delete, confirmed in the renderer with that said plainly).
+/// The protection check still comes first, and a link/junction removes
+/// only itself, never what it points at. Read-only files (game folders
+/// are full of them) have the flag cleared and the delete retried once,
+/// as Explorer's permanent delete does after asking.
 pub fn delete(path: &str, opts: &Value) -> Result<Value, String> {
     let path = resolve(path);
-    if fs::symlink_metadata(&path).is_err() {
-        return Err("This file or folder isn’t there any more.".into());
-    }
+    let meta = fs::symlink_metadata(&path).map_err(|_| "This file or folder isn’t there any more.".to_string())?;
     check(&path, false, opts["confirmedSystem"] == true)?;
-    trash(&path)?;
+    let remove = |p: &str| -> std::io::Result<()> {
+        let m = fs::symlink_metadata(p)?;
+        if m.file_type().is_symlink() {
+            // A junction reports as a directory through the link; removing
+            // the link itself leaves the target untouched either way.
+            if fs::metadata(p).is_ok_and(|t| t.is_dir()) {
+                fs::remove_dir(p)
+            } else {
+                fs::remove_file(p)
+            }
+        } else if m.is_dir() {
+            fs::remove_dir_all(p)
+        } else {
+            fs::remove_file(p)
+        }
+    };
+    let _ = meta;
+    if remove(&path).is_err() {
+        clear_readonly(&path);
+        remove(&path).map_err(|_| "Windows couldn’t delete it. It may be in use, or need administrator permission.".to_string())?;
+    }
+    if Path::new(&path).exists() {
+        return Err("Windows couldn’t delete it. It may be in use, or need administrator permission.".into());
+    }
     Ok(json!(true))
+}
+
+/// Clear the read-only flag on a file, or a folder and everything in it
+/// (links are not followed), so a permanent delete can go through.
+fn clear_readonly(path: &str) {
+    let mut stack = vec![path.to_string()];
+    while let Some(cur) = stack.pop() {
+        if let Ok(m) = fs::symlink_metadata(&cur) {
+            let mut perms = m.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(&cur, perms);
+            }
+            if m.is_dir() && !m.file_type().is_symlink() {
+                if let Ok(rd) = fs::read_dir(&cur) {
+                    stack.extend(rd.flatten().map(|e| e.path().to_string_lossy().into_owned()));
+                }
+            }
+        }
+    }
 }
 
 fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {

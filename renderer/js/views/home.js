@@ -347,6 +347,9 @@ export class HomeView {
     this.updateTitle(false);
     const cur = this.items[this.sel];
     this.hub.setItem(cur, { animate: cur && cur.key !== this.hubKey });
+    if (cur) {
+      this.sona.setContext(cur.type);
+    }
     this.hubKey = cur && cur.key;
     if (this.zone === 'cards' && !this.hub.hasCards()) this.zone = 'actions';
     this.syncLibrary();

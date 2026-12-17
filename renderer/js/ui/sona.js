@@ -105,14 +105,18 @@ export function isManifest(s) {
  * game running (asleep), the window hidden or neither Home nor the welcome
  * screen in front: nothing is loaded and nothing draws — zero cost.
  */
-export function avatarShouldShow({ enabled, asleep, hidden, home, welcome, onBoot = true, where = 'main', context = 'explore' }) {
+export function avatarShouldShow({ enabled, asleep, hidden, home, welcome, onBoot = true, where = 'main', context = 'explore', booting = false }) {
   // onBoot off: he waits for Home and never flashes up on the start
   // screens (press PS, welcome) only to vanish again.
   // Where he stands on Home: 'main' is Explore plus the Steam and Epic
   // store tiles (Edley's pick, so he is not over a game's progress and
   // achievements); 'all' is every tab and tile, Games and Apps included.
+  // Booting: Home is already drawn behind the boot stage, but he must
+  // not stand on the dark logo / press-PS screens — only the welcome
+  // screen (its own host, inside the stage) may show him then, and the
+  // Home figure appears as Home itself builds in.
   const here = where === 'all' || ['explore', 'store', 'epicstore'].includes(context);
-  return !!enabled && !asleep && !hidden && !!((home && here) || (welcome && onBoot));
+  return !!enabled && !asleep && !hidden && !!((home && here && !booting) || (welcome && onBoot));
 }
 
 /**

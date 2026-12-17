@@ -4,9 +4,12 @@
    everything here is our own frame around it.
    Home geometry (192x108rem stage): hub buttons/stats start ~87rem and
    the cards ~89.5rem. Edley liked the V39 spot (feet ~82rem) and only
-   wanted the phrases off the information, so the host sits top:42rem,
-   feet ~79rem, name pill ~82.6rem, hint pill ~85.9rem — a touch above
-   V39, clear of everything below.
+   wanted the phrases off the information, so the host's feet stay at
+   ~79rem, name pill ~82.6rem, hint pill ~85.9rem — clear of everything
+   below. V41 stretches the drawing box upward (top:36rem, height:43rem,
+   same bottom): a jumping gesture used to cut his head off at the top
+   of the box. The camera in sonaoffline.js fits the taller box and
+   steps back for jumps, so he keeps his size and his head.
    The host is 38rem wide (centre kept where V39/V40 had it, so it
    reaches 1.5rem past the right edge): at 25rem the drawing box was
    narrower than his arm span and gestures cut his hands off at an
@@ -16,14 +19,21 @@
 .sona-host {
   position: absolute;
   right: -1.5rem;
-  top: 42rem;
+  top: 36rem;
   width: 38rem;
-  height: 37rem;
+  height: 43rem;
   pointer-events: none;
   z-index: 3;
   visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.45s ease;
 }
-.sona-host.on { visibility: visible; pointer-events: auto; cursor: pointer; }
+.sona-host.on { visibility: visible; opacity: 1; pointer-events: auto; cursor: pointer; }
+/* Never on the dark start screens: Home is drawn behind the boot stage
+   from the first moment, and .on above would win over the stage's
+   hidden views and stand him on the logo / press-PS screen (V41). The
+   welcome figure lives inside the stage and is not caught by this. */
+body.booting .home-view .sona-host { visibility: hidden !important; opacity: 0; pointer-events: none; }
 /* Rolling down into Explore's cards (or a game's page): he steps aside
    with the scroll instead of standing fixed while the cards pass under
    him and over their information. Back up, he returns to his spot. */
@@ -71,12 +81,13 @@ body.asleep .sona-host { display: none; }
    (centre) and Select (bottom right). */
 .welcome .sona-host {
   /* Same wide drawing box as Home (centre kept), so a wave on the
-     welcome screen does not cut his hand either. */
+     welcome screen does not cut his hand either; stretched upward the
+     same way (same bottom), so a jump keeps his head here too. */
   right: -2rem;
-  top: 30rem;
+  top: 24rem;
   bottom: auto;
   width: 42rem;
-  height: 42rem;
+  height: 48rem;
 }
 
 /* Editor */

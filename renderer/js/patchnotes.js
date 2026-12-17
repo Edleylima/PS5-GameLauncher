@@ -4,6 +4,37 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.41.0': {
+    from: '2.40.0',
+    sections: [
+      {
+        id: 'avatar', icon: 'user', title: 'Avatar',
+        items: [
+          ['Alive on the Quiet Screens', 'On Home and Explore he waves you back, looks at the cards, celebrates a finished download or an achievement, stretches in the morning and yawns late at night. Left alone for a while he gets bored, and if you really leave him, he falls asleep — any button wakes him.'],
+          ['No More Cut-Off Head', 'When he jumps in a gesture his head no longer leaves the top of his area, and he no longer stands on the dark start screen before the press-PS screen — he only shows up at the right moment.'],
+          ['His Own Animations, and Props Online', 'Every gesture is now one of the avatar project\'s own animations — waving, clapping, celebrating, laughing and the rest of its library — and with the PC online he now and then performs with a real prop, like juggling a football. Saving him also exports his action animations (kicking, driving, punching and friends) to this PC, so they play offline too. Nothing of it runs while a game is open.'],
+          ['Find Clothes Fast, Spin With L2 and R2', 'The editor gained quick filters and a search in Portuguese — type "manga longa" and the long-sleeved tops show up. L2 and R2 now spin him in the editor too, so you can see the outfit from every side.'],
+        ],
+      },
+      {
+        id: 'settings', icon: 'palette', title: 'Settings',
+        items: [
+          ['Settings in the Right Places', 'Every option moved to the tab its purpose belongs to: a new Appearance tab for design, background and interface, a new Games tab for launching, the quick menu over games and performance, Bluetooth inside Accessories like on the console, and the Explore cards and clock under Home. Nothing was removed and everything you saved stays as it was.'],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ['Restart Comes Back Focused', 'Restart Launcher from the power menu now comes back already focused, no clicking needed to wake the controller up.'],
+          ['Back to the Game After an Emergency', 'After the emergency return (L1 + R1 + Options), going back to the game from the quick menu works again instead of failing to switch to the game window.'],
+          ['Delete Means Delete', 'Deleting in the file explorer now deletes for good instead of sending things to the Recycle Bin — no cleaning the bin in Windows afterwards. It still asks first, and system folders stay protected.'],
+          ['Game Folders Find the Right Program', 'Your game folders are searched deeper for the game program, and when a folder has several candidates the launcher marks the game instead of silently picking a wrong one: choose the right program once in the game options and the choice is remembered on every scan.'],
+          ['Stores Try Again', 'When the Steam or Epic store cannot be reached, the error now says so in plain words and offers Try Again right there, and Options gained Refresh Store to reload a store whenever you want.'],
+          ['What’s New Card Leaves', 'The version card on Explore no longer stays after you have already updated and seen it.'],
+        ],
+      },
+    ],
+  },
   '2.40.0': {
     from: '2.39.0',
     sections: [

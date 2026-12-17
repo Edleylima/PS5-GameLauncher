@@ -18,7 +18,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub static EXE_SKIP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(unins|uninstall|setup|install|crash|report|redist|vcredist|vc_redist|dxsetup|dotnet|directx|helper|updater|update|patcher|prereq|easyanticheat|eac_|be_service|battleye|cefprocess|webhelper|notification|overlay|benchmark|config|settings|server|editor|console|dump|7z|python|java|unity ?crash)").unwrap()
 });
-static SKIP_DIRS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(redist|_commonredist|directx|support|tools|docs?|engine|__installer|crashreport)").unwrap());
+static SKIP_DIRS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(redist|_commonredist|commonredist|redistributables?|directx|dotnet|vcredist|vc_redist|physx|openal|prerequisites?|__installer|installer|setup|support|tools|docs?|engine|crashreport|crashpad|cef|locales|node_modules|\.git)").unwrap()
+});
 // A .bat/.cmd in a game folder with one of these names is its launcher.
 static BAT_LAUNCHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(play|jogar|start|iniciar|run|launch|launcher|game|jogo)$").unwrap());
 static SHORTCUT_SUFFIX: LazyLock<Regex> =
@@ -142,40 +144,67 @@ pub fn similarity(a: &str, b: &str) -> f64 {
 pub struct BestExe {
     pub file: String,
     score: f64,
+    sim: f64,
 }
+
+/// How deep a game folder is searched for its program: games nest it
+/// (Binaries\Win64, Game\Binaries\Win64, content\bin\x64…) past the
+/// old two levels. Five levels with an entry budget per game folder,
+/// redist/installer folders skipped, is still a quick walk.
+const EXE_MAX_DEPTH: u32 = 5;
+const EXE_BUDGET: usize = 20000;
+/// Candidates kept on the record for Options › Game Program.
+const EXE_CANDIDATES: usize = 12;
 
 /// Find the most plausible game executable inside an install directory.
 pub fn find_best_exe(dir: &str, folder_name: &str) -> Option<BestExe> {
-    let mut budget = 0usize;
-    best_exe_in(dir, folder_name, 0, &mut budget)
+    find_exe_candidates(dir, folder_name).into_iter().next()
 }
 
-fn best_exe_in(dir: &str, folder_name: &str, depth: u32, budget: &mut usize) -> Option<BestExe> {
-    let entries = fs::read_dir(dir).ok()?;
-    let mut best: Option<BestExe> = None;
+/// Every plausible game executable in an install directory, best first:
+/// name likeness to the folder, then size, shallower preferred. The
+/// scan's pick is the first; the rest ride on the record so the user
+/// can choose when the guess could be wrong (exeCandidates).
+pub fn find_exe_candidates(dir: &str, folder_name: &str) -> Vec<BestExe> {
+    let mut budget = 0usize;
+    let mut out = Vec::new();
+    exe_candidates_in(dir, folder_name, 0, &mut budget, &mut out);
+    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    out.dedup_by(|a, b| a.file.eq_ignore_ascii_case(&b.file));
+    out.truncate(EXE_CANDIDATES);
+    out
+}
+
+fn exe_candidates_in(dir: &str, folder_name: &str, depth: u32, budget: &mut usize, out: &mut Vec<BestExe>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         *budget += 1;
-        if *budget > 4000 {
-            break;
+        if *budget > EXE_BUDGET {
+            return;
         }
         let Ok(name) = e.file_name().into_string() else { continue };
         let Ok(ft) = e.file_type() else { continue };
         let full = join(&[dir, &name]);
         if ft.is_file() && name.to_lowercase().ends_with(".exe") && !EXE_SKIP.is_match(&name) {
             let size = e.metadata().map(|m| m.len()).unwrap_or(0) as f64;
-            let score = similarity(&stem(&name), folder_name) * 3.0 + (size / 50e6).min(1.0) - depth as f64 * 0.5;
-            if best.as_ref().is_none_or(|b| score > b.score) {
-                best = Some(BestExe { file: full, score });
-            }
-        } else if ft.is_dir() && depth < 2 && !SKIP_DIRS.is_match(&name) {
-            if let Some(sub) = best_exe_in(&full, folder_name, depth + 1, budget) {
-                if best.as_ref().is_none_or(|b| sub.score > b.score) {
-                    best = Some(sub);
-                }
-            }
+            let sim = similarity(&stem(&name), folder_name);
+            let score = sim * 3.0 + (size / 50e6).min(1.0) - depth as f64 * 0.15;
+            out.push(BestExe { file: full, score, sim });
+        } else if ft.is_dir() && depth < EXE_MAX_DEPTH && !name.starts_with('.') && !name.starts_with('$') && !SKIP_DIRS.is_match(&name) {
+            exe_candidates_in(&full, folder_name, depth + 1, budget, out);
         }
     }
-    best
+}
+
+/// The candidates as a record field, and whether the pick is doubtful:
+/// two close scores, or nothing that looks like the folder's name. A
+/// doubtful game still joins with the best guess, flagged
+/// exeNeedsChoice, and Settings › Game Folders / its Options offer the
+/// choice instead of silently launching something unrelated.
+fn exe_choice_fields(cands: &[BestExe]) -> (Value, bool) {
+    let list: Vec<Value> = cands.iter().map(|c| json!({ "file": c.file, "score": (c.score * 100.0).round() / 100.0 })).collect();
+    let needs = cands.len() >= 2 && (cands[0].score - cands[1].score < 0.75 || cands[0].sim < 0.3);
+    (Value::Array(list), needs)
 }
 
 /// What a record actually starts, as a dedup key: the same .exe/.bat with the
@@ -203,8 +232,9 @@ pub fn launch_key(g: &Value) -> Option<String> {
 /// programs (.exe) and batch files (.bat/.cmd) each become an entry.
 /// Sub-folders that contain shortcuts are scanned too; any other sub-folder
 /// is one installed game (one game per sub-folder, named after it): its main
-/// executable is picked (find_best_exe, up to two levels in, installers and
-/// redists ignored), unless a .bat/.cmd in its root is clearly its launcher
+/// executable is picked (find_exe_candidates, up to five levels in,
+/// installers and redists ignored; the other candidates ride along for
+/// Options › Game Program), unless a .bat/.cmd in its root is clearly its launcher
 /// (named after the game, or Play/Jogar/Start…) — that one starts the game
 /// instead, and the .exe is kept for the icon and running detection. A game
 /// with only a .bat/.cmd joins through it.
@@ -259,7 +289,9 @@ pub fn scan_folder(folder: &str) -> Vec<Value> {
             .collect();
         bats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let bat_launcher = bats.iter().find(|(file, score)| *score >= 0.8 || BAT_LAUNCHER.is_match(&stem(file))).map(|(file, _)| file.clone());
-        let best = find_best_exe(&full, name);
+        let cands = find_exe_candidates(&full, name);
+        let best = cands.first();
+        let (exe_candidates, exe_needs_choice) = exe_choice_fields(&cands);
         let bat = bat_launcher.or_else(|| if best.is_none() { bats.first().map(|(file, _)| file.clone()) } else { None });
         if let Some(bat) = bat {
             games.push(json!({
@@ -268,7 +300,9 @@ pub fn scan_folder(folder: &str) -> Vec<Value> {
                 "path": full,
                 "folder": folder,
                 "source": "folder",
-                "exe": best.as_ref().map(|b| b.file.clone()),
+                "exe": best.map(|b| b.file.clone()),
+                "exeCandidates": exe_candidates,
+                "exeNeedsChoice": exe_needs_choice,
                 "installDir": full,
                 "launch": { "type": "shell", "target": bat },
             }));
@@ -280,6 +314,8 @@ pub fn scan_folder(folder: &str) -> Vec<Value> {
                 "folder": folder,
                 "source": "folder",
                 "exe": best.file,
+                "exeCandidates": exe_candidates,
+                "exeNeedsChoice": exe_needs_choice,
                 "installDir": full,
                 "launch": launch_exe(&best.file, "", &dirname(&best.file)),
             }));

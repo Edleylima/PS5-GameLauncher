@@ -4,23 +4,47 @@
 // Dressing needs the internet (the items stream from 360sona); saving
 // keeps the manifest in settings and exports the GLB model to this PC,
 // so Home shows the saved avatar offline afterwards. Only the big figure
-// is on screen (the little spin preview is gone); X waves and Y plays on
-// him. Powered by 360sona (credit in Settings).
+// is on screen; X waves and Y plays on him. Powered by 360sona (credit
+// in Settings).
 //
 // Navigation is one step per press: held-direction repeats are ignored
 // here, Down in the item grid is the next row in the same column, and
 // L1/R1 walks the subcategories of the open tab.
+//
+// Finding a piece (V41): under the subcategories sits a filter row —
+// Search (the launcher's on-screen keyboard, live results), All, and
+// quick chips derived from the names actually in the section (long
+// sleeves, hooded, boots…). Searching or picking a chip reads the whole
+// section, not just the first page, and matches the Portuguese name,
+// the original name and the game, accents or not.
+//
+// Turning him round (V41): the live runtime has no turn call, so L2/R2
+// exports the look being dressed as a GLB (cached per look) and stands
+// that model in the same spot, turned a step per press. Dressing a new
+// piece while it is up re-exports in the background and swaps him in at
+// the same angle; Options hands the spot back to the live figure. The
+// first turn of a look therefore waits on one export — every later
+// press of that same look is instant.
 
 import { state, setSetting, pushNotification } from '../state.js';
 import { h } from '../util.js';
 import { t, language } from '../i18n.js';
 import { sfx } from '../sound.js';
 import { mountOverlay } from './overlay.js';
+import { createOSK } from './osk.js';
 import { SonaFrame, SONA_TABS, sectionsForTab, itemFitsBody, wardrobeGender, isManifest } from './sona.js';
 import { saveAvatarModel } from './sonahost.js';
+import { OfflineAvatar } from './sonaoffline.js';
 import { translateAvatarItemName, translateAvatarItemNames } from './sonatranslate.js';
 
 const PAGE = 40;
+// Searching reads the whole section; this caps a runaway wardrobe so a
+// search can never turn into thousands of calls. Sections are far
+// smaller than this in practice.
+const SEARCH_MAX = 1600;
+// Filtered results render a page at a time (thumbnails are the heavy
+// part); scrolling near the end renders the next page of matches.
+const MATCH_PAGE = 80;
 // The Body tab's own rows (not wardrobe sections).
 const BODY_ROWS = [
   { id: 'gender', label: 'Body' },
@@ -30,14 +54,186 @@ const BODY_ROWS = [
 ];
 const isBodyRow = (id) => BODY_ROWS.some((r) => r.id === id);
 
+/* ------------------------------------------------------------------ */
+/* Search helpers (pure: name matching, no DOM)                        */
+/* ------------------------------------------------------------------ */
+
+/** Lowercase, accents off, punctuation to spaces: "Tênis" -> "tenis". */
+export function sonaNorm(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+// Portuguese search words also look for their English originals, so
+// "blusa manga longa" finds "Long sleeve top" even before its name is
+// translated, and "camiseta" finds the tees.
+const SYNONYMS = {
+  blusa: ['blouse', 'top', 'shirt'],
+  camisa: ['shirt', 'jersey'],
+  camiseta: ['t shirt', 'tee'],
+  regata: ['tank top', 'sleeveless'],
+  moletom: ['hoodie', 'sweatshirt'],
+  jaqueta: ['jacket'],
+  casaco: ['coat', 'parka'],
+  vestido: ['dress'],
+  saia: ['skirt'],
+  calca: ['trousers', 'pants'],
+  bermuda: ['shorts'],
+  tenis: ['sneakers', 'trainers'],
+  bota: ['boots'],
+  botas: ['boots'],
+  sapato: ['shoes'],
+  sapatos: ['shoes'],
+  chapeu: ['hat'],
+  bone: ['cap'],
+  gorro: ['beanie'],
+  capacete: ['helmet'],
+  coroa: ['crown'],
+  capuz: ['hood', 'hoodie', 'hooded'],
+  manga: ['sleeve'],
+  mangas: ['sleeves', 'sleeve'],
+  longa: ['long'],
+  longo: ['long'],
+  curta: ['short'],
+  curto: ['short'],
+  sem: ['sleeveless'],
+  oculos: ['glasses', 'sunglasses', 'shades', 'goggles'],
+  sol: ['sun', 'sunglasses'],
+  luva: ['gloves'],
+  luvas: ['gloves'],
+  relogio: ['watch'],
+  brinco: ['earring'],
+  brincos: ['earrings'],
+  anel: ['ring'],
+  barba: ['beard'],
+  bigode: ['moustache', 'mustache'],
+  cabelo: ['hair'],
+  fantasia: ['costume'],
+  mochila: ['backpack'],
+  espada: ['sword'],
+  escudo: ['shield'],
+  guitarra: ['guitar'],
+  mascote: ['pet'],
+  couro: ['leather'],
+  jeans: ['denim', 'jeans'],
+  preto: ['black'],
+  preta: ['black'],
+  branco: ['white'],
+  branca: ['white'],
+  vermelho: ['red'],
+  vermelha: ['red'],
+  azul: ['blue', 'navy'],
+  verde: ['green'],
+  amarelo: ['yellow'],
+  amarela: ['yellow'],
+  rosa: ['pink'],
+  roxo: ['purple'],
+  roxa: ['purple'],
+  marrom: ['brown'],
+  cinza: ['grey', 'gray'],
+  dourado: ['gold', 'golden'],
+  dourada: ['gold', 'golden'],
+  prateado: ['silver'],
+  prateada: ['silver'],
+  listrado: ['striped'],
+  listrada: ['striped'],
+  xadrez: ['checked', 'plaid'],
+  camuflado: ['camo', 'camouflage'],
+  camuflada: ['camo', 'camouflage'],
+};
+const STOPWORDS = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'a', 'o', 'com', 'para']);
+
+/**
+ * Whether a normalised haystack (Portuguese name + original name +
+ * game) matches a typed query: every word must be found, as itself or
+ * as its English original, accents or not. Partial words match, so
+ * results narrow while he is still typing.
+ */
+export function sonaQueryMatches(haystack, query) {
+  const words = sonaNorm(query).split(' ').filter((w) => w && !STOPWORDS.has(w));
+  if (!words.length) return true;
+  const hay = ` ${haystack} `;
+  return words.every((w) => hay.includes(w) || (SYNONYMS[w] || []).some((s) => hay.includes(s)));
+}
+
+// Quick chips, in the order they are offered. A chip only appears when
+// the section actually holds pieces for it (and not for all of them).
+// Terms match whole words in the Portuguese or the original name.
+export const SONA_QUICK_FILTERS = [
+  { id: 'longSleeve', label: 'Long sleeves', terms: ['manga longa', 'mangas longas', 'long sleeve', 'long sleeves'] },
+  { id: 'shortSleeve', label: 'Short sleeves', terms: ['manga curta', 'mangas curtas', 'short sleeve', 'short sleeves'] },
+  { id: 'sleeveless', label: 'Sleeveless', terms: ['sem manga', 'sem mangas', 'sleeveless', 'tank top', 'regata'] },
+  { id: 'hooded', label: 'With a hood', terms: ['capuz', 'hoodie', 'hooded'] },
+  { id: 'jacket', label: 'Jackets and coats', terms: ['jaqueta', 'casaco', 'jacket', 'coat', 'parka'] },
+  { id: 'dress', label: 'Dresses', terms: ['vestido', 'dress'] },
+  { id: 'skirt', label: 'Skirts', terms: ['saia', 'skirt'] },
+  { id: 'jeans', label: 'Jeans', terms: ['jeans', 'denim'] },
+  { id: 'shorts', label: 'Shorts', terms: ['bermuda', 'shorts'] },
+  { id: 'sneakers', label: 'Trainers', terms: ['tenis', 'sneakers', 'trainers'] },
+  { id: 'boots', label: 'Boots', terms: ['bota', 'botas', 'boots'] },
+  { id: 'cap', label: 'Caps', terms: ['bone', 'cap'] },
+  { id: 'hat', label: 'Hats', terms: ['chapeu', 'hat', 'gorro', 'beanie', 'capacete', 'helmet', 'coroa', 'crown'] },
+  { id: 'sunglasses', label: 'Sunglasses', terms: ['oculos de sol', 'oculos escuros', 'sunglasses', 'shades'] },
+  { id: 'beard', label: 'Beards', terms: ['barba', 'beard'] },
+  { id: 'moustache', label: 'Moustaches', terms: ['bigode', 'moustache', 'mustache'] },
+  { id: 'longHair', label: 'Long hair', terms: ['cabelo longo', 'cabelo longa', 'long hair'] },
+  { id: 'shortHair', label: 'Short hair', terms: ['cabelo curto', 'cabelo curta', 'short hair'] },
+];
+
+/** Whether a normalised haystack belongs to a quick chip. */
+export function sonaQuickMatches(haystack, filterId) {
+  const f = SONA_QUICK_FILTERS.find((x) => x.id === filterId);
+  if (!f) return true;
+  const hay = ` ${haystack} `;
+  return f.terms.some((term) => hay.includes(` ${term} `) || hay.includes(` ${term}s `));
+}
+
 export function openAvatarEditor() {
   const stage = h('div', { class: 'sona-frame' });
+  // The turning model stands exactly where the live figure stands.
+  const spinEl = h('div', {
+    style: { position: 'absolute', inset: '4rem 2rem 7rem', display: 'none' },
+    onclick: () => spinOffline && spinOffline.interact(),
+  });
+  const spinBadge = h('div', {
+    style: {
+      position: 'absolute', left: '4.2rem', bottom: '6.2rem', display: 'none',
+      padding: '0.35rem 1.2rem', borderRadius: '999px', fontSize: '1.25rem',
+      color: 'rgba(255,255,255,0.9)', background: 'rgba(10,20,14,0.55)',
+    },
+  });
+  const hintEl = h('div', { class: 'sona-ed-hint', text: t('LT / RT spin · X wave · Y play · L1 / R1 changes section') });
   const tabsEl = h('div', { class: 'sona-ed-tabs' });
   const catsEl = h('div', { class: 'sona-ed-cats' });
+  // Same chip row as the subcategories, one line under them.
+  const filterEl = h('div', { class: 'sona-ed-cats', style: { marginBottom: '0.6rem' } });
   const itemsEl = h('div', { class: 'sona-ed-items' });
   const msgEl = h('div', { class: 'sona-ed-msg', text: t('Loading your avatar…') });
   const saveBtn = h('button', { class: 'sona-ed-btn primary', text: t('Save and Exit') });
   const cancelBtn = h('button', { class: 'sona-ed-btn', text: t('Cancel') });
+  // The launcher's on-screen keyboard, docked over the foot of the
+  // editor while searching; results stay visible above it.
+  const searchInput = h('input', {
+    placeholder: t('Search in this section…'),
+    spellcheck: 'false',
+    style: {
+      width: '100%', boxSizing: 'border-box', fontSize: '1.8rem', padding: '0.8rem 1.2rem',
+      marginBottom: '1rem', borderRadius: '1rem', border: '2px solid rgba(255,255,255,0.35)',
+      background: 'rgba(255,255,255,0.08)', color: '#fff', outline: 'none',
+    },
+  });
+  const oskWrap = h('div', {
+    style: {
+      position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: '2rem',
+      width: '90rem', maxWidth: '94%', zIndex: '5', display: 'none',
+      padding: '1.4rem', borderRadius: '1.6rem', background: 'rgba(8,18,12,0.94)',
+      boxShadow: '0 2.4rem 7rem rgba(0,0,0,0.5)',
+    },
+  }, searchInput);
   const el = h(
     'div',
     { class: 'sona-editor' },
@@ -46,9 +242,12 @@ export function openAvatarEditor() {
       { class: 'sona-ed-stage' },
       h('div', { class: 'sona-ed-title', text: t('Avatar') }),
       stage,
-      h('div', { class: 'sona-ed-hint', text: t('X wave · Y play · L1 / R1 changes section') })
+      spinEl,
+      spinBadge,
+      hintEl
     ),
-    h('div', { class: 'sona-ed-panel' }, tabsEl, catsEl, msgEl, itemsEl, h('div', { class: 'sona-ed-foot' }, cancelBtn, saveBtn))
+    h('div', { class: 'sona-ed-panel' }, tabsEl, catsEl, filterEl, msgEl, itemsEl, h('div', { class: 'sona-ed-foot' }, cancelBtn, saveBtn)),
+    oskWrap
   );
 
   const frame = new SonaFrame(stage);
@@ -59,15 +258,37 @@ export function openAvatarEditor() {
   let items = [];
   let rawOffset = 0; // wardrobe rows fetched, before the body filter
   let rawTotal = 0;
-  let zone = 'cats'; // tabs | cats | items | foot
+  let zone = 'cats'; // tabs | cats | filter | items | foot
   let tabIdx = 0;
   let catIdx = 0;
+  let filterIdx = 0;
   let itemIdx = 0;
   let footIdx = 1;
   let busy = false;
   let closed = false;
   let loadSeq = 0;
   let pickTimer = null;
+  // Search / quick filter, per section (reset when the section changes).
+  let query = '';
+  let quickFilter = null;
+  let shown = PAGE; // unfiltered pieces rendered; grows as he scrolls
+  let matchShown = MATCH_PAGE; // filtered matches rendered
+  let fetchingAll = false;
+  let renderSeq = 0;
+  let osk = null;
+  let oskOpen = false;
+  const ptNames = new Map(); // original name -> online-translated name
+  const haystacks = new Map(); // item id -> normalised search text
+  // Turning preview: the exported model of the look being dressed.
+  let spinWanted = false;
+  let spinDeg = 0;
+  let spinOffline = null;
+  let spinSig = null; // look the model on screen is wearing
+  let spinBusy = false;
+  let spinPromise = null;
+  let spinTimer = null;
+  const spinCache = new Map(); // look signature -> GLB blob URL
+  const colourChoices = {}; // slot -> hex, for the look signature
   const thumbs = new Map();
   // Each thumbnail is a few hundred KB from 360sona; four at a time keeps
   // the grid filling without flooding his connection or the CPU.
@@ -89,6 +310,9 @@ export function openAvatarEditor() {
     onClose: () => {
       closed = true;
       clearTimeout(pickTimer);
+      clearTimeout(spinTimer);
+      if (spinOffline) spinOffline.destroy();
+      for (const u of spinCache.values()) URL.revokeObjectURL(u);
       frame.destroy();
       for (const u of thumbs.values()) URL.revokeObjectURL(u);
     },
@@ -99,16 +323,43 @@ export function openAvatarEditor() {
     return tab === 'body' ? BODY_ROWS : sectionsForTab(tab, figure.gender);
   }
 
+  const hasFilterRow = () => !isBodyRow(section);
+  const filterActive = () => !!(query.trim() || quickFilter);
+
+  /** Normalised Portuguese + original + game text for one piece. */
+  function haystack(it) {
+    let hay = haystacks.get(it.id);
+    if (hay === undefined) {
+      hay = sonaNorm(`${ptNames.get(it.name) || translateAvatarItemName(it.name, language())} ${it.name || ''} ${it.game || ''}`);
+      haystacks.set(it.id, hay);
+    }
+    return hay;
+  }
+
+  function matches(it) {
+    if (quickFilter === 'worn') {
+      if (!worn.has(it.id)) return false;
+    } else if (quickFilter && !sonaQuickMatches(haystack(it), quickFilter)) return false;
+    return sonaQueryMatches(haystack(it), query);
+  }
+
+  /** Every match in the section so far (not just the rendered page). */
+  const allMatches = () => items.filter(matches);
+  /** The pieces on screen right now. */
+  const visibleItems = () => (filterActive() ? allMatches().slice(0, matchShown) : items.slice(0, shown));
+
   function focusables() {
     if (zone === 'tabs') return [...tabsEl.children];
     if (zone === 'cats') return [...catsEl.children];
+    if (zone === 'filter') return [...filterEl.children];
     if (zone === 'items') return [...itemsEl.querySelectorAll('button')];
     return [cancelBtn, saveBtn];
   }
   function paintFocus() {
+    if (oskOpen) return; // the keyboard paints its own focus
     for (const e of el.querySelectorAll('.focused')) e.classList.remove('focused');
     const list = focusables();
-    const idx = zone === 'tabs' ? tabIdx : zone === 'cats' ? catIdx : zone === 'items' ? itemIdx : footIdx;
+    const idx = zone === 'tabs' ? tabIdx : zone === 'cats' ? catIdx : zone === 'filter' ? filterIdx : zone === 'items' ? itemIdx : footIdx;
     const target = list[Math.max(0, Math.min(idx, list.length - 1))];
     if (target) {
       target.classList.add('focused');
@@ -150,12 +401,68 @@ export function openAvatarEditor() {
     paintFocus();
   }
 
-  function thumb(id, img) {
+  /**
+   * The filter row: Search, All, what he is wearing, and the quick
+   * chips this section actually has pieces for, with their counts.
+   * Counts grow as the rest of the section is read.
+   */
+  function renderFilter() {
+    if (!hasFilterRow()) {
+      filterEl.style.display = 'none';
+      filterEl.replaceChildren();
+      return;
+    }
+    filterEl.style.display = '';
+    const chips = [
+      { id: 'search', label: query.trim() ? `⌕ ${query.trim()}` : `⌕ ${t('Search')}`, sel: !!query.trim(), run: () => openSearch() },
+      { id: 'all', label: t('All'), sel: !filterActive(), run: () => applyFilter(null, '') },
+    ];
+    const wornHere = items.filter((it) => worn.has(it.id)).length;
+    if (wornHere) chips.push({ id: 'worn', label: `${t('Wearing now')} · ${wornHere}`, sel: quickFilter === 'worn', run: () => applyFilter(quickFilter === 'worn' ? null : 'worn') });
+    for (const f of SONA_QUICK_FILTERS) {
+      const n = items.reduce((acc, it) => acc + (sonaQuickMatches(haystack(it), f.id) ? 1 : 0), 0);
+      if (n && n < items.length) {
+        chips.push({ id: f.id, label: `${t(f.label)} · ${n}${rawOffset < rawTotal ? '+' : ''}`, sel: quickFilter === f.id, run: () => applyFilter(quickFilter === f.id ? null : f.id) });
+      }
+    }
+    filterIdx = Math.max(0, Math.min(filterIdx, chips.length - 1));
+    filterEl.replaceChildren(
+      ...chips.map((c, i) =>
+        h('button', {
+          class: `sona-ed-cat${c.sel ? ' sel' : ''}`,
+          text: c.label,
+          onclick: () => {
+            zone = 'filter';
+            filterIdx = i;
+            c.run();
+          },
+        })
+      )
+    );
+    paintFocus();
+  }
+
+  /** Pick a quick chip (or All, with an empty query): read it all. */
+  function applyFilter(id, q = query) {
+    quickFilter = id;
+    query = q;
+    itemIdx = 0;
+    matchShown = MATCH_PAGE;
+    sfx.select();
+    renderFilter();
+    renderItems();
+    if (filterActive()) fetchAll();
+  }
+
+  function thumb(id, img, seq) {
     if (thumbs.has(id)) {
       img.src = thumbs.get(id);
       return;
     }
     thumbQueue.push(async () => {
+      // A newer render replaced this grid (typing narrows it fast):
+      // do not spend a thumbnail call on a piece no longer on screen.
+      if (seq !== renderSeq && !thumbs.has(id)) return;
       if (closed || thumbs.has(id)) {
         if (thumbs.has(id)) img.src = thumbs.get(id);
         return;
@@ -175,9 +482,12 @@ export function openAvatarEditor() {
 
   function renderItems() {
     if (isBodyRow(section)) return renderBody();
+    filterEl.style.display = '';
     itemsEl.classList.remove('list');
+    const visible = visibleItems();
+    const seq = ++renderSeq;
     itemsEl.replaceChildren(
-      ...items.map((it, i) => {
+      ...visible.map((it, i) => {
         const img = h('img', { alt: '', loading: 'lazy' });
         const btn = h(
           'button',
@@ -190,20 +500,48 @@ export function openAvatarEditor() {
             },
           },
           img,
-          h('span', {}, h('div', { class: 'nm', 'data-item-name': it.name || '', text: translateAvatarItemName(it.name, language()) || t('Item') }), it.game ? h('div', { class: 'src', text: it.game }) : null)
+          h('span', {}, h('div', { class: 'nm', 'data-item-name': it.name || '', text: ptNames.get(it.name) || translateAvatarItemName(it.name, language()) || t('Item') }), it.game ? h('div', { class: 'src', text: it.game }) : null)
         );
-        thumb(it.id, img);
+        thumb(it.id, img, seq);
         return btn;
       })
     );
-    const more = rawOffset < rawTotal;
-    msgEl.textContent = items.length ? t('{n} items', { n: more ? `${items.length}+` : items.length }) : t('Nothing here.');
+    if (filterActive()) {
+      const total = allMatches().length;
+      const chip = SONA_QUICK_FILTERS.find((f) => f.id === quickFilter);
+      const what = query.trim() || (chip ? t(chip.label) : t('Wearing now'));
+      msgEl.textContent = total
+        ? t('{n} results', { n: total }) + (fetchingAll ? ` · ${t('Searching the whole section…')}` : '')
+        : fetchingAll
+          ? t('Searching the whole section…')
+          : t('No results for “{q}”', { q: what });
+    } else {
+      const more = rawOffset < rawTotal || items.length > shown;
+      msgEl.textContent = items.length ? t('{n} items', { n: more ? `${visible.length}+` : visible.length }) : t('Nothing here.');
+    }
     paintFocus();
     // Names the dictionary could not finish: one online batch, cached on
     // this PC, swapped in place without touching focus or thumbnails.
+    // While the whole section is still being read the dictionary names
+    // stand; the batch runs once, on the settled list.
+    if (fetchingAll) return;
     const shownSection = section;
-    translateAvatarItemNames(items.map((it) => it.name), language()).then((names) => {
+    translateAvatarItemNames(visible.map((it) => it.name), language()).then((names) => {
       if (closed || section !== shownSection) return;
+      let learned = false;
+      for (const [name, pt] of names) {
+        if (pt && ptNames.get(name) !== pt) {
+          ptNames.set(name, pt);
+          learned = true;
+        }
+      }
+      if (learned) {
+        // A freshly translated name can join the search results (and
+        // the chip counts): rebuild the search text and repaint once.
+        haystacks.clear();
+        renderFilter();
+        if (filterActive()) return renderItems();
+      }
       for (const el of itemsEl.querySelectorAll('[data-item-name]')) {
         const pt = names.get(el.dataset.itemName);
         if (pt) el.textContent = pt;
@@ -212,6 +550,7 @@ export function openAvatarEditor() {
   }
 
   function renderBody() {
+    filterEl.style.display = 'none';
     itemsEl.classList.add('list');
     const rows = [];
     if (section === 'gender') {
@@ -295,16 +634,54 @@ export function openAvatarEditor() {
     return true;
   }
 
+  /**
+   * Read the rest of the section so search and the chips cover every
+   * piece, not the first page. Names only — thumbnails still load just
+   * for the pieces on screen. Stops the moment the section changes.
+   */
+  async function fetchAll() {
+    if (fetchingAll || isBodyRow(section) || rawOffset >= rawTotal) return;
+    fetchingAll = true;
+    const seq = loadSeq;
+    const sec = section;
+    try {
+      while (!closed && seq === loadSeq && rawOffset < rawTotal && items.length < SEARCH_MAX) {
+        const before = rawOffset;
+        if (!(await fetchFiltered(sec, seq, Math.min(SEARCH_MAX, items.length + PAGE * 2)))) break;
+        if (rawOffset === before) break; // no progress: do not spin
+        renderFilter();
+        if (filterActive()) renderItems();
+      }
+    } catch {
+      // Offline mid-search: what is already read still searches.
+    } finally {
+      fetchingAll = false;
+      if (!closed && seq === loadSeq) {
+        renderFilter();
+        if (filterActive()) renderItems();
+      } else if (!closed && filterActive()) {
+        fetchAll(); // the section changed mid-read: read the new one
+      }
+    }
+  }
+
   async function pickSection(id) {
     clearTimeout(pickTimer);
     const seq = ++loadSeq;
     section = id;
     itemIdx = 0;
+    // A new section starts unfiltered, from its first page.
+    query = '';
+    quickFilter = null;
+    shown = PAGE;
+    matchShown = MATCH_PAGE;
+    filterIdx = 0;
     const cats = currentCats();
     const ci = cats.findIndex((s) => s.id === id);
     if (ci >= 0) catIdx = ci;
     renderTabs();
     renderCats();
+    renderFilter();
     if (isBodyRow(id)) {
       if (id === 'colours' && !(figure.colours || []).length) {
         try {
@@ -321,18 +698,40 @@ export function openAvatarEditor() {
     rawOffset = 0;
     rawTotal = Infinity;
     try {
-      if (await fetchFiltered(id, seq, PAGE)) renderItems();
+      if (await fetchFiltered(id, seq, PAGE)) {
+        renderFilter();
+        renderItems();
+      }
     } catch {
       if (!closed && seq === loadSeq) msgEl.textContent = t('The avatar wardrobe needs the internet. Check the connection and try again.');
     }
   }
 
   async function moreItems() {
-    if (busy || isBodyRow(section) || rawOffset >= rawTotal) return;
+    if (isBodyRow(section)) return;
+    if (filterActive()) {
+      const total = allMatches().length;
+      if (matchShown < total) {
+        matchShown += MATCH_PAGE;
+        renderItems();
+      }
+      if (rawOffset < rawTotal) fetchAll();
+      return;
+    }
+    if (shown < items.length) {
+      shown += PAGE;
+      renderItems();
+      return;
+    }
+    if (busy || fetchingAll || rawOffset >= rawTotal) return;
     busy = true;
     const seq = loadSeq;
     try {
-      if (await fetchFiltered(section, seq, items.length + PAGE)) renderItems();
+      if (await fetchFiltered(section, seq, items.length + PAGE)) {
+        shown += PAGE;
+        renderFilter();
+        renderItems();
+      }
     } catch {} finally {
       busy = false;
     }
@@ -345,7 +744,9 @@ export function openAvatarEditor() {
       const r = worn.has(it.id) ? await frame.call('remove', { id: it.id }) : await frame.call('wear', { id: it.id });
       await refreshFigure(r);
       sfx.select();
+      renderFilter(); // the Wearing now chip follows the look
       renderItems();
+      scheduleSpinRefresh();
     } catch {
       sfx.error();
     } finally {
@@ -357,6 +758,7 @@ export function openAvatarEditor() {
     try {
       await refreshFigure(await frame.call('gender', { gender: g }));
       figure.gender = g;
+      for (const k of Object.keys(colourChoices)) delete colourChoices[k];
       sfx.select();
       // Subcategories of one body only (beards) appear/disappear, and the
       // open list reloads filtered for the new body.
@@ -364,6 +766,7 @@ export function openAvatarEditor() {
       renderCats();
       if (isBodyRow(section)) renderBody();
       else pickSection(section);
+      scheduleSpinRefresh();
     } catch {}
   }
   async function setShape(which, delta) {
@@ -374,13 +777,181 @@ export function openAvatarEditor() {
       figure.weight = weight;
       figure.height = height;
       renderBody();
+      scheduleSpinRefresh();
     } catch {}
   }
   async function setColour(slot, hex) {
     try {
       await refreshFigure(await frame.call('colour', { slot, value: hex }));
+      colourChoices[slot] = hex;
       sfx.select();
+      scheduleSpinRefresh();
     } catch {}
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Search keyboard                                                   */
+  /* ---------------------------------------------------------------- */
+
+  function openSearch() {
+    if (!hasFilterRow() || oskOpen) return;
+    if (!osk) {
+      osk = createOSK({
+        input: searchInput,
+        onChange: () => applyQuery(searchInput.value),
+        onDone: () => closeSearch(true),
+      });
+      osk.el.style.margin = '0 auto';
+      oskWrap.append(osk.el);
+      searchInput.addEventListener('input', () => {
+        osk.typed();
+        applyQuery(searchInput.value);
+      });
+    }
+    oskOpen = true;
+    searchInput.value = query;
+    oskWrap.style.display = '';
+    sfx.kbOpen();
+    osk.refocus();
+    setTimeout(() => !closed && oskOpen && searchInput.focus(), 50);
+    // The whole section, so the first letters already search it all.
+    fetchAll();
+  }
+
+  function applyQuery(q) {
+    query = q;
+    itemIdx = 0;
+    matchShown = MATCH_PAGE;
+    renderItems();
+    if (query.trim()) fetchAll();
+  }
+
+  /** Done goes to the results; Back returns to the filter row. */
+  function closeSearch(toResults) {
+    if (!oskOpen) return;
+    oskOpen = false;
+    oskWrap.style.display = 'none';
+    if (osk) osk.blur();
+    searchInput.blur();
+    renderFilter();
+    renderItems();
+    zone = toResults && visibleItems().length ? 'items' : 'filter';
+    if (zone === 'items') itemIdx = 0;
+    else filterIdx = 0;
+    paintFocus();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Turning preview (L2 / R2): the exported model, in his spot       */
+  /* ---------------------------------------------------------------- */
+
+  /** What the look is, for the export cache. */
+  function lookSig() {
+    const colours = Object.entries(colourChoices).sort().map(([k, v]) => `${k}=${v}`).join(',');
+    return [figure.gender, figure.weight, figure.height, [...worn].sort().join(','), colours].join('|');
+  }
+
+  function spinBadgeText(text) {
+    spinBadge.textContent = text || '';
+    spinBadge.style.display = text ? '' : 'none';
+  }
+
+  async function showSpin(url, sig) {
+    if (spinOffline) spinOffline.destroy();
+    spinEl.replaceChildren();
+    const off = new OfflineAvatar(spinEl);
+    spinOffline = off;
+    spinEl.style.display = '';
+    const ok = await off.show(url).catch(() => false);
+    if (closed || spinOffline !== off) return false;
+    if (!spinWanted) {
+      spinEl.style.display = 'none';
+      spinBadgeText('');
+      return false;
+    }
+    if (!ok) throw new Error('model would not load');
+    spinSig = sig;
+    off.rotate(spinDeg);
+    spinBadgeText(t('Spin preview · Options for the live avatar'));
+    return true;
+  }
+
+  /**
+   * Stand the current look up turned. A look already exported this
+   * session comes straight from the cache; a new one waits on one GLB
+   * export, said plainly on the badge while it happens.
+   */
+  function ensureSpin() {
+    if (spinBusy) return spinPromise;
+    spinBusy = true;
+    spinPromise = (async () => {
+      try {
+        let sig = lookSig();
+        while (!closed && spinWanted && (sig !== spinSig || spinEl.style.display === 'none')) {
+          let url = spinCache.get(sig);
+          if (!url) {
+            spinBadgeText(t(spinSig ? 'Updating the spin preview…' : 'Preparing the spin preview…'));
+            const r = await frame.call('glb', {}, 180000);
+            const buf = r && r.glb;
+            if (!buf || !buf.byteLength) throw new Error('no model');
+            url = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+            spinCache.set(sig, url);
+            // Keep the last few looks; older exports are let go.
+            while (spinCache.size > 6) {
+              const [oldSig, oldUrl] = spinCache.entries().next().value;
+              if (oldSig === sig) break;
+              spinCache.delete(oldSig);
+              if (oldSig !== spinSig) URL.revokeObjectURL(oldUrl);
+            }
+          }
+          if (closed || !spinWanted) return;
+          await showSpin(url, sig);
+          sig = lookSig(); // dressed something else mid-export: follow
+        }
+      } catch {
+        if (!closed && spinWanted) {
+          spinWanted = false;
+          spinEl.style.display = 'none';
+          spinBadgeText('');
+          msgEl.textContent = t('The spin preview needs the internet. Check the connection and try again.');
+          sfx.error();
+        }
+      } finally {
+        spinBusy = false;
+        spinPromise = null;
+      }
+    })();
+    return spinPromise;
+  }
+
+  /** Dressing changed the look: swap the model, keep the angle. */
+  function scheduleSpinRefresh() {
+    if (!spinWanted) return;
+    clearTimeout(spinTimer);
+    spinTimer = setTimeout(() => {
+      if (!closed && spinWanted && lookSig() !== spinSig) ensureSpin();
+    }, 500);
+  }
+
+  /** L2 / R2: a step round per press, all the way if he keeps going. */
+  function turnSpin(dir) {
+    spinDeg += dir * 30;
+    sfx.move();
+    if (spinWanted && spinOffline && spinSig === lookSig()) {
+      spinOffline.turnBy(dir * 30);
+      return;
+    }
+    spinWanted = true;
+    ensureSpin();
+  }
+
+  /** Options: hand the spot back to the live figure. */
+  function hideSpin() {
+    spinWanted = false;
+    clearTimeout(spinTimer);
+    spinEl.style.display = 'none';
+    spinBadgeText('');
+    sfx.back();
   }
 
   async function save() {
@@ -388,6 +959,9 @@ export function openAvatarEditor() {
     busy = true;
     saveBtn.textContent = t('Saving…');
     try {
+      // Never export twice at once: a spin export in flight finishes
+      // first, then the save reads the manifest and exports its own.
+      if (spinPromise) await spinPromise.catch(() => {});
       const r = await frame.call('manifest');
       const manifest = r && r.manifest;
       if (!isManifest(manifest)) throw new Error('no manifest');
@@ -422,22 +996,55 @@ export function openAvatarEditor() {
   }
 
   function handle(action, meta) {
+    // The search keyboard owns the controller while it is up (L2 is its
+    // shift, R2 its Done). One step per press still holds for moving
+    // round the keys; only deleting repeats while held, as everywhere
+    // the launcher's keyboard is used.
+    if (oskOpen) {
+      if (action === 'back') {
+        sfx.back();
+        closeSearch(false);
+        return true;
+      }
+      if (meta && meta.repeat && action !== 'x' && action !== 'confirm') return true;
+      if (meta && meta.source === 'keyboard' && action === 'confirm') {
+        closeSearch(true);
+        return true;
+      }
+      if (osk && !osk.handle(action)) sfx.bump();
+      return true;
+    }
     // One step per press: a held direction repeats (browser, helper and
     // keyboard all send repeats) and used to skip several items at once.
     if (meta && meta.repeat) return true;
+    if (action === 'search') {
+      openSearch();
+      return true;
+    }
+    if (action === 'options') {
+      if (spinWanted) hideSpin();
+      else sfx.bump();
+      return true;
+    }
     if (action === 'x' || action === 'y') {
-      // Gestures on the big figure, through its play call.
-      frame.play(action === 'x' ? 'Hello there!' : 'Applause').catch(() => {});
+      // Gestures on the figure he can see: the turning model while it
+      // stands there, the live figure otherwise.
+      if (spinWanted && spinOffline) {
+        if (action === 'x') spinOffline.wave();
+        else spinOffline.interact();
+      } else {
+        frame.play(action === 'x' ? 'Hello there!' : 'Applause').catch(() => {});
+      }
       return true;
     }
     if (action === 'l2' || action === 'r2') {
-      // No little preview to spin any more, and the live frame has no
-      // turn call to spin the big figure with (mouse drag still can).
-      sfx.bump();
+      turnSpin(action === 'r2' ? 1 : -1);
       return true;
     }
     if (action === 'back') {
-      if (zone === 'items' || zone === 'foot') zone = 'cats';
+      if (zone === 'foot') zone = isBodyRow(section) || visibleItems().length ? 'items' : hasFilterRow() ? 'filter' : 'cats';
+      else if (zone === 'items') zone = hasFilterRow() ? 'filter' : 'cats';
+      else if (zone === 'filter') zone = 'cats';
       else if (zone === 'cats') zone = 'tabs';
       else ctl.close();
       paintFocus();
@@ -478,6 +1085,14 @@ export function openAvatarEditor() {
           const id = cats[next].id;
           pickTimer = setTimeout(() => !closed && pickSection(id), 280);
         } else sfx.bump();
+      } else if (zone === 'filter') {
+        const n = focusables().length;
+        const next = Math.max(0, Math.min(n - 1, filterIdx + d));
+        if (next !== filterIdx) {
+          filterIdx = next;
+          sfx.move();
+          paintFocus();
+        } else sfx.bump();
       } else if (zone === 'items') {
         const n = focusables().length;
         const next = Math.max(0, Math.min(n - 1, itemIdx + d));
@@ -499,7 +1114,20 @@ export function openAvatarEditor() {
         if (d > 0) zone = 'cats';
         else sfx.bump();
       } else if (zone === 'cats') {
-        zone = d > 0 ? 'items' : 'tabs';
+        if (d < 0) zone = 'tabs';
+        else {
+          zone = hasFilterRow() ? 'filter' : 'items';
+          // Landing on the filter row reads the rest of the section,
+          // so the chips and their counts cover every piece. A huge
+          // section waits until he actually searches or picks a chip.
+          if (zone === 'filter' && rawTotal <= SEARCH_MAX) fetchAll();
+        }
+      } else if (zone === 'filter') {
+        if (d < 0) zone = 'cats';
+        else if (visibleItems().length) {
+          zone = 'items';
+          itemIdx = 0;
+        } else sfx.bump();
       } else if (zone === 'foot') {
         if (d < 0) {
           zone = 'items';
@@ -510,7 +1138,7 @@ export function openAvatarEditor() {
         const cols = itemCols();
         const n = focusables().length;
         const next = itemIdx + d * cols;
-        if (next < 0) zone = 'cats';
+        if (next < 0) zone = hasFilterRow() ? 'filter' : 'cats';
         else if (next >= n) {
           if (itemIdx >= n - cols) zone = 'foot';
           else itemIdx = n - 1;
@@ -523,7 +1151,7 @@ export function openAvatarEditor() {
     }
     if (action === 'confirm') {
       const list = focusables();
-      const idx = zone === 'tabs' ? tabIdx : zone === 'cats' ? catIdx : zone === 'items' ? itemIdx : footIdx;
+      const idx = zone === 'tabs' ? tabIdx : zone === 'cats' ? catIdx : zone === 'filter' ? filterIdx : zone === 'items' ? itemIdx : footIdx;
       const target = list[idx];
       if (target) target.click();
       return true;
@@ -534,11 +1162,12 @@ export function openAvatarEditor() {
   (async () => {
     renderTabs();
     renderCats();
+    renderFilter();
     try {
       const manifest = isManifest(state.settings.avatarManifest) ? state.settings.avatarManifest : null;
       await frame.show(manifest, { clip: 'idle' });
-      // Mouse drag can spin the big figure; the controller cannot (the
-      // runtime has no turn call), so no preview stands in for it.
+      // Mouse drag can spin the live figure; L2/R2 turn the exported
+      // model of the same look (the runtime has no turn call).
       await frame.call('drag', { value: true }).catch(() => frame.call('drag', { drag: true }).catch(() => {}));
       await refreshFigure(await frame.call('worn'));
       msgEl.textContent = '';

@@ -1,6 +1,6 @@
 [package]
 name = "ps5-game-launcher"
-version = "2.40.0"
+version = "2.41.0"
 description = "A controller-first game launcher for Windows with a PS5-style interface"
 authors = ["Aris"]
 license = "MIT"
@@ -74,4 +74,4 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# V40 (rebuild: BOOL import fix)
+# V41

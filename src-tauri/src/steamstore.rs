@@ -51,6 +51,19 @@ pub fn country() -> String {
 }
 
 /// Steam's language name, as the page sends it (english, german…).
+/// The store screen's Try Again / Refresh Store asks for a real reload:
+/// list queries carry `"refresh": true`, and the calls that take only a
+/// language carry a "!refresh" suffix on it. Either way the cached answers
+/// are dropped first, so the reload asks Steam again instead of handing
+/// back the same ten-minute-old answer. The suffix is stripped here and
+/// never reaches Steam.
+fn refresh_lang(l: &str) -> (&str, bool) {
+    match l.strip_suffix("!refresh") {
+        Some(s) => (s, true),
+        None => (l, false),
+    }
+}
+
 fn lang(l: &str) -> String {
     if !l.is_empty() && l.len() < 24 && l.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
         l.to_string()
@@ -236,6 +249,9 @@ fn slim_list(items: Option<&Vec<Value>>) -> Vec<Value> {
 
 /// A list: { start, count, sort, filters } as IStoreQueryService takes them.
 pub async fn query(q: &Value, l: &str) -> Result<Value, String> {
+    if q["refresh"] == true {
+        trim_cache();
+    }
     let mut query = Map::new();
     query.insert("start".into(), json!(q["start"].as_u64().unwrap_or(0)));
     query.insert("count".into(), json!(q["count"].as_u64().unwrap_or(24).min(100)));
@@ -271,6 +287,10 @@ pub async fn items(appids: &[String], l: &str) -> Result<Value, String> {
 
 /// The store's featured games (its front page's big carousel).
 pub async fn featured(l: &str) -> Result<Value, String> {
+    let (l, refresh) = refresh_lang(l);
+    if refresh {
+        trim_cache();
+    }
     let url = format!("https://store.steampowered.com/api/featured/?cc={}&l={}", country(), lang(l));
     let j = get(&url, TTL).await?;
     let mut ids: Vec<String> = Vec::new();
@@ -319,6 +339,10 @@ fn title_match(term: &str, name: &str) -> i32 {
 }
 
 pub async fn search(term: &str, l: &str) -> Result<Value, String> {
+    let (l, refresh) = refresh_lang(l);
+    if refresh {
+        trim_cache();
+    }
     let term = term.trim();
     if term.is_empty() {
         return Ok(json!({ "items": [] }));
@@ -334,6 +358,10 @@ pub async fn search(term: &str, l: &str) -> Result<Value, String> {
 
 /// Tag ids and their names in the language.
 pub async fn tags(l: &str) -> Result<Value, String> {
+    let (l, refresh) = refresh_lang(l);
+    if refresh {
+        trim_cache();
+    }
     let url = format!("https://api.steampowered.com/IStoreService/GetTagList/v1/?language={}", lang(l));
     let j = get(&url, Duration::from_secs(86_400)).await?;
     Ok(j["response"]["tags"].clone())
@@ -478,6 +506,10 @@ fn movies_of(d: &Value) -> Vec<Value> {
 /// Everything the game's page shows: the item (art, price, rating), the
 /// editions with their prices, about, details, requirements, add-ons.
 pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
+    let (l, refresh) = refresh_lang(l);
+    if refresh {
+        trim_cache();
+    }
     if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
         return Err("Not a Steam app id.".into());
     }
@@ -485,6 +517,10 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
     let details_url = format!("https://store.steampowered.com/api/appdetails?appids={appid}&cc={}&l={}", country(), lang(l));
     let browse_url = api_url("IStoreBrowseService/GetItems", &input);
     let (browse, details) = tokio::join!(get(&browse_url, TTL), get(&details_url, TTL));
+    let (browse, details) = match (browse, details) {
+        (Err(e), Err(_)) => return Err(e),
+        (b, d) => (b, d),
+    };
     let item = browse.ok().and_then(|j| j["response"]["store_items"].as_array().and_then(|a| a.first()).and_then(slim));
     let d = details.ok().map(|j| j[appid]["data"].clone()).filter(|d| d.is_object()).unwrap_or(Value::Null);
     if ids_include(&d["content_descriptors"]["ids"], &ADULT_DESCRIPTOR_IDS) || d["name"].as_str().is_some_and(adult_title) {

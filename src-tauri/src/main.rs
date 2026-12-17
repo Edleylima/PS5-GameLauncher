@@ -336,6 +336,8 @@ fn main() {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
             create_window(&handle)?;
+            // Restart Launcher's new copy claims the focus itself (ipc.rs).
+            games::claim_focus_on_restart(&handle);
             debug::apply(&handle);
             let l = launcher(&handle);
             library::init(&handle);

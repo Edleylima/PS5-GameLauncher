@@ -149,6 +149,24 @@ for (const [f, dir] of [['syshelper.exe', ''], ['libVIIPER.dll', ''], ['Concentu
   fs.mkdirSync(path.join(stage, dir), { recursive: true });
   fs.copyFileSync(from, path.join(stage, dir, f));
 }
+// The 360sona native exporter (sona-sdk/, made for our app id): ships
+// inside the product when present at build time, so saving the avatar
+// can export the stock action clips offline. Never in git; a build
+// without it simply keeps the editor model only.
+{
+  const sdk = path.join(root, 'sona-sdk');
+  const files = [['bin/sona.exe'], ['bin/sona.dll'], ['sona-licence.json'], ['data/sona-catalogue.bin'], ['LICENSE.txt']];
+  if (files.every(([f]) => fs.existsSync(path.join(sdk, f)))) {
+    for (const [f] of files) {
+      const to = path.join(stage, 'sona-sdk', f);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(path.join(sdk, f), to);
+    }
+    console.log('360sona exporter in sona-sdk/ (stock action clips)');
+  } else {
+    console.warn('sona-sdk/ not present: stock action clips will not export in this build');
+  }
+}
 fs.mkdirSync(path.join(stage, 'icons'));
 fs.copyFileSync(path.join(tauri, 'icons', 'icon.ico'), path.join(stage, 'icons', 'icon.ico'));
 

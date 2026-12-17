@@ -42,15 +42,80 @@ const STEAM_LANG = { de: 'german', fr: 'french', es: 'spanish', pt: 'brazilian',
 const lang = () => STEAM_LANG[language()] || 'english';
 const errText = (e) => String((e && e.message) || e || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+/** What the screen says when a store can't be reached: plain words, never the
+ * technical detail (that goes to the console only, for whoever debugs it). */
+const storeErrorText = (provider) =>
+  t(provider === 'epic' ? 'Can’t reach the Epic Games Store. Check your connection and try again.' : 'Can’t reach the Steam Store. Check your connection and try again.');
+const logStoreError = (provider, e) => console.warn(`[store:${provider}]`, errText(e));
+
+/** A failure worth one more quiet try: the network or the answer broke on
+ * the way (a cut-off body is what Steam answered in the reported bug), or
+ * the store asked to slow down / had a bad moment. A plain "no" (4xx, the
+ * adult filter, a game that isn't there) is not retried. */
+const TRANSIENT = /error decoding|timed? ?out|connection|network|dns|eof|reset by peer|broken pipe|incomplete|unexpected end|failed to fetch|socket|temporar|answered (429|5\d\d)|too many requests/i;
+const isTransient = (e) => TRANSIENT.test(errText(e));
+
+/** Run a store request, quietly retrying a transient failure twice with a
+ * short pause before the screen ever shows an error. An attempt that took
+ * ages (a long timeout) is not retried, so the Try Again button is not kept
+ * waiting behind more long waits. Timers only: no CPU cost while waiting,
+ * and nothing here runs unless the store screen asked for something. */
+async function withRetry(fn) {
+  for (let attempt = 0; ; attempt++) {
+    const started = Date.now();
+    try {
+      return await fn();
+    } catch (e) {
+      if (attempt >= 2 || !isTransient(e) || Date.now() - started > 8000) throw e;
+      await new Promise((r) => setTimeout(r, attempt === 0 ? 700 : 1800));
+    }
+  }
+}
+
 /** Steam's sort orders (IStoreQueryService). */
 const SORT = { topSellers: 10, mostPlayed: 30, trending: 20, name: 1 };
 const games = { include_games: true };
 
-const query = (q) => api.storeQuery(q, lang());
+/** A store list. `refresh` (Try Again / Refresh Store) tells the backend to
+ * drop its cached answers first, so the reload really asks the store again
+ * instead of handing back the same ten-minute-old answer. */
+const query = (q, refresh = false) => {
+  let first = true;
+  return withRetry(() => {
+    const r = refresh && first;
+    first = false;
+    return api.storeQuery(r ? { ...q, refresh: true } : q, lang());
+  });
+};
 
 /** Epic lists: one small request per row/grid page, only while the Epic
  * store is open (epicstore.rs caches answers; nothing polls). */
-const epicQuery = (kind, extra = {}) => api.epicStoreQuery({ kind, start: 0, count: 18, ...extra });
+const epicQuery = (kind, extra = {}, refresh = false) => {
+  let first = true;
+  return withRetry(() => {
+    const r = refresh && first;
+    first = false;
+    return api.epicStoreQuery({ kind, start: 0, count: 18, ...extra, ...(r ? { refresh: true } : {}) });
+  });
+};
+
+/** The language argument of the calls that take nothing else (featured, a
+ * game's page, search): a "!refresh" suffix asks the backend to drop its
+ * cache first (steamstore.rs / main/steamstore.js strip it back off). */
+const langArg = (refresh) => (refresh ? `${lang()}!refresh` : lang());
+
+/** The error box a failed row/grid shows: the plain message and a Try Again
+ * button the controller can reach (the caller wires focus and the click). */
+function errorBox(provider, onRetry) {
+  const btn = h(
+    'button',
+    { class: 'hub-btn st-retry fx', tabindex: -1, onclick: () => onRetry() },
+    h('span', { html: icon('refresh') }),
+    h('span', { text: t('Try Again') })
+  );
+  const el = h('div', { class: 'st-error' }, h('p', { class: 'st-error-text', text: storeErrorText(provider) }), btn);
+  return { el, btn };
+}
 
 /** The genres Collections shows, by Steam tag id (their names come in the language). */
 const GENRES = [
@@ -94,19 +159,30 @@ export function ownedGame(item) {
   return state.games.find((g) => g.source === 'steam' && String(g.steamAppId) === id) || null;
 }
 
-/** A featured game for Home's Steam Store tile (its art and name), once loaded. */
+/** A featured game for Home's Steam Store tile (its art and name), once loaded.
+ * Home just shows nothing when Steam can't be reached, so its call resolves
+ * empty; the store screen uses featuredItems, which lets the failure through
+ * so its row can show the error and the Try Again button. */
 let featuredCache = null;
-export function storeFeatured() {
+function featuredItems(refresh = false) {
+  if (refresh) featuredCache = null;
   if (!featuredCache) {
-    featuredCache = api
-      .storeFeatured(lang())
+    let first = true;
+    featuredCache = withRetry(() => {
+      const r = refresh && first;
+      first = false;
+      return api.storeFeatured(langArg(r));
+    })
       .then((r) => (r && r.items) || [])
-      .catch(() => {
+      .catch((e) => {
         featuredCache = null;
-        return [];
+        throw e;
       });
   }
   return featuredCache;
+}
+export function storeFeatured() {
+  return featuredItems().catch(() => []);
 }
 
 export function heroOf(item) {
@@ -218,18 +294,36 @@ class Strand {
   }
 
   loading() {
+    this.failed = false;
+    this.retryBtn = null;
+    this.items = [];
+    this.els = [];
+    this.nav.setItems([]);
+    this.note.replaceChildren();
     this.el.classList.add('loading');
     this.track.replaceChildren(...Array.from({ length: this.kind === 'wide' ? 4 : 6 }, () => h('div', { class: `st-tile ${this.kind} ghost` }, h('div', { class: 'st-art' }))));
   }
 
-  failed(message) {
+  /** The row couldn't load: plain message + Try Again, and the button is the
+   * row's one focusable thing, so Up/Down/Confirm reach it like a tile. */
+  failedWith(provider, onRetry) {
     this.el.classList.remove('loading');
     this.track.replaceChildren();
-    this.note.textContent = message;
+    this.items = [];
+    const box = errorBox(provider, onRetry);
+    this.retryBtn = box.btn;
+    this.failed = true;
+    this.els = [box.btn];
+    this.note.replaceChildren(box.el);
+    this.nav.setItems(this.els, 0);
+    this.nav.blur();
+    this.scroll(true);
   }
 
   setItems(items, onPick) {
     this.el.classList.remove('loading');
+    this.failed = false;
+    this.retryBtn = null;
     this.note.textContent = items.length ? '' : t('Nothing here right now.');
     this.items = items;
     this.els = items.map((it, i) => {
@@ -309,14 +403,35 @@ class StrandsPage {
     }
   }
 
-  fill(strand, promise) {
-    promise
+  /** Load one row. `load(refresh)` is a factory, not a promise, so Try Again
+   * can ask again for real (refresh drops the backend cache first). */
+  fill(strand, load, refresh = false) {
+    strand.load = load;
+    const gen = (strand.gen = (strand.gen || 0) + 1);
+    load(refresh)
       .then((r) => {
+        if (gen !== strand.gen) return;
         strand.setItems((r && r.items) || [], (how, i) => this.pick(strand, how, i));
         if (this.view.active && this.view.page === this && this.strands[this.r] === strand) this.focus(this.r, null, true);
         if (this.featured && strand === this.strands[0]) this.showPromo(strand.item);
       })
-      .catch((e) => strand.failed(t(this.view.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: errText(e) })));
+      .catch((e) => {
+        if (gen !== strand.gen) return;
+        logStoreError(this.view.provider, e);
+        strand.failedWith(this.view.provider, () => {
+          // A mouse click on another row's button lands focus on that row.
+          this.view.setZone('page', true);
+          this.r = this.strands.indexOf(strand);
+          this.retry(strand);
+        });
+        if (this.view.active && this.view.page === this && this.view.zone === 'page' && this.strands[this.r] === strand) this.focus(this.r, 0, true);
+      });
+  }
+
+  retry(strand) {
+    sfx.select();
+    strand.loading();
+    this.fill(strand, strand.load, true);
   }
 
   get item() {
@@ -404,12 +519,14 @@ class StrandsPage {
       this.focus(n);
       return true;
     }
-    if (action === 'confirm' && s.item) {
-      this.view.openItem(s.item);
+    if (action === 'confirm') {
+      if (s.failed) this.retry(s);
+      else if (s.item) this.view.openItem(s.item);
+      else return false;
       return true;
     }
-    if (action === 'options' && s.item) {
-      this.view.itemOptions(s.item, s.nav.current);
+    if (action === 'options') {
+      this.view.storeOptions(s.item, s.nav.current);
       return true;
     }
     return false;
@@ -449,26 +566,46 @@ class GridPage {
     this.nav = new FocusList([]);
   }
 
-  async reload() {
+  async reload(refresh = false) {
     this.items = [];
     this.els = [];
     this.total = 0;
     this.busy = false;
+    this.failed = false;
+    this.retryBtn = null;
+    if (this.zone === 'retry') this.zone = 'grid';
     this.grid.replaceChildren(...Array.from({ length: 12 }, () => h('div', { class: 'st-tile tall ghost' }, h('div', { class: 'st-art' }))));
     this.grid.style.transform = '';
-    this.note.textContent = '';
+    this.wrap.style.transform = '';
+    this.note.replaceChildren();
     this.countEl.textContent = '';
     this.nav = new FocusList([]);
     this.gen = (this.gen || 0) + 1;
-    await this.more(true);
+    await this.more(true, refresh);
   }
 
-  async more(first = false) {
+  /** Try Again on the error box: a first-page failure reloads the grid; a
+   * later page failing just asks for that page again, keeping what's shown. */
+  retry() {
+    sfx.select();
+    if (!this.items.length) {
+      this.reload(true);
+      return;
+    }
+    this.failed = false;
+    this.retryBtn = null;
+    this.note.replaceChildren();
+    this.setZone('grid');
+    this.total = this.items.length + 1; // the failed page may be asked again
+    this.more(false, true);
+  }
+
+  async more(first = false, refresh = false) {
     if (this.busy || (!first && this.items.length >= this.total)) return;
     this.busy = true;
     const gen = this.gen;
     try {
-      const r = await this.load(this.items.length, this.view.provider === 'epic' ? 24 : 36);
+      const r = await this.load(this.items.length, this.view.provider === 'epic' ? 24 : 36, refresh);
       if (gen !== this.gen) return;
       if (first) this.grid.replaceChildren();
       // Up to 600 load here; the count shows everything Steam found.
@@ -498,11 +635,24 @@ class GridPage {
       if (!(this.view.zone === 'page' && this.zone === 'grid' && this.view.page === this)) this.nav.blur();
       else this.view.focused(this.item);
       this.countEl.textContent = this.total ? t('All: {n}', { n: Math.max(this.found || 0, this.items.length).toLocaleString() }) : '';
+      this.failed = false;
+      this.retryBtn = null;
       this.note.textContent = this.items.length ? '' : t(this.empty);
+      if (this.zone === 'retry') this.setZone('grid');
     } catch (e) {
       if (gen !== this.gen) return;
+      logStoreError(this.view.provider, e);
       if (first) this.grid.replaceChildren();
-      this.note.textContent = t(this.view.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: errText(e) });
+      // A later page failing must not spin: more() is re-asked by place()
+      // near the end, so mark the grid complete until Try Again / Refresh.
+      if (!first) this.total = this.items.length;
+      this.failed = true;
+      const box = errorBox(this.view.provider, () => this.retry());
+      this.retryBtn = box.btn;
+      box.btn.addEventListener('mouseenter', () => mouseActive() && this.view.setZone('page', true) && this.setZone('retry'));
+      this.note.replaceChildren(box.el);
+      // Nothing else to land on: put the controller on Try Again.
+      if (!this.els.length && this.view.active && this.view.page === this && this.view.zone === 'page') this.setZone('retry');
     } finally {
       if (gen === this.gen) this.busy = false;
     }
@@ -513,19 +663,22 @@ class GridPage {
   }
 
   get ready() {
-    return this.els.length > 0 || !!this.filterBtn;
+    return this.els.length > 0 || !!this.filterBtn || !!this.retryBtn;
   }
 
   setZone(z) {
     this.zone = z;
     if (this.filterBtn) this.filterBtn.classList.toggle('focused', z === 'filter' && this.view.zone === 'page');
+    if (this.retryBtn) this.retryBtn.classList.toggle('focused', z === 'retry' && this.view.zone === 'page');
     if (z === 'grid' && this.view.zone === 'page') this.nav.refocus();
     else this.nav.blur();
     return true;
   }
 
   focus() {
-    if (!this.els.length && this.filterBtn) this.zone = 'filter';
+    if (!this.els.length && this.retryBtn) this.zone = 'retry';
+    else if (!this.els.length && this.filterBtn) this.zone = 'filter';
+    else if (this.zone === 'retry' && !this.retryBtn) this.zone = 'grid';
     this.setZone(this.zone);
     this.place();
     this.view.focused(this.item);
@@ -534,12 +687,20 @@ class GridPage {
   blur() {
     this.nav.blur();
     if (this.filterBtn) this.filterBtn.classList.remove('focused');
+    if (this.retryBtn) this.retryBtn.classList.remove('focused');
   }
 
   /** The focused row as the second one in view once past the first (as the library). */
   place() {
     const el = this.nav.current;
     this.view.el.classList.add('st-deep');
+    if (this.zone === 'retry' && this.retryBtn) {
+      // Bring the error box (under the grid) into view.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+      const y = Math.max(0, this.note.offsetTop - 30 * rem);
+      this.wrap.style.transform = y ? `translateY(${-y}px)` : '';
+      return;
+    }
     if (!el) return;
     const row = Math.floor(this.nav.index / this.cols);
     const y = row > 0 ? this.els[(row - 1) * this.cols].offsetTop - this.countEl.offsetTop : 0;
@@ -549,13 +710,32 @@ class GridPage {
   }
 
   handle(action) {
+    if (this.zone === 'retry') {
+      if (action === 'confirm') this.retry();
+      else if (action === 'options') this.view.storeOptions(null, this.retryBtn);
+      else if (action === 'up') {
+        if (this.els.length) {
+          sfx.move();
+          this.setZone('grid');
+          this.place();
+          this.view.focused(this.item);
+        } else return 'up';
+      } else if (action === 'left' || action === 'down' || action === 'right') sfx.bump();
+      else return false;
+      return true;
+    }
     if (this.zone === 'filter') {
       if (action === 'confirm') this.filter(this.filterBtn);
+      else if (action === 'options') this.view.storeOptions(null, this.filterBtn);
       else if (action === 'right' && this.els.length) {
         sfx.move();
         this.setZone('grid');
         this.place();
         this.view.focused(this.item);
+      } else if (action === 'down' && this.retryBtn && !this.els.length) {
+        sfx.move();
+        this.setZone('retry');
+        this.place();
       } else if (action === 'up') return 'up';
       else if (action === 'left' || action === 'down' || action === 'right') sfx.bump();
       else return false;
@@ -580,11 +760,18 @@ class GridPage {
     } else if (action === 'down') {
       ni = i + c;
       if (ni >= n && Math.floor(i / c) < Math.floor((n - 1) / c)) ni = n - 1;
+      else if (ni >= n && this.retryBtn) {
+        // Past the last row sits the error box's Try Again.
+        sfx.move();
+        this.setZone('retry');
+        this.place();
+        return true;
+      }
     } else if (action === 'confirm') {
       if (this.item) this.view.openItem(this.item);
       return true;
     } else if (action === 'options') {
-      if (this.item) this.view.itemOptions(this.item, this.nav.current);
+      this.view.storeOptions(this.item, this.nav.current);
       return true;
     } else return false;
     if (ni === null || ni < 0 || ni >= n) {
@@ -703,7 +890,7 @@ export class StoreView {
 
   /* ---------------------------------------------------------------- */
 
-  makePage(key) {
+  makePage(key, refresh = false) {
     if (this.pages[key]) return this.pages[key];
     let page;
     if (this.provider === 'epic') {
@@ -712,29 +899,29 @@ export class StoreView {
       if (key === 'latest') {
         page = new StrandsPage(this, { featured: true });
         const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
-        page.fill(feat, epicQuery('featured', { count: 12 }));
+        page.fill(feat, (r) => epicQuery('featured', { count: 12 }, r), refresh);
         for (const [title, kind] of [['Free Games', 'free'], ['Special Offers', 'deals'], ['New Releases', 'new']]) {
           const strand = page.add(new Strand({ title: t(title) }));
-          page.fill(strand, epicQuery(kind));
+          page.fill(strand, (r) => epicQuery(kind, {}, r), refresh);
         }
       } else if (key === 'collections') {
         page = new StrandsPage(this);
         for (const [title, kind] of [['Free Games', 'free'], ['Special Offers', 'deals'], ['New Releases', 'new']]) {
           const strand = page.add(new Strand({ title: t(title) }));
-          page.fill(strand, epicQuery(kind));
+          page.fill(strand, (r) => epicQuery(kind, {}, r), refresh);
         }
       } else if (key === 'deals') {
         page = new GridPage(this, {
-          load: (start, count) => epicQuery('deals', { start, count }),
+          load: (start, count, r) => epicQuery('deals', { start, count }, r),
           empty: 'No deals right now.',
         });
-        page.reload();
+        page.reload(refresh);
       } else {
         page = new GridPage(this, {
-          load: (start, count) => epicQuery('browse', { start, count, sort: this.browse.sort, price: this.browse.price }),
+          load: (start, count, r) => epicQuery('browse', { start, count, sort: this.browse.sort, price: this.browse.price }, r),
           filter: (anchor) => this.browseFilters(anchor),
         });
-        page.reload();
+        page.reload(refresh);
       }
       this.pages[key] = page;
       return page;
@@ -742,7 +929,7 @@ export class StoreView {
     if (key === 'latest') {
       page = new StrandsPage(this, { featured: true });
       const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
-      page.fill(feat, storeFeatured().then((items) => ({ items })));
+      page.fill(feat, (r) => featuredItems(r).then((items) => ({ items })), refresh);
       const rows = [
         ['Top Sellers', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games } }],
         ['Trending', { sort: SORT.trending, filters: { released_only: true, type_filters: games } }],
@@ -753,34 +940,34 @@ export class StoreView {
       ];
       for (const [title, q] of rows) {
         const s = page.add(new Strand({ title: t(title) }));
-        page.fill(s, query({ start: 0, count: 18, ...q }));
+        page.fill(s, (r) => query({ start: 0, count: 18, ...q }, r), refresh);
       }
     } else if (key === 'collections') {
       page = new StrandsPage(this);
       for (const [id, fallback] of GENRES) {
         const s = page.add(new Strand({ title: t(fallback) }));
         genreName(id, fallback).then((n) => (s.title = n));
-        page.fill(s, query({ start: 0, count: 18, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }));
+        page.fill(s, (r) => query({ start: 0, count: 18, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, r), refresh);
       }
     } else if (key === 'deals') {
       page = new GridPage(this, {
-        load: (start, count) => query({ start, count, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 1 } } }),
+        load: (start, count, r) => query({ start, count, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 1 } } }, r),
         empty: 'No deals right now.',
       });
-      page.reload();
+      page.reload(refresh);
     } else {
       page = new GridPage(this, {
-        load: (start, count) => {
+        load: (start, count, r) => {
           const b = this.browse;
           const filters = { released_only: true, type_filters: games };
           if (b.price === 'free') filters.price_filters = { only_free_items: true };
           if (b.price === 'sale') filters.price_filters = { min_discount_percent: 1 };
           if (b.tag) filters.tagids_must_match = [{ tagids: [b.tag] }];
-          return query({ start, count, sort: SORT[b.sort] || SORT.topSellers, filters });
+          return query({ start, count, sort: SORT[b.sort] || SORT.topSellers, filters }, r);
         },
         filter: (anchor) => this.browseFilters(anchor),
       });
-      page.reload();
+      page.reload(refresh);
     }
     this.pages[key] = page;
     return page;
@@ -845,9 +1032,38 @@ export class StoreView {
     this.router.open(this.provider === 'epic' ? 'epicstoreapp' : 'storeapp', { appid: item.appid, item });
   }
 
-  itemOptions(item, anchor) {
+  /** The Options button anywhere in the store: the focused game's options
+   * when there is one, and always Refresh Store — even with no error and
+   * nothing focused (on the tabs, on an error box). */
+  storeOptions(item, anchor) {
     sfx.select();
-    storeItemOptions(item, anchor);
+    if (item) {
+      storeItemOptions(item, anchor, () => this.refreshStore());
+      return;
+    }
+    optionsMenu({
+      title: t(this.provider === 'epic' ? 'Epic Games Store' : 'Steam Store'),
+      anchor,
+      wide: true,
+      items: [{ label: 'Refresh Store', icon: 'refresh', run: () => this.refreshStore() }],
+    });
+  }
+
+  /** Reload this store for real: drop every tab (the others rebuild fresh
+   * when opened, the backend cache having been cleared by the refresh
+   * flag) and load the current tab again from the store, not the cache. */
+  refreshStore() {
+    featuredCache = null;
+    tagNames = null;
+    this.pages = {};
+    this.zone = 'page';
+    const page = this.makePage(this.tab, true);
+    this.body.replaceChildren(page.el);
+    page.el.classList.remove('st-enter');
+    void page.el.offsetWidth;
+    page.el.classList.add('st-enter');
+    this.tabNav.blur();
+    page.focus();
   }
 
   async browseFilters(anchor) {
@@ -951,6 +1167,7 @@ export class StoreView {
           this.setZone('page');
         } else sfx.bump();
       } else if (action === 'up') sfx.bump();
+      else if (action === 'options') this.storeOptions(null, this.tabNav.current);
       else return false;
       return true;
     }
@@ -986,8 +1203,10 @@ export class StoreView {
   }
 }
 
-/** Options on a store tile: its page, the store's page, a download for owned games. */
-export function storeItemOptions(item, anchor) {
+/** Options on a store tile: its page, the store's page, a download for owned
+ * games, and (from the store screen) Refresh Store. Search passes no
+ * onRefresh, so its menu stays as it was. */
+export function storeItemOptions(item, anchor, onRefresh = null) {
   const g = ownedGame(item);
   const epic = item.store === 'epic';
   return optionsMenu({
@@ -1001,6 +1220,7 @@ export function storeItemOptions(item, anchor) {
       epic
         ? { label: 'View in Epic Games', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(item.appid)}`) }
         : { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${item.appid}`) },
+      onRefresh ? { label: 'Refresh Store', icon: 'refresh', run: () => onRefresh() } : null,
     ].filter(Boolean),
   });
 }
@@ -1050,19 +1270,27 @@ export class StoreAppView {
     on('downloads', () => this.active && this.item && this.renderTop());
   }
 
-  /** Paint at once from the tile's item, then fill in the page's details. */
-  async load(appid, item) {
+  /** Paint at once from the tile's item, then fill in the page's details.
+   * `refresh` (Try Again / Refresh Store in Options) drops the backend
+   * cache first, so the details really come from the store again. */
+  async load(appid, item, refresh = false) {
     this.appid = String(appid);
     this.item = item || null;
     this.details = null;
+    this.error = null;
     this.r = 0;
     this.render();
     const my = (this.gen = (this.gen || 0) + 1);
     try {
-      const d =
-        this.provider === 'epic'
-          ? await api.epicStoreApp((item && item.epicNamespace) || '', (item && item.epicId) || '')
-          : await api.storeApp(this.appid, lang());
+      const epicId = (item && item.epicId) || '';
+      let first = true;
+      const d = await withRetry(() => {
+        const r = refresh && first;
+        first = false;
+        return this.provider === 'epic'
+          ? api.epicStoreApp((item && item.epicNamespace) || '', r && epicId ? `${epicId}!refresh` : epicId)
+          : api.storeApp(this.appid, langArg(r));
+      });
       if (my !== this.gen || !this.active) return;
       this.details = d;
       this.tagNames = '';
@@ -1084,9 +1312,17 @@ export class StoreAppView {
       }
     } catch (e) {
       if (my !== this.gen || !this.active) return;
-      this.error = errText(e);
+      logStoreError(this.provider, e);
+      this.error = true;
       this.render();
     }
+  }
+
+  /** Try Again / Refresh Store on a game's page. */
+  reloadDetails() {
+    sfx.select();
+    this.dlc = null;
+    this.load(this.appid, this.item, true);
   }
 
   /** The CTA as the PS5's: Play / Download for what the library has, else Steam's. */
@@ -1152,9 +1388,10 @@ export class StoreAppView {
     const p = this.primary();
     const movies = playableMovies(d.movies);
     const showVideo = trailersEnabled() && (this.provider === 'epic' || !this.details || movies.length > 0);
-    this.topKey = `${p.label}|${priceHtml(it)}|${showVideo}|${d.about ? 1 : 0}`;
+    this.topKey = `${p.label}|${priceHtml(it)}|${showVideo}|${d.about ? 1 : 0}|${this.error ? 1 : 0}`;
     const actions = [
       p,
+      this.error ? { label: 'Try Again', icon: 'refresh', withIcon: true, run: () => this.reloadDetails() } : null,
       showVideo ? { label: 'Watch Video', icon: 'play', withIcon: true, run: () => this.watchVideo() } : null,
       { label: 'Options', icon: 'more', round: true, run: (el) => this.options(el) },
     ].filter(Boolean);
@@ -1189,7 +1426,7 @@ export class StoreAppView {
       h('div', { class: 'sa-actions' }, ...btns),
       d.short || it.short ? h('div', { class: 'sa-short', text: d.short || it.short }) : null,
       d.about ? h('div', { class: 'sa-about-preview', text: d.about.replace(/^#\s*/gm, '').split(/\n{2,}/).filter(Boolean).slice(0, 2).join(' ') }) : null,
-      this.error ? h('div', { class: 'sa-error', text: t(this.provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: this.error }) }) : null
+      this.error ? h('div', { class: 'sa-error', text: storeErrorText(this.provider) }) : null
     );
   }
 
@@ -1359,6 +1596,7 @@ export class StoreAppView {
           ? { label: 'View in Epic Games', icon: 'external', run: () => this.toStore() }
           : { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${this.appid}`) },
         g ? { label: 'Game Hub', icon: 'library', run: () => this.router.open('hub', { id: g.id }) } : null,
+        { label: 'Refresh Store', icon: 'refresh', run: () => this.reloadDetails() },
       ].filter(Boolean),
     });
   }
@@ -1464,14 +1702,15 @@ export function openStoreSearch(router, provider = 'steam') {
     timer = setTimeout(async () => {
       const my = ++gen;
       try {
-        const r = provider === 'epic' ? await epicQuery('search', { keywords: q, count: 40 }) : await api.storeSearch(q, lang());
+        const r = provider === 'epic' ? await epicQuery('search', { keywords: q, count: 40 }) : await withRetry(() => api.storeSearch(q, lang()));
         if (my !== gen) return;
         results = (r && r.items) || [];
         label.textContent = results.length ? t(results.length === 1 ? '1 result' : '{n} results', { n: results.length }) : t('No results for “{q}”', { q });
       } catch (e) {
         if (my !== gen) return;
+        logStoreError(provider, e);
         results = [];
-        label.textContent = t(provider === 'epic' ? 'Can’t reach the Epic Games Store: {e}' : 'Can’t reach the Steam Store: {e}', { e: errText(e) });
+        label.textContent = storeErrorText(provider);
       }
       paint();
     }, 350);

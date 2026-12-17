@@ -113,6 +113,7 @@
     pickProfileImage: 'profile:pickImage',
     removeProfileImage: 'profile:removeImage',
     saveAvatarModel: 'avatar:saveModel',
+    exportAvatarStock: 'avatar:exportStock',
     launch: 'game:launch',
     closeGame: 'game:close',
     continueGame: 'game:continue',

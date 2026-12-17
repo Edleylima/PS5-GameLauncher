@@ -500,11 +500,11 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       const lines = [el._path];
       if (el._entry.dir) {
         const n = await api.fsCount(el._path).catch(() => null);
-        if (n === 0) lines.push(t('This empty folder will go to the Recycle Bin.'));
-        else if (n != null) lines.push(t('This folder and the {n} items inside it will go to the Recycle Bin.', { n }));
-        else lines.push(t('This folder and everything inside it will go to the Recycle Bin.'));
+        if (n === 0) lines.push(t('This empty folder will be deleted for good. It does not go to the Recycle Bin and cannot be brought back.'));
+        else if (n != null) lines.push(t('This folder and the {n} items inside it will be deleted for good. They do not go to the Recycle Bin and cannot be brought back.', { n }));
+        else lines.push(t('This folder and everything inside it will be deleted for good. It does not go to the Recycle Bin and cannot be brought back.'));
       } else {
-        lines.push(t('It will go to the Recycle Bin, so you can restore it from there.'));
+        lines.push(t('It will be deleted for good. It does not go to the Recycle Bin and cannot be brought back.'));
       }
       if (level === 'warn') lines.push(t('Warning: this is inside a system folder. Deleting the wrong thing here can stop programs or Windows itself from working.'));
       const ok = await confirmDialog({
@@ -517,7 +517,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       const focus = neighborName(el);
       try {
         await api.fsDelete(el._path, { confirmedSystem: level === 'warn' });
-        toast({ title: t('{name} moved to the Recycle Bin', { name }), icon: 'trash' });
+        toast({ title: t('{name} deleted', { name }), icon: 'trash' });
         await refresh(focus);
       } catch (err) {
         sfx.error();
@@ -932,4 +932,72 @@ export function showFolder(title, dir, file = null) {
 /** Settings › Storage › Files: browse, move and delete, with the controller. */
 export function openFileManager() {
   return browseFiles({ title: 'File Explorer', mode: 'manage', key: 'files' });
+}
+
+/**
+ * Which program starts a folder game (Options › Manage › Game Program,
+ * and Settings › Library › Game Folders for the ones still undecided):
+ * the candidates the scan found in its folder, best first, plus Browse
+ * for any .exe/.bat in there. The choice is saved on the game
+ * (exeChoice) and wins over the scan's guess on every rescan;
+ * Automatic hands it back to the scan. Controller-navigable, like
+ * every options menu.
+ */
+export async function pickGameExe(game, anchor) {
+  if (!game) return;
+  const cands = (Array.isArray(game.exeCandidates) ? game.exeCandidates : []).filter((c) => c && c.file);
+  const rel = (file) => {
+    const root = String(game.installDir || '').replace(/[\\/]+$/, '');
+    return root && file.toLowerCase().startsWith(`${root.toLowerCase()}\\`) ? file.slice(root.length + 1) : file;
+  };
+  const current = game.exeChoice || null;
+  const choice = await optionsMenu({
+    title: t('Game Program'),
+    anchor,
+    wide: true,
+    items: [
+      {
+        value: '',
+        label: 'Automatic',
+        hint: cands.length ? t('The scan’s pick: {name}', { name: baseName(cands[0].file) }) : undefined,
+        checked: !current,
+      },
+      ...cands.map((c) => ({
+        value: c.file,
+        label: baseName(c.file),
+        hint: rel(c.file),
+        icon: 'play',
+        checked: !!current && current.toLowerCase() === c.file.toLowerCase(),
+      })),
+      { section: true },
+      { value: '__browse', label: 'Browse for a Program…', icon: 'folder' },
+    ],
+  });
+  if (!choice) return;
+  if (choice.value === '__browse') {
+    const file = await browseFiles({
+      title: t('Choose Game Program'),
+      mode: 'file',
+      exts: ['exe', 'bat', 'cmd'],
+      start: game.installDir || null,
+      key: 'gameExe',
+    });
+    if (file) await api.updateGame(game.id, { exeChoice: file });
+    return;
+  }
+  await api.updateGame(game.id, { exeChoice: choice.value || null });
+}
+
+/** A folder game's program as a menu row (null when there is nothing to choose). */
+export function gameExeChoice(game, anchor) {
+  const cands = Array.isArray(game && game.exeCandidates) ? game.exeCandidates.filter((c) => c && c.file) : [];
+  if (!game || game.source !== 'folder' || (cands.length < 2 && !game.exeChoice)) return null;
+  const undecided = !!game.exeNeedsChoice && !game.exeChoice;
+  return {
+    label: undecided ? 'Choose Game Program…' : 'Game Program',
+    icon: 'play',
+    submenu: true,
+    hint: baseName(game.exeChoice || (game.launch && game.launch.target) || game.exe || ''),
+    run: () => pickGameExe(game, anchor),
+  };
 }

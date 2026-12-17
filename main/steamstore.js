@@ -40,6 +40,17 @@ function country() {
 /** Steam's language name, as the page sends it (english, german…). */
 const lang = (l) => (typeof l === 'string' && l && l.length < 24 && /^[a-z_]+$/.test(l) ? l : 'english');
 
+// Try Again / Refresh Store (views/store.js): list queries carry
+// `refresh: true`, language-only calls a "!refresh" suffix. Either way the
+// cached answers are dropped first, so the reload really asks Steam again.
+// The suffix is stripped here and never reaches Steam. (Mirror of
+// steamstore.rs.)
+const refreshLang = (l) => {
+  const s = typeof l === 'string' && l.endsWith('!refresh') ? l.slice(0, -'!refresh'.length) : null;
+  if (s !== null) cache.clear();
+  return s !== null ? s : l;
+};
+
 async function get(url, ttl = TTL) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
@@ -166,6 +177,7 @@ const slimList = (items) => (Array.isArray(items) ? items.map(slim).filter(Boole
 
 /** A list: { start, count, sort, filters } as IStoreQueryService takes them. */
 async function query(q = {}, l) {
+  if (q && q.refresh) cache.clear();
   const filters = { ...(q.filters && typeof q.filters === 'object' ? q.filters : {}) };
   if (!filters.type_filters) filters.type_filters = { include_games: true };
   const input = {
@@ -194,6 +206,7 @@ async function items(appids, l) {
 
 /** The store's featured games (its front page's big carousel). */
 async function featured(l) {
+  l = refreshLang(l);
   const j = await get(`https://store.steampowered.com/api/featured/?cc=${await country()}&l=${lang(l)}`);
   const ids = [];
   for (const k of ['large_capsules', 'featured_win']) for (const it of j[k] || []) if (it && it.id && !ids.includes(String(it.id))) ids.push(String(it.id));
@@ -201,6 +214,7 @@ async function featured(l) {
 }
 
 async function search(term, l) {
+  l = refreshLang(l);
   term = String(term || '').trim();
   if (!term) return { items: [] };
   const input = { search_term: term, max_results: 30, context: await context(l), data_request: dataRequest(false), use_spellcheck: true };
@@ -210,6 +224,7 @@ async function search(term, l) {
 
 /** Tag ids and their names in the language. */
 async function tags(l) {
+  l = refreshLang(l);
   const j = await get(`https://api.steampowered.com/IStoreService/GetTagList/v1/?language=${lang(l)}`, 24 * 3600 * 1000);
   return (j.response && j.response.tags) || [];
 }
@@ -278,6 +293,7 @@ function moviesOf(d) {
 }
 
 async function app(appid, l) {
+  l = refreshLang(l);
   appid = String(appid || '');
   if (!/^\d+$/.test(appid)) throw new Error('Not a Steam app id.');
   const input = { ids: [{ appid: Number(appid) }], context: await context(l), data_request: dataRequest(true) };
@@ -285,6 +301,9 @@ async function app(appid, l) {
   const first = browse.status === 'fulfilled' && browse.value.response && browse.value.response.store_items && browse.value.response.store_items[0];
   const item = first ? slim(first) : null;
   const d = (details.status === 'fulfilled' && details.value[appid] && details.value[appid].data) || null;
+  // Both sources failing: surface the real (transient) error so the page
+  // can retry, instead of claiming the game isn't in the store.
+  if (!item && !d && browse.status === 'rejected' && details.status === 'rejected') throw browse.reason;
   if (!item && !d) throw new Error('This game isn’t in the Steam Store.');
   const D = d || {};
   const text = (k) => (typeof D[k] === 'string' ? htmlText(D[k]) || null : null);

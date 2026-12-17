@@ -289,7 +289,7 @@ namespace PS5GameLauncher
                         var w = GameWin.MainWindow(Int(req, "pid", 0));
                         return w == IntPtr.Zero ? null : WindowShot.Capture(w.ToInt64(), Int(req, "width", 1920));
                     }
-                case "dirWindows": return Fg.DirWindows(req.ContainsKey("dirs") ? ((System.Collections.ArrayList)req["dirs"]).Cast<object>().Select(o => Convert.ToString(o)).ToList() : new List<string>());
+                case "dirWindows": return Fg.DirWindows(req.ContainsKey("dirs") ? ((System.Collections.ArrayList)req["dirs"]).Cast<object>().Select(o => Convert.ToString(o)).ToList() : new List<string>(), Bool(req, "includeMinimized"));
                 case "padForward": return Pad.SetForward(Bool(req, "value"), Long(req, "seq"));
                 case "padInfo": return Pad.Info();
                 case "passthroughRate": return Passthrough.SetRate(Int(req, "usb", 0), Int(req, "bt", 0));
@@ -7492,7 +7492,7 @@ namespace PS5GameLauncher
         /// given folders, with their size and their monitor's size. Process
         /// paths come from the system process list (no process handles).
         /// </summary>
-        public static List<object> DirWindows(List<string> dirs)
+        public static List<object> DirWindows(List<string> dirs, bool includeMinimized = false)
         {
             var roots = dirs.Where(d => !string.IsNullOrEmpty(d))
                 .Select(d => System.IO.Path.GetFullPath(d).TrimEnd('\\').ToLowerInvariant() + "\\").ToList();
@@ -7505,7 +7505,10 @@ namespace PS5GameLauncher
                 var paths = new Dictionary<uint, string>();
                 EnumWindowsProc cb = (h, l) =>
                 {
-                    if (!IsWindowVisible(h) || IsCloaked(h) || GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
+                    // Minimized windows count only when asked (Continue after the
+                    // emergency return): a minimized exclusive-fullscreen game can
+                    // read as cloaked, and without it there is nothing to restore.
+                    if (!IsWindowVisible(h) || (IsCloaked(h) && !(includeMinimized && IsIconic(h))) || GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
                     uint pid;
                     GetWindowThreadProcessId(h, out pid);
                     string path;
@@ -7594,6 +7597,17 @@ namespace PS5GameLauncher
                     BringWindowToTop(h);
                     SetForegroundWindow(h);
                 }
+                // A minimized exclusive-fullscreen game restoring takes a beat
+                // to become foreground (it re-enters fullscreen); one instant
+                // check called that a failure and Back to Game gave up. Give
+                // it a few short retries, restoring again if it fell back.
+                for (int i = 0; i < 4 && GetForegroundWindow() != h; i++)
+                {
+                    System.Threading.Thread.Sleep(120);
+                    if (IsIconic(h)) ShowWindow(h, 9 /* SW_RESTORE */);
+                    BringWindowToTop(h);
+                    SetForegroundWindow(h);
+                }
             }
             finally
             {
@@ -7618,6 +7632,7 @@ namespace PS5GameLauncher
         [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
         [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+        [DllImport("user32")] static extern bool IsIconic(IntPtr h);
 
         [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
@@ -7649,7 +7664,9 @@ namespace PS5GameLauncher
             {
                 uint owner;
                 GetWindowThreadProcessId(h, out owner);
-                if (owner == pid && IsWindowVisible(h) && !IsCloaked(h) && GetWindow(h, 4 /* GW_OWNER */) == IntPtr.Zero) list.Add(h);
+                // A minimized exclusive-fullscreen window can read as cloaked;
+                // it is still the game's window, and the one to restore.
+                if (owner == pid && IsWindowVisible(h) && (!IsCloaked(h) || IsIconic(h)) && GetWindow(h, 4 /* GW_OWNER */) == IntPtr.Zero) list.Add(h);
                 return true;
             };
             EnumWindows(cb, IntPtr.Zero);

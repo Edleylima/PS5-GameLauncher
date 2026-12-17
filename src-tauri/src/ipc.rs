@@ -491,6 +491,78 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             tokio::fs::write(l.dirs.avatars.join(&name), bytes).await.map_err(|e| e.to_string())?;
             Ok(json!(format!("app://avatar/{name}")))
         }
+        // The stock action model (V41): the native 360sona exporter beside
+        // the launcher (sona-sdk/, made for our app id, licence accepted)
+        // exports this exact figure with the action clips the editor
+        // model lacks (kick, drive, punch…; 9 is the export's cap). The
+        // export needs the connection once; the file then plays offline.
+        // No exporter beside the exe, no connection, or a refused export:
+        // null, and the editor model stands on its own. The exporter
+        // sometimes writes only the base clip when the rest had not
+        // loaded yet, so the animations in the file are checked and the
+        // export retried before anything is kept. Credit stays in the
+        // file, as the exporter writes it.
+        "avatar:exportStock" => {
+            use base64::Engine;
+            let manifest = arg_str(&args, 0);
+            let raw = base64::engine::general_purpose::STANDARD.decode(&manifest).unwrap_or_default();
+            if raw.len() != 1000 {
+                return Ok(Value::Null);
+            }
+            let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) else {
+                return Ok(Value::Null);
+            };
+            let sdk = exe_dir.join("sona-sdk");
+            let tool = sdk.join("bin").join("sona.exe");
+            if !tool.is_file() || !sdk.join("sona-licence.json").is_file() {
+                return Ok(Value::Null);
+            }
+            tokio::fs::create_dir_all(&l.dirs.avatars).await.map_err(|e| e.to_string())?;
+            let tmp = l.dirs.avatars.join(format!(".stock-export-{}", radix36(now_ms() as u64)));
+            tokio::fs::create_dir_all(&tmp).await.map_err(|e| e.to_string())?;
+            let manifest_file = tmp.join("manifest.txt");
+            tokio::fs::write(&manifest_file, &manifest).await.map_err(|e| e.to_string())?;
+            let clips = "stand_0,kick,drive,punch,baseball_swing,swim,crawl,jump,sit";
+            let mut kept: Option<Vec<u8>> = None;
+            for _ in 0..4 {
+                let out_file = tmp.join("stock.glb");
+                let mut cmd = tokio::process::Command::new(&tool);
+                cmd.args(["export", "glb"])
+                    .arg(&manifest_file)
+                    .arg("-o")
+                    .arg(&out_file)
+                    .args(["--rigged", "--clips", clips, "--gate", "--json"])
+                    .env("SONA_SDK", &sdk)
+                    .env("SONA_SERVER", "https://360sona.com")
+                    .current_dir(&tmp)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                }
+                let ran = tokio::time::timeout(std::time::Duration::from_secs(180), cmd.status()).await;
+                if let Ok(Ok(status)) = ran {
+                    if status.success() {
+                        if let Ok(bytes) = tokio::fs::read(&out_file).await {
+                            let text = String::from_utf8_lossy(&bytes);
+                            if bytes.len() > 20 && &bytes[0..4] == b"glTF" && text.contains("\"kick\"") && text.contains("\"drive\"") {
+                                kept = Some(bytes);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = tokio::fs::remove_dir_all(&tmp).await;
+            let Some(bytes) = kept else {
+                return Ok(Value::Null);
+            };
+            let name = format!("avatar-stock-{}.glb", radix36(now_ms() as u64));
+            tokio::fs::write(l.dirs.avatars.join(&name), bytes).await.map_err(|e| e.to_string())?;
+            Ok(json!(format!("app://avatar/{name}")))
+        }
         "profile:removeImage" => {
             static AVATAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^app://avatar/([\w.-]+)$").unwrap());
             if let Some(c) = AVATAR.captures(&s_or_empty(&arg(&args, 0))) {
@@ -1341,7 +1413,13 @@ fn restart_launcher(app: &AppHandle) {
     use std::os::windows::process::CommandExt;
     let Ok(exe) = std::env::current_exe() else { return };
     let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let args: Vec<String> = std::env::args().skip(1).map(|a| q(&if a.contains(' ') { format!("\"{a}\"") } else { a })).collect();
+    // --restart-focus tells the new copy to claim the focus itself (see
+    // games::claim_focus_on_restart): started by this hidden PowerShell it
+    // has no foreground rights, and in Xbox mode nothing else hands them
+    // over, so it came back showing but dead to the controller.
+    let mut raw: Vec<String> = std::env::args().skip(1).filter(|a| a != "--restart-focus").collect();
+    raw.push("--restart-focus".into());
+    let args: Vec<String> = raw.iter().map(|a| q(&if a.contains(' ') { format!("\"{a}\"") } else { a.clone() })).collect();
     let with = if args.is_empty() { String::new() } else { format!(" -ArgumentList {}", args.join(",")) };
     let script = format!(
         "Wait-Process -Id {} -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300; Start-Process -FilePath {}{}",
@@ -1364,6 +1442,8 @@ fn restart_launcher(app: &AppHandle) {
             .spawn()
     };
     if start(NO_WINDOW | NEW_GROUP | BREAKAWAY).or_else(|_| start(NO_WINDOW | NEW_GROUP)).is_ok() {
+        // We hold the foreground now; pass the right on before leaving.
+        winapi::allow_foreground_any();
         games::quit(app);
     }
 }

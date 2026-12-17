@@ -120,9 +120,12 @@
   "avatar3d": true,
   "avatarOnBoot": true,
   "avatarWhere": "main",
+  "avatarReactions": true,
   "avatarManifest": null,
   "avatarModel": null,
   "avatarModelFor": null,
+  "avatarStockModel": null,
+  "avatarStockModelFor": null,
   "exploreMostPlayed": true,
   "exploreOrder": [],
   "themeEffectColor": "auto"

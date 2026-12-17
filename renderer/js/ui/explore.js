@@ -344,10 +344,30 @@ export class ExploreHub {
   }
 
   /** A launcher update waiting takes the What's New card over, carousel
-   *  included: it shows instead of the games and Confirm goes to it. */
+   *  included: it shows instead of the games and Confirm goes to it.
+   *  Only a version newer than the running one counts: after updating,
+   *  a stale "available" for the version already installed kept the
+   *  card announcing that same version ("Novidades V40" while on V40). */
   updateWaiting() {
     const s = update.state;
-    return !!(s && ['available', 'downloading', 'ready'].includes(s.status));
+    if (!s || !['available', 'downloading', 'ready'].includes(s.status)) return false;
+    const parts = (v) => String(v || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const latest = parts(s.latest && s.latest.version);
+    const current = parts(state.info && state.info.version);
+    if (!latest.some(Boolean)) return true;
+    for (let i = 0; i < Math.max(latest.length, current.length); i++) {
+      if ((latest[i] || 0) !== (current[i] || 0)) return (latest[i] || 0) > (current[i] || 0);
+    }
+    return false; // the "update" is the version already running
+  }
+
+  /** The running version's own notes are still unseen (the full-screen
+   *  What's New after an update sets notesSeen; app.js). Only then may
+   *  the card be the version card — once seen, it is the deals carousel
+   *  (or a plain loading/empty card), never the version again. */
+  versionUnseen() {
+    const v = state.info && state.info.version;
+    return !!v && state.settings.notesSeen !== v;
   }
 
   /** What's New is a carousel of 60 big Steam deals (the store's Special
@@ -398,6 +418,7 @@ export class ExploreHub {
       else this.newsDone = true;
     } finally {
       this.newsLoading = false;
+      this.paint('news');
     }
   }
 
@@ -433,8 +454,21 @@ export class ExploreHub {
   }
 
   openNews() {
-    if (this.newsItem && !this.updateWaiting()) this.host.openView('storeapp', { appid: String(this.newsItem.appid), item: this.newsItem });
-    else this.host.openView('settings', { category: 'system', section: 'System Software' });
+    if (this.newsItem && !this.updateWaiting()) {
+      this.host.openView('storeapp', { appid: String(this.newsItem.appid), item: this.newsItem });
+      return;
+    }
+    if (!this.updateWaiting() && !this.versionUnseen()) {
+      // No deals right now (offline, Steam quiet): Confirm retries,
+      // like Game News, instead of opening the version page again.
+      this.newsAt = 0;
+      this.loadNews();
+      return;
+    }
+    // Opening the version card is seeing it: it never comes back for
+    // this version (the full-screen notes set the same flag).
+    if (this.versionUnseen() && state.info && state.info.version) setSetting('notesSeen', state.info.version);
+    this.host.openView('settings', { category: 'system', section: 'System Software' });
   }
 
   /** Game News: real Steam announcements about big games in general,
@@ -990,10 +1024,20 @@ export class ExploreHub {
         </span>
         ${pager}`;
     }
+    if (waiting || this.versionUnseen()) {
+      return `<span class="ex-news-glow"></span>
+        <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
+        <span class="ex-news-sub">${escapeHtml(waiting ? t('Version {v} is available', { v: latest }) : t('PS5 Game Launcher {v}', { v }))}</span>
+        <span class="ex-news-more">${escapeHtml(t(waiting ? 'Get the update' : 'See what changed'))}${icon('chevronRight')}</span>`;
+    }
+    // Already on this version and its notes were seen: no version card.
+    // The deals are loading, or Steam gave none — a plain card that
+    // retries on Confirm, until the carousel takes over.
+    const loading = this.newsLoading || !this.newsDone;
     return `<span class="ex-news-glow"></span>
       <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
-      <span class="ex-news-sub">${escapeHtml(waiting ? t('Version {v} is available', { v: latest }) : t('PS5 Game Launcher {v}', { v }))}</span>
-      <span class="ex-news-more">${escapeHtml(t(waiting ? 'Get the update' : 'See what changed'))}${icon('chevronRight')}</span>`;
+      <span class="ex-news-sub">${escapeHtml(t(loading ? 'Loading deals…' : 'No deals right now'))}</span>
+      <span class="ex-news-more">${escapeHtml(t(loading ? 'One moment' : 'Press to try again'))}${icon('chevronRight')}</span>`;
   }
 
   buildGameNews() {

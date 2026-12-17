@@ -667,6 +667,20 @@ pub fn picture_of(app: &AppHandle, pid: u32) -> Option<String> {
     state(app).picture.lock().unwrap().as_ref().filter(|(g, _)| *g as isize == h).map(|(_, p)| p.clone())
 }
 
+/// The emergency return is about to take the screen from this game
+/// window: remember it (and its monitor) the way a quick menu over an
+/// exclusive-fullscreen game does, so Back to Game / Continue can put it
+/// back onto its monitor instead of one blind focus try at a minimized
+/// window, which is what failed after the emergency return.
+pub fn note_game_window(app: &AppHandle, hwnd: isize) {
+    if hwnd == 0 || hwnd == games::main_hwnd(app) || hwnd == self::hwnd(app) || !winapi::is_window(hwnd) {
+        return;
+    }
+    if let Some(rect) = winapi::window_monitor_rect(hwnd) {
+        *state(app).fullscreen.lock().unwrap() = Some((hwnd as i64, rect));
+    }
+}
+
 /// The window of `pid` last seen in exclusive fullscreen, and its monitor:
 /// Continue brings it back onto that monitor (see focus_window_onto).
 pub fn fullscreen_window_of(app: &AppHandle, pid: u32) -> Option<(isize, (i32, i32, i32, i32))> {

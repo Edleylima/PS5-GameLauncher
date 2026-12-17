@@ -158,6 +158,8 @@ const DEFAULT_SETTINGS = {
   avatarManifest: null,
   avatarModel: null,
   avatarModelFor: null,
+  avatarStockModel: null,
+  avatarStockModelFor: null,
   profiles: [],
   profileId: null,
   // Debug mode (renderer/js/debug.js): records hitches for troubleshooting
@@ -833,7 +835,26 @@ function start() {
     Menu.setApplicationMenu(null);
     guardWebviews(win.webContents);
     win.loadURL('app://ui/index.html');
-    win.once('ready-to-show', () => win.show());
+    win.once('ready-to-show', () => {
+      win.show();
+      // Restart Launcher's new copy: claim the focus through the helper
+      // until it lands once, then stop (never fight a later switch).
+      if (process.argv.includes('--restart-focus')) {
+        let tries = 0;
+        const claim = async () => {
+          if (!win || win.isDestroyed() || win.isFocused() || ++tries > 24) {
+            if (win && !win.isDestroyed() && win.isFocused()) win.webContents.focus();
+            return;
+          }
+          if (win.isMinimized()) win.restore();
+          const ok = await system.focusWindow(overlay.hwndOf(win)).catch(() => false);
+          if (!ok && win && !win.isDestroyed()) win.focus();
+          if (win && !win.isDestroyed() && win.isFocused()) win.webContents.focus();
+          else setTimeout(claim, 350);
+        };
+        setTimeout(claim, 350);
+      }
+    });
 
     const pushState = () => win && send('window:state', { fullscreen: win.isFullScreen(), focused: win.isFocused() });
     // isFullScreen() can lag the event on Windows, so re-check shortly after.
@@ -1246,6 +1267,47 @@ function start() {
     await fs.promises.writeFile(path.join(avatarDir, name), buf);
     return `app://avatar/${name}`;
   });
+  // The stock action model (V41), mirroring avatar:exportStock in
+  // src-tauri/src/ipc.rs: the native 360sona exporter beside the app
+  // exports this figure with kick/drive/punch and friends (9 clips is
+  // the export's cap), verified in the file and retried when only the
+  // base clip landed. No exporter or no connection: null.
+  ipcMain.handle('avatar:exportStock', async (_e, manifest) => {
+    const raw = Buffer.from(String(manifest || ''), 'base64');
+    if (raw.length !== 1000) return null;
+    const sdk = path.join(path.dirname(process.execPath), 'sona-sdk');
+    const tool = path.join(sdk, 'bin', 'sona.exe');
+    if (!fs.existsSync(tool) || !fs.existsSync(path.join(sdk, 'sona-licence.json'))) return null;
+    await fs.promises.mkdir(avatarDir, { recursive: true });
+    const tmp = path.join(avatarDir, `.stock-export-${Date.now().toString(36)}`);
+    await fs.promises.mkdir(tmp, { recursive: true });
+    try {
+      const manifestFile = path.join(tmp, 'manifest.txt');
+      await fs.promises.writeFile(manifestFile, String(manifest));
+      const clips = 'stand_0,kick,drive,punch,baseball_swing,swim,crawl,jump,sit';
+      for (let i = 0; i < 4; i++) {
+        const outFile = path.join(tmp, 'stock.glb');
+        const ok = await new Promise((res) =>
+          execFile(tool, ['export', 'glb', manifestFile, '-o', outFile, '--rigged', '--clips', clips, '--gate', '--json'], {
+            windowsHide: true,
+            timeout: 180000,
+            cwd: tmp,
+            env: { ...process.env, SONA_SDK: sdk, SONA_SERVER: 'https://360sona.com' },
+          }, (err) => res(!err))
+        );
+        if (!ok) continue;
+        const bytes = await fs.promises.readFile(outFile).catch(() => null);
+        if (bytes && bytes.length > 20 && bytes.toString('ascii', 0, 4) === 'glTF' && bytes.includes('"kick"') && bytes.includes('"drive"')) {
+          const name = `avatar-stock-${Date.now().toString(36)}.glb`;
+          await fs.promises.writeFile(path.join(avatarDir, name), bytes);
+          return `app://avatar/${name}`;
+        }
+      }
+      return null;
+    } finally {
+      await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    }
+  });
   ipcMain.handle('profile:removeImage', async (_e, url) => {
     const m = /^app:\/\/avatar\/([\w.-]+)$/.exec(String(url || ''));
     if (m) await fs.promises.rm(path.join(avatarDir, m[1]), { force: true }).catch(() => {});
@@ -1276,7 +1338,8 @@ function start() {
   ipcMain.handle('fs:open', async (_e, p) => ((await files.kind(p)) === 'file' ? shell.openPath(path.resolve(p)) : 'not a file'));
 
   /* Managing files (Settings › Storage › Files): move, delete to the
-     Recycle Bin, count what is inside a folder. Mirror of files.rs in the
+     count what is inside a folder (delete is permanent; a replaced file
+     still goes to the Recycle Bin). Mirror of files.rs in the
      Rust build — keep the two in step. A path is 'free', 'warn' (inside a
      system folder: only with the renderer's extra warning confirmed) or
      'refuse' (Windows' core, a drive or profile root, the launcher's own
@@ -1338,11 +1401,43 @@ function start() {
     }
     return total;
   });
+  // Delete for good — no Recycle Bin (confirmed in the renderer, said
+  // plainly there). Protections still apply; a link removes only itself.
+  // Mirror of files.rs delete().
   ipcMain.handle('fs:delete', async (_e, p, opts) => {
     const target = path.resolve(String(p || ''));
-    if (!fs.existsSync(target)) throw new Error('This file or folder isn’t there any more.');
+    const st = await fs.promises.lstat(target).catch(() => null);
+    if (!st) throw new Error('This file or folder isn’t there any more.');
     fsCheck(target, false, !!(opts && opts.confirmedSystem));
-    await fsTrash(target);
+    const remove = async () => {
+      if (st.isSymbolicLink()) {
+        const real = await fs.promises.stat(target).catch(() => null);
+        if (real && real.isDirectory()) await fs.promises.rmdir(target);
+        else await fs.promises.unlink(target);
+      } else {
+        await fs.promises.rm(target, { recursive: true });
+      }
+    };
+    try {
+      await remove();
+    } catch {
+      // Read-only files (game folders are full of them): clear and retry.
+      const clear = async (cur) => {
+        const m = await fs.promises.lstat(cur).catch(() => null);
+        if (!m) return;
+        await fs.promises.chmod(cur, 0o666).catch(() => {});
+        if (m.isDirectory() && !m.isSymbolicLink()) {
+          for (const n of await fs.promises.readdir(cur).catch(() => [])) await clear(path.join(cur, n));
+        }
+      };
+      await clear(target);
+      try {
+        await remove();
+      } catch {
+        throw new Error('Windows couldn’t delete it. It may be in use, or need administrator permission.');
+      }
+    }
+    if (fs.existsSync(target)) throw new Error('Windows couldn’t delete it. It may be in use, or need administrator permission.');
     return true;
   });
   ipcMain.handle('fs:move', async (_e, src, destDir, opts) => {
@@ -1803,7 +1898,25 @@ function start() {
     }
     await resumeNow();
     if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
-    const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
+    // Retries, like the Rust build: after the emergency return the game
+    // sits minimized and one focus try often landed while it was still
+    // restoring. Then the game's folders' windows, minimized included
+    // (a child process can own the window the monitor's pid doesn't).
+    let ok = false;
+    for (let attempt = 0; attempt < 8 && !ok; attempt++) {
+      ok = !!(await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false));
+      if (!ok && attempt === 2) {
+        const g = library.find(id);
+        const dirs = [g && g.installDir, ...((g && g.altDirs) || [])].filter(Boolean);
+        if (!dirs.length && g && g.exe) dirs.push(path.dirname(g.exe));
+        const wins = dirs.length ? await system.request('dirWindows', { dirs, includeMinimized: true }, 4000).catch(() => []) : [];
+        const sorted = (Array.isArray(wins) ? wins : []).filter((w) => w && w.hwnd).sort((a, b) => b.w * b.h - a.w * a.h);
+        for (const w of sorted.slice(0, 3)) {
+          if (await system.focusWindow(w.hwnd).catch(() => false)) { ok = true; break; }
+        }
+      }
+      if (!ok) await new Promise((res) => setTimeout(res, 300));
+    }
     if (ok && win && settings.data.onLaunch === 'minimize') setTimeout(() => win && !win.isFocused() && win.minimize(), 300);
     return { continued: !!ok };
   }
@@ -2014,7 +2127,13 @@ function start() {
     if (!win) return;
     if (action === 'minimize') win.minimize();
     else if (action === 'close') app.quit();
-    else if (action === 'restart') { app.relaunch(); app.exit(0); }
+    else if (action === 'restart') {
+      // --restart-focus: the new copy claims the focus itself (below);
+      // relaunched from here it has no foreground rights of its own in
+      // Xbox mode and came back showing but dead to the controller.
+      app.relaunch({ args: [...process.argv.slice(1).filter((a) => a !== '--restart-focus'), '--restart-focus'] });
+      app.exit(0);
+    }
     else if (action === 'toggleFullscreen') {
       const fs = !win.isFullScreen();
       win.setFullScreen(fs);

@@ -5,6 +5,8 @@
 // while a game runs (the host is destroyed, not hidden). Three.js is
 // vendored (js/vendor/, MIT) and only loaded when an avatar is shown.
 
+import { resolveClip, funCycle, IDLE_STOCK } from './sonaclips.js';
+
 let threePromise = null;
 function loadThree() {
   if (!threePromise) {
@@ -13,20 +15,27 @@ function loadThree() {
   return threePromise;
 }
 
-// The fun ones the exported model carries, in the order Y cycles them:
-// applause, a cheer, a pose… whatever of these the model actually has.
-export const FUN_CLIPS = ['Applause', 'Hooray!', 'Awww yeah!', 'Check me out!', 'BAM!', 'Boing!', 'Zing!', 'Hahaha!', 'Yes!', 'Bling check', 'Stretch', 'Look around'];
+// Every gesture is a 360sona clip: the stock library's 100 by name
+// (ui/sonaclips.js), resolving to the editor clip of the same motion
+// while the saved model carries only the editor's 25. Nothing here is
+// a motion of ours. Re-exported for the host's pools.
+export { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK } from './sonaclips.js';
 
 /** The clips to idle, wave and play with, from whatever the model carries. */
-export function pickClips(names) {
+export function pickClips(names, body = 1) {
   const find = (...words) => names.find((n) => words.some((w) => n.toLowerCase().includes(w))) || null;
   return {
-    idle: find('standing around', 'idle') || names[0] || null,
-    wave: find('hello', 'wave'),
-    fun: FUN_CLIPS.filter((n) => names.includes(n)),
-    celebrate: find('hooray') || find('applause') || find('yes!'),
+    idle: resolveClip('stand_5', names, body) || find('standing around', 'idle') || names[0] || null,
+    wave: resolveClip('wave', names, body),
+    fun: funCycle(names, body),
+    celebrate: resolveClip('celebrate', names, body) || resolveClip('clap', names, body),
   };
 }
+
+// Clips where he leaves the ground (hips up to ~1.45x his height in the
+// exported model): the camera steps back while one plays, so the jump
+// never cuts his head off at the top of the box.
+const JUMPY_CLIPS = new Set(['Boing!', 'Zing!', 'BAM!', 'Check me out!', 'Yes!', 'Hooray!', 'Awww yeah!', 'jump', 'jump_squat', 'jump_climb', 'jump_turn_left', 'jump_turn_right', 'crouch_to_float', 'float_up', 'float_hover', 'float_spin_celebrate', 'hop_and_clap_female', 'kick']);
 
 export class OfflineAvatar {
   constructor(host) {
@@ -35,10 +44,24 @@ export class OfflineAvatar {
     this.turn = 0;
   }
 
-  async show(url, { wave = false } = {}) {
+  async show(url, { wave = false, stockUrl = null } = {}) {
     const { THREE, GLTFLoader } = await loadThree();
     if (this.destroyed) return false;
     const gltf = await new GLTFLoader().loadAsync(url);
+    // The stock action model (kick, drive, punch…): a second export of
+    // the same avatar whose animations play on this figure — same
+    // skeleton and bone names, so the clips land as they are. Only the
+    // animations are taken; the figure on screen stays the editor
+    // model with its reactions. A missing or broken stock file just
+    // leaves the editor clips, nothing breaks.
+    if (stockUrl) {
+      try {
+        const stock = await new GLTFLoader().loadAsync(stockUrl);
+        const have = new Set(gltf.animations.map((a) => a.name));
+        for (const a of stock.animations || []) if (!have.has(a.name)) gltf.animations.push(a);
+      } catch {}
+    }
+    if (this.destroyed) return false;
     if (this.destroyed) return false;
     const w = this.host.clientWidth || 320;
     const h = this.host.clientHeight || 480;
@@ -66,31 +89,52 @@ export class OfflineAvatar {
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) {
         if (m.color) m.color.set(0xdfe7f4);
-        // The bake is not just warm, it is desaturated on his side and
-        // back (red cap gone pale). A saturation lift in the shader
-        // brings the colour back at every angle; the front, already
-        // right, only gets a touch richer.
+        // The bake does not just desaturate his side and back, it mixes
+        // them toward a warm white: measured on an exported model, a
+        // back texel is about 20% of the garment's real colour plus 80%
+        // of that white (a red cap, brown trousers, dark hair and a navy
+        // stripe all land on the same pale warm grey), while texels
+        // facing the editor's camera keep their colour. Saturation
+        // cannot undo that — grey has no hue left to lift — so the
+        // shader subtracts the wash back out. How washed a texel is
+        // follows its bind-pose normal (the direction it faced when the
+        // bake was made), not where it sits: the whole back and sides
+        // correct evenly, edge to edge, and the front Edley already
+        // likes (normal z past ~0.36) is left exactly as it was. No
+        // light of ours is involved, so there is no halo either.
         m.customProgramCacheKey = () => 'sona-colour';
         m.onBeforeCompile = (shader) => {
-          // The bake washes out toward his back (local -z) and sides,
-          // while the front is right. Correct by local direction: the
-          // front barely changes, the back gets its colour and depth
-          // back. No light of ours is involved.
           shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vSonaP;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSonaP = position;');
+            .replace('#include <common>', '#include <common>\nvarying vec3 vSonaN;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSonaN = normal;');
           shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vSonaP;')
+            .replace('#include <common>', '#include <common>\nvarying vec3 vSonaN;')
             .replace(
               '#include <map_fragment>',
               `#include <map_fragment>
-               float sonaBack = 1.0 - smoothstep(-0.08, 0.02, vSonaP.z);
-               float sonaSide = smoothstep(0.12, 0.24, abs(vSonaP.x)) * (1.0 - sonaBack);
-               float sonaSat = 1.05 + 0.45 * sonaSide + 1.55 * sonaBack;
-               float sonaLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-               diffuseColor.rgb = mix(vec3(sonaLum), diffuseColor.rgb, sonaSat);
-               diffuseColor.rgb *= 1.0 - 0.38 * sonaBack - 0.06 * sonaSide;
-               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.90, 0.95, 1.08), sonaBack);`
+               vec3 sonaN = normalize(vSonaN);
+               float sonaWash = 1.0 - smoothstep(0.04, 0.36, sonaN.z);
+               // Up-facing texels (cap top, shoulders) keep part of the
+               // bake's highlight, as they do from the front.
+               sonaWash *= 1.0 - 0.40 * smoothstep(0.55, 0.90, sonaN.y);
+               float sonaA = 0.81 * sonaWash;
+               // Undo the mix in sRGB space, where it was measured; the
+               // wash colour already carries the material tint above, so
+               // what comes back is the colour the front shows.
+               vec3 sonaC = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(0.4545));
+               vec3 sonaAlb = (sonaC - sonaA * vec3(0.832, 0.822, 0.798)) / max(1.0 - sonaA, 0.19);
+               // Already-light clothes and skin clip in the bake, so
+               // their inversion overshoots: roll the highlights off
+               // instead of letting them go neon, and sit the corrected
+               // side a touch darker than the key-lit front.
+               sonaAlb /= 1.0 + 0.90 * sonaWash * max(sonaAlb - 0.70, vec3(0.0));
+               sonaAlb = clamp(sonaAlb, vec3(0.0), vec3(1.0)) * (1.0 - 0.10 * sonaWash);
+               // The wash colour runs cool once inverted (its blue was
+               // the weakest part of the bake), so warm the result back.
+               sonaAlb *= mix(vec3(1.0), vec3(1.05, 1.00, 0.90), sonaWash);
+               float sonaLum = dot(sonaAlb, vec3(0.299, 0.587, 0.114));
+               sonaAlb = mix(vec3(sonaLum), sonaAlb, 1.0 + 0.25 * sonaWash);
+               diffuseColor.rgb = pow(clamp(sonaAlb, vec3(0.0), vec3(1.0)), vec3(2.2));`
             );
         };
       }
@@ -106,15 +150,34 @@ export class OfflineAvatar {
     this.camera = new THREE.PerspectiveCamera(fov, w / h, 0.1, 100);
     // Fit his height AND his arm span: fitting height alone in a narrow
     // box cut his hands off mid-gesture, as if he stood in an invisible
-    // box (V40). Arms open reach about 1.1x his height across.
+    // box (V40). Arms open reach about 1.1x his height across, and a
+    // prop in hand reaches a little further, so the width fit is wider
+    // than V40's. The height fit keeps headroom above him and the look
+    // point sits a touch high, so raised arms and a sword stay in frame;
+    // the jumping gestures get a camera step-back on top (playClip).
     const tan = Math.tan((fov * Math.PI) / 360);
-    const fitH = ((size.y / 2) / tan) * 1.12;
-    const fitW = (size.y * 0.55) / (tan * (w / h));
-    this.camera.position.set(0, size.y * 0.52, Math.max(fitH, fitW));
-    this.camera.lookAt(0, size.y * 0.5, 0);
+    const fitH = ((size.y / 2) / tan) * 1.16;
+    // 0.58, not more: in the taller V41 box the width fit is the one
+    // that sets his size, and a wider fit shrank him on screen. Arms
+    // open reach ~0.55 of his height each way; this keeps the hands
+    // (and a held prop) inside with his old size restored.
+    const fitW = (size.y * 0.58) / (tan * (w / h));
+    this.sizeY = size.y;
+    this.camDist = Math.max(fitH, fitW);
+    this.camY = size.y * 0.54;
+    this.zoom = 1;
+    this.zoomTarget = 1;
+    this.baseZoom = 1;
+    this.camera.position.set(0, this.camY, this.camDist);
+    this.camera.lookAt(0, size.y * 0.52, 0);
+    this.elapsed = 0;
     this.THREE = THREE;
     this.mixer = new THREE.AnimationMixer(this.model);
-    this.clips = pickClips(gltf.animations.map((a) => a.name));
+    this.animNames = gltf.animations.map((a) => a.name);
+    // The export stamps the body in the file (asset.extras.bodyType):
+    // stock clips with a variant per body resolve to his own.
+    this.body = (gltf.asset && gltf.asset.extras && gltf.asset.extras.bodyType) || 1;
+    this.clips = pickClips(this.animNames, this.body);
     this.byName = (name) => gltf.animations.find((a) => a.name === name);
     this.idleAction = this.clips.idle ? this.mixer.clipAction(this.byName(this.clips.idle)) : null;
     if (this.idleAction) this.idleAction.play();
@@ -125,6 +188,7 @@ export class OfflineAvatar {
       if (this.playing && e.action === this.playing) {
         this.playing.fadeOut(0.3);
         this.playing = null;
+        this.zoomTarget = this.baseZoom;
         if (this.idleAction) this.idleAction.reset().fadeIn(0.3).play();
       }
     });
@@ -142,8 +206,27 @@ export class OfflineAvatar {
       // destroys us outright while a game runs).
       if (document.hidden || !this.host.offsetParent) return;
       const dt = Math.min(this.clock.getDelta(), 0.1);
+      this.elapsed += dt;
       this.mixer.update(dt);
-      this.pivot.rotation.y += (this.turn - this.pivot.rotation.y) * Math.min(1, dt * 8);
+      if (this.returning) {
+        // Coming back to face front on his own (host timer): one slow,
+        // even turn the short way round, easing in and out, instead of
+        // the quick settle a LT/RT step gets.
+        const r = this.returning;
+        r.t = Math.min(1, r.t + dt / r.dur);
+        const k = r.t * r.t * (3 - 2 * r.t);
+        this.pivot.rotation.y = r.from + (r.to - r.from) * k;
+        if (r.t >= 1) this.returning = null;
+      } else {
+        this.pivot.rotation.y += (this.turn - this.pivot.rotation.y) * Math.min(1, dt * 8);
+      }
+      // The camera steps back for a jump and eases home after it, so no
+      // gesture cuts his head, hands or feet at the box edge.
+      if (Math.abs(this.zoom - this.zoomTarget) > 0.001) {
+        this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 5);
+        this.camera.position.set(0, this.camY + (this.zoom - 1) * this.sizeY * 0.35, this.camDist * this.zoom);
+        this.camera.lookAt(0, this.sizeY * 0.52 + (this.zoom - 1) * this.sizeY * 0.3, 0);
+      }
       this.renderer.render(this.scene, this.camera);
     };
     tick();
@@ -152,12 +235,37 @@ export class OfflineAvatar {
 
   /** Degrees from facing front; the tick eases the pivot round to it. */
   rotate(deg) {
+    this.returning = null;
     this.turn = (deg * Math.PI) / 180;
   }
 
   /** LT/RT: turn a step each press, all the way round if he keeps going. */
   turnBy(deg) {
+    // A press mid-return takes over from where he actually is, so the
+    // figure never jumps to the old target first.
+    if (this.returning && this.pivot) this.turn = this.pivot.rotation.y;
+    this.returning = null;
     this.turn += (deg * Math.PI) / 180;
+  }
+
+  /**
+   * Turn back to facing front the short way round, slowly (the host
+   * asks after a few seconds left side-on or back-on). Already front,
+   * or no model yet: nothing to do. A gesture keeps playing through
+   * the turn; the host waits for it to finish before asking.
+   */
+  faceFront() {
+    if (!this.pivot || this.destroyed) return false;
+    const from = this.pivot.rotation.y;
+    const to = Math.round(from / (Math.PI * 2)) * Math.PI * 2;
+    this.turn = to;
+    if (Math.abs(to - from) < 0.01) {
+      this.returning = null;
+      return false;
+    }
+    // About a second and a half for a half turn, less for a side.
+    this.returning = { from, to, t: 0, dur: 0.7 + Math.abs(to - from) / Math.PI * 0.8 };
+    return true;
   }
 
   /** Play one gesture clip over the idle; a new one replaces the old. */
@@ -174,7 +282,24 @@ export class OfflineAvatar {
     action.clampWhenFinished = true;
     action.fadeIn(0.15).play();
     this.playing = action;
+    // He leaves the ground in these: step the camera back before the
+    // peak, or the top of the box takes his head off (Edley's report).
+    if (JUMPY_CLIPS.has(name)) this.zoomTarget = Math.max(this.baseZoom, 1.42);
     return true;
+  }
+
+  /** A quiet gesture of his own while idle; never over a user's. */
+  idleGesture(pool = IDLE_STOCK) {
+    if (!this.mixer || this.playing || this.destroyed) return false;
+    const have = pool.map((n) => resolveClip(n, this.animNames, this.body)).filter(Boolean);
+    if (!have.length) return false;
+    return this.playClip(have[Math.floor(Math.random() * have.length)]);
+  }
+
+  /** One named gesture if the model carries it and nothing is playing. */
+  gesture(name) {
+    if (!this.mixer || this.playing || this.destroyed) return false;
+    return this.playClip(resolveClip(name, this.animNames, this.body) || name);
   }
 
   wave() {

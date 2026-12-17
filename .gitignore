@@ -1,6 +1,10 @@
 node_modules/
 dist/
 
+# 360sona native SDK made for our app id (licence accepted) - shipped
+# inside the product when present at build time, never published here
+sona-sdk/
+
 # Built from main/native/syshelper.cs by scripts/build-native.js
 main/native/syshelper.exe
 

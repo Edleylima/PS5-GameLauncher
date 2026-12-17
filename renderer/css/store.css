@@ -153,6 +153,32 @@
   display: none;
 }
 
+/* A row/grid that couldn't load: plain message + Try Again (hub-btn pill). */
+.st-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.4rem;
+  padding: 0.8rem 0 1.6rem;
+}
+
+.st-error-text {
+  margin: 0;
+  font-size: 2.2rem;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.st-retry {
+  --fx-r: 3.6rem;
+  --fx-gap: 0.4rem;
+}
+
+.st-retry svg {
+  width: 2.8rem;
+  height: 2.8rem;
+}
+
 /* Tiles: the library capsule (2:3) or, wide, the store capsule (616 × 353). */
 .st-tile {
   position: relative;

@@ -8,7 +8,7 @@ import { mountOverlay } from './overlay.js';
 import { startUpdate, startInstall } from './downloads.js';
 import { t } from '../i18n.js';
 import { deleteGame, offersDelete } from '../views/storage.js';
-import { pickImage, pickAudio, showGameLocation } from './filebrowser.js';
+import { pickImage, pickAudio, showGameLocation, gameExeChoice } from './filebrowser.js';
 import { steamGridDBPicker } from './steamgriddb.js';
 import { themeHold, themeChanged, themePause, themeVolumeFor, themeVolumeChanged } from '../thememusic.js';
 import { trailersEnabled, savedTrailer, downloadTrailer, deleteSavedTrailer } from './gamevideo.js';
@@ -934,6 +934,8 @@ async function manageGame(game, anchor) {
     anchor,
     items: [
       installed ? { label: 'Open File Location', icon: 'folder', run: () => showGameLocation(findGame(id) || game) } : null,
+      // Folder games with several candidate programs: which one starts it.
+      installed ? gameExeChoice(findGame(id) || game, anchor) : null,
       {
         label: 'Rename…',
         icon: 'edit',

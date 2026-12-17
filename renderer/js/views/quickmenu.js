@@ -345,7 +345,7 @@ export class QuickMenu {
       { id: 'settings', icon: 'settings', label: 'Settings', run: () => (close(), this.router.open('settings')) },
       // Appearance shortcut: themes, effects and colours in one press
       // (System › Appearance), instead of digging through Settings.
-      { id: 'appearance', icon: 'appearance', label: 'Appearance', run: () => (close(), this.router.open('settings', { category: 'system', section: 'Appearance' })) },
+      { id: 'appearance', icon: 'appearance', label: 'Appearance', run: () => (close(), this.router.open('settings', { category: 'appearance' })) },
       { id: 'closestores', icon: 'bag', label: 'Close Stores', run: () => this.closeStores() },
       { id: 'power', icon: 'power', label: 'Power', panel: () => this.powerPanel() },
     ].filter(Boolean);
@@ -2211,7 +2211,7 @@ export class QuickMenu {
       chevron: true,
       run: () => {
         this.close();
-        this.router.open('settings', { category: 'bluetooth', section: 1 });
+        this.router.open('settings', { category: 'accessories', section: 'Add a Device' });
       },
     });
     return { title: 'Bluetooth', rows, onOpen: () => loadBluetooth() };

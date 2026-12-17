@@ -414,10 +414,14 @@ class Welcome {
       // The same golden backdrop, calmer: beams and shapes keep drifting
       // behind the profile instead of the scene changing under it.
       if (this.backdrop) this.backdrop.classList.add('profile');
+      // The figure's first moment is here, with the welcome screen —
+      // never on the dark logo or press-PS screens before it (the Home
+      // host is held back while body.booting, see ui/sonahost.js), and
+      // only when "Avatar on Start-Up" is on (avatarShouldShow). He is
+      // synced as the screen builds in, not before it.
       this.sona = new SonaHost('welcome');
       this.el.append(this.sona.el);
       this.stage.el.append(this.el);
-      this.sona.sync();
       emit('clock');
       this.items = this.buildItems();
       this.sel = Math.max(0, this.items.findIndex((it) => it.profile && it.profile.id === activeProfileId()));
@@ -434,7 +438,10 @@ class Welcome {
       // Build-in: title, then the avatars, then everything else. Input waits
       // until the row is in place.
       this.busy = true;
-      requestAnimationFrame(() => this.el.classList.add('in'));
+      requestAnimationFrame(() => {
+        this.el.classList.add('in');
+        this.sona.sync();
+      });
       setTimeout(() => this.el.classList.add('ready'), 1000);
       setTimeout(() => (this.busy = false), 1300);
     });

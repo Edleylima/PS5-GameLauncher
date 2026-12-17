@@ -439,6 +439,11 @@ fn rank_search(result: &mut Value, typed: &str, expanded: Option<&str>) {
 /// One store list. `kind`: featured | free | deals | new | browse | search.
 /// Everything is capped and cached; nothing here is called on a timer.
 pub async fn query(q: &Value) -> Result<Value, String> {
+    // Try Again / Refresh Store: drop the cached answers first, so the
+    // reload really asks Epic again (the flag never reaches Epic).
+    if q["refresh"] == true {
+        trim_cache();
+    }
     let kind = q["kind"].as_str().unwrap_or("browse");
     let start = q["start"].as_u64().unwrap_or(0).min(600);
     let count = q["count"].as_u64().unwrap_or(MAX_ITEMS).clamp(1, MAX_ITEMS);
@@ -541,6 +546,15 @@ pub async fn query(q: &Value) -> Result<Value, String> {
 /// The tile already carries art and price; this adds the long description
 /// and seller. Any failure leaves the page with the tile's data.
 pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
+    // A "!refresh" suffix on the id (Try Again / Refresh Store) drops the
+    // cached answers first; it is stripped and never reaches Epic.
+    let (id, refresh) = match id.strip_suffix("!refresh") {
+        Some(s) => (s, true),
+        None => (id, false),
+    };
+    if refresh {
+        trim_cache();
+    }
     if namespace.is_empty() || id.is_empty() {
         return Err("Not an Epic offer.".into());
     }

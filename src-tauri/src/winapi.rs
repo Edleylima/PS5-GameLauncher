@@ -259,6 +259,18 @@ pub fn hide_window(h: isize) {
 
 /* ---------------- Launcher window state ---------------- */
 
+/// Hand our foreground rights to whatever comes next (the restarted
+/// launcher): a process started by a hidden PowerShell has none of its
+/// own, so Windows' foreground lock left the new window showing without
+/// input focus until a click. ASFW_ANY lets the next process claim it.
+pub fn allow_foreground_any() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+    }
+    unsafe { AllowSetForegroundWindow(u32::MAX) };
+}
+
 pub fn foreground_hwnd() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }

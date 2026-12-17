@@ -731,7 +731,7 @@ test('V30 power menu can restart the launcher itself', async () => {
   assert.match(ipc, /Wait-Process -Id/);
   assert.match(ipc, /current_exe/);
   const legacy = await readFile(new URL('../main/main.js', import.meta.url), 'utf8');
-  assert.match(legacy, /app\.relaunch\(\); app\.exit\(0\)/);
+  assert.match(legacy, /app\.relaunch\(\{ args: \[.*--restart-focus/); assert.match(legacy, /app\.exit\(0\)/);
 });
 
 test('V31 not-installed games get the settings that make sense before downloading', async () => {
@@ -1255,7 +1255,7 @@ test('V40: live gestures send play {clip: key}, resolving names via clips()', as
   assert.match(editor, /frame\.play\(/);
 });
 
-test('V40: no spin preview, no halo light, one editor step per press', async () => {
+test('V41: spin preview back, no halo light, one editor step per press, head never cuts', async () => {
   const { readFile } = await import('node:fs/promises');
   const editor = await readFile(new URL('../renderer/js/ui/sonaeditor.js', import.meta.url), 'utf8');
   const css = await readFile(new URL('../renderer/css/avatar.css', import.meta.url), 'utf8');
@@ -1274,7 +1274,7 @@ test('V40: no spin preview, no halo light, one editor step per press', async () 
   // hint pills clear the hub information below; the drawing box is wide
   // enough for open arms, and the camera fits the arm span too, so no
   // gesture cuts his hands at an invisible wall.
-  assert.match(css, /\.sona-host \{[^}]*top: 42rem/);
+  assert.match(css, /\.sona-host \{[^}]*top: 36rem/);
   assert.match(css, /\.sona-host \{[^}]*width: 38rem/);
   assert.match(offline, /fitW/);
 });
@@ -1293,7 +1293,7 @@ test('V40: direct avatar commands on Home, no mode to enter', async () => {
   assert.match(home, /this\.sona\.handleAction\(action\)/);
 });
 
-test('V40: file explorer manages files, system folders protected, delete goes to the bin', async () => {
+test('V40: file explorer manages files, system folders protected, delete is permanent', async () => {
   const { readFile } = await import('node:fs/promises');
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
   const fb = await read('../renderer/js/ui/filebrowser.js');
@@ -1551,4 +1551,63 @@ test('V40: emergency force-close — hold L1 + R1 + Share for three seconds', as
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.40.0'), /Fechar o jogo à força numa emergência/);
   assert.match(releaseNotes('2.40.0'), /L1, R1 e Share juntos por três segundos/);
+});
+
+test('V41: avatar reacts on quiet screens only, editor search/spin, stores retry, settings regrouped', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // No per-game reactions or props (Edley rejected them): the offline
+  // figure, its host and Home carry none of that machinery, while the
+  // quiet-screen reactions (idle/bored/sleep/explore/store) stay.
+  const offline = await read('../renderer/js/ui/sonaoffline.js');
+  const host = await read('../renderer/js/ui/sonahost.js');
+  const home = await read('../renderer/js/views/home.js');
+  for (const src of [offline, host, home]) assert.doesNotMatch(src, /gameReactionKind|REACTION_CLIPS|setReaction|buildProp|updateProp|setGame\(/);
+  assert.match(offline, /IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK/);
+  // Only the project's own animations: the 100 stock clips by name,
+  // copies never played, body variants resolved, and real props
+  // performed online through the live frame (wear + 'Prop'), falling
+  // back to a stock gesture with no connection.
+  const clips = await read('../renderer/js/ui/sonaclips.js');
+  const { STOCK_CLIPS, STOCK_COPIES, STOCK_ACTION_EXPORT, resolveClip, funCycle } = await import('../renderer/js/ui/sonaclips.js');
+  assert.equal(STOCK_CLIPS.length, 100);
+  assert.equal(new Set(STOCK_CLIPS.map(([n]) => n)).size, 100);
+  assert.equal(resolveClip('kick', ['kick', 'drive'], 1), 'kick');
+  assert.equal(resolveClip('drive', ['kick', 'drive'], 1), 'drive');
+  assert.equal(resolveClip('laugh', ['laugh_female'], 2), 'laugh_female');
+  assert.equal(resolveClip('sleep_alt', ['sleep_alt', 'sleep'], 1), 'sleep');
+  for (const copy of STOCK_COPIES) assert.notEqual(resolveClip(copy, [copy], 1), copy);
+  assert.ok(funCycle(['kick', 'drive', 'clap'], 1).includes('kick'));
+  assert.match(clips, /PROP_ITEMS/);
+  // Stock action export: 9 clips is the native export's cap, all for
+  // both bodies, kick/drive included; the backend verifies the file
+  // and the offline figure merges those animations onto his model.
+  assert.equal(STOCK_ACTION_EXPORT.length, 9);
+  assert.ok(STOCK_ACTION_EXPORT.includes('kick') && STOCK_ACTION_EXPORT.includes('drive'));
+  for (const name of STOCK_ACTION_EXPORT) assert.equal(STOCK_CLIPS.find(([n]) => n === name)[1], 'both');
+  assert.match(host, /ensureStockModel/);
+  assert.match(offline, /stockUrl/);
+  assert.match(host, /propPerformance/);
+  assert.match(host, /frame\.play\('Prop'\)/);
+  assert.match(host, /navigator\.onLine === false/);
+  assert.match(host, /this\.yPresses % 5 === 0/);
+  assert.match(host, /reactionsOn\(\)/);
+  const editor = await read('../renderer/js/ui/sonaeditor.js');
+  assert.match(editor, /sonaQueryMatches/);
+  assert.match(editor, /SONA_QUICK_FILTERS/);
+  const store = await read('../renderer/js/views/store.js');
+  assert.match(store, /label: 'Refresh Store'/);
+  assert.doesNotMatch(store, /Can't reach the (Steam|Epic)[^']*\{e\}/);
+  const explore = await read('../renderer/js/ui/explore.js');
+  assert.match(explore, /notesSeen !== v/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /id: 'appearance'/);
+  assert.match(schema, /id: 'games'/);
+  assert.match(schema, /onOff\('avatarReactions', 'Avatar Reactions'/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.41.0'), /Novidades da V41/);
+  assert.match(releaseNotes('2.41.0'), /Vivo nas telas sem jogo/);
+  assert.doesNotMatch(releaseNotes('2.41.0'), /Ele reage ao jogo|revólver no Red Dead/);
+  assert.match(releaseNotes('2.41.0'), /embaixadinha com uma bola/);
+  assert.doesNotMatch(releaseNotes('2.41.0'), /He Reacts|Settings in the Right/);
 });

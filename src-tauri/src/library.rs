@@ -5,7 +5,7 @@
 //! Locking: the library store is only locked for short reads and writes,
 //! never across a network request or a file system scan.
 
-use crate::util::{basename, exists, now_ms, send, truthy};
+use crate::util::{basename, dirname, exists, now_ms, send, truthy};
 use crate::{emulators, launcher, metadata, scanner, sgdb, thememusic, winapi};
 use serde_json::{json, Map, Value};
 use std::{
@@ -398,6 +398,26 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     json!({ "added": added.len(), "total": total })
 }
 
+/// The user's chosen program for a folder game (Options › Game
+/// Program): it starts the game, whatever the scan guessed, and a
+/// rescan never overwrites it. A .bat/.cmd choice starts through the
+/// shell like a batch launcher; an .exe directly.
+fn apply_exe_choice(g: &mut Map<String, Value>, choice: &str) {
+    let low = choice.to_lowercase();
+    if low.ends_with(".bat") || low.ends_with(".cmd") {
+        g.insert("launch".into(), json!({ "type": "shell", "target": choice }));
+    } else {
+        let args = if t(g.get("argsEdited")) {
+            g.get("launch").and_then(|l| l.get("args")).cloned().unwrap_or(json!(""))
+        } else {
+            json!("")
+        };
+        g.insert("launch".into(), json!({ "type": "exe", "target": choice, "args": args, "cwd": dirname(choice) }));
+        g.insert("exe".into(), json!(choice));
+    }
+    g.insert("exeNeedsChoice".into(), json!(false));
+}
+
 /// Merge scan results into the library. Returns the newly added games.
 fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
     let l = launcher(app);
@@ -430,6 +450,18 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         .chain(list.iter().filter(|g| s(g, "source") == "manual"))
         .filter_map(scanner::launch_key)
         .collect();
+    // A saved Game Program choice claims that program too, so another
+    // folder finding the same .exe doesn't add the game twice.
+    for g in list.iter().filter(|g| t(g.get("exeChoice"))) {
+        let mut probe = g.clone();
+        if let Some(m) = probe.as_object_mut() {
+            let choice = s(g, "exeChoice").to_string();
+            apply_exe_choice(m, &choice);
+        }
+        if let Some(key) = scanner::launch_key(&probe) {
+            claimed.insert(key);
+        }
+    }
     let mut seen = HashSet::new();
     let mut added = Vec::new();
 
@@ -456,9 +488,16 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         if let Some(&i) = index.get(&id) {
             let Some(g) = list[i].as_object_mut() else { continue };
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "exeCandidates", "exeNeedsChoice", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
+                }
+            }
+            // The user's Game Program choice wins over the scan's guess,
+            // on every rescan (while the chosen file is still there).
+            if g.get("source").and_then(|v| v.as_str()) == Some("folder") {
+                if let Some(choice) = g.get("exeChoice").and_then(|v| v.as_str()).filter(|c| exists(c)).map(str::to_string) {
+                    apply_exe_choice(g, &choice);
                 }
             }
             // Arguments the user set for a shortcut/.exe game win over the shortcut's own.
@@ -1047,6 +1086,40 @@ pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
         }
         if p.contains_key("name") {
             g.insert("nameLocked".into(), json!(true));
+        }
+        // Options › Game Program: the chosen .exe/.bat starts this folder
+        // game from now on (rescans keep it); null hands it back to the
+        // scan's pick, restored at once from the candidates when known.
+        if let Some(choice) = p.get("exeChoice") {
+            match choice.as_str().filter(|c| {
+                let low = c.to_lowercase();
+                c.len() < 1024 && (low.ends_with(".exe") || low.ends_with(".bat") || low.ends_with(".cmd"))
+            }) {
+                Some(c) => {
+                    let c = c.to_string();
+                    g.insert("exeChoice".into(), json!(c));
+                    apply_exe_choice(g, &c);
+                }
+                None => {
+                    g.remove("exeChoice");
+                    if let Some(first) = g
+                        .get("exeCandidates")
+                        .and_then(|v| v.as_array())
+                        .and_then(|a| a.first())
+                        .and_then(|c| c.get("file"))
+                        .and_then(|f| f.as_str())
+                        .map(str::to_string)
+                    {
+                        let args = if t(g.get("argsEdited")) {
+                            g.get("launch").and_then(|l| l.get("args")).cloned().unwrap_or(json!(""))
+                        } else {
+                            json!("")
+                        };
+                        g.insert("exe".into(), json!(first));
+                        g.insert("launch".into(), json!({ "type": "exe", "target": first, "args": args, "cwd": dirname(&first) }));
+                    }
+                }
+            }
         }
         if let Some(args) = p.get("launchArgs") {
             let exe_launch = g.get("launch").and_then(|l| l.get("type")).and_then(|t| t.as_str()) == Some("exe");

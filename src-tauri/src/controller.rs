@@ -162,6 +162,12 @@ pub fn on_emergency(app: &AppHandle) {
         return;
     }
     c.last_emergency.store(now, Ordering::SeqCst);
+    // Remember the game's window (and monitor) before taking the screen:
+    // Back to Game puts it back from there (overlay::note_game_window).
+    let fg = crate::winapi::foreground_hwnd();
+    if fg != 0 && launcher(app).monitor.current().is_some_and(|(_, r)| r.pid == crate::winapi::window_pid(fg)) {
+        overlay::note_game_window(app, fg);
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         // A quick menu open (or stuck invisible) over the game goes away

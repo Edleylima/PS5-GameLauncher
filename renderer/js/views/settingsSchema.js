@@ -22,7 +22,7 @@ import { connectedPads } from '../input.js';
 import { refreshDualsense, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
 import { chooseCustomBackground, customBackgroundLabel } from '../ui/themebackground.js';
 import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
-import { browseFiles, addGameFolder, addGameFiles, showFolder, openFileManager } from '../ui/filebrowser.js';
+import { browseFiles, addGameFolder, addGameFiles, showFolder, openFileManager, pickGameExe } from '../ui/filebrowser.js';
 import { loadEmulators, emulatorItems } from './emulators.js';
 import { loadEncoders, encoderItems } from './captureEncoders.js';
 import { clearAchievementsCache } from '../ui/achievements.js';
@@ -1047,9 +1047,30 @@ export function buildSchema(router) {
               run: () => api.scan(),
               desc: 'Search the stores and these folders again for new games.',
             },
+            // Folder games whose program the scan couldn't tell apart:
+            // choose it here (or in the game's Options › Manage). The
+            // choice is saved and respected on every rescan.
+            ...(() => {
+              const undecided = state.games.filter((g) => g.source === 'folder' && g.exeNeedsChoice && !g.exeChoice);
+              if (!undecided.length) return [];
+              return [
+                { type: 'header', label: 'Choose the Game Program' },
+                {
+                  type: 'note',
+                  label: 'These games have more than one program in their folder and the scan could not tell which one starts the game. Pick it once; the choice is saved.',
+                },
+                ...undecided.map((g) => ({
+                  type: 'action',
+                  label: g.name,
+                  icon: 'play',
+                  value: String((g.launch && g.launch.target) || g.exe || '').split(/[\\/]/).pop(),
+                  desc: g.installDir || undefined,
+                  run: (el) => pickGameExe(state.games.find((x) => x.id === g.id) || g, el),
+                })),
+              ];
+            })(),
           ],
         },
-        { label: 'Emulators', items: emulatorItems, onEnter: () => loadEmulators() },
         {
           label: 'Scanning',
           items: () => [
@@ -1089,6 +1110,7 @@ export function buildSchema(router) {
             },
           ],
         },
+        { label: 'Emulators', items: emulatorItems, onEnter: () => loadEmulators() },
         {
           label: 'Artwork',
           items: () => [
@@ -1113,6 +1135,33 @@ export function buildSchema(router) {
                 if (await confirmDialog({ title: 'Re-download all artwork?', message: 'Banners, heroes and logos for every game will be fetched again.', confirmLabel: 'Download' })) api.refreshAll();
               },
             },
+            {
+              type: 'choice',
+              key: 'tileStyle',
+              label: 'Tile Artwork',
+              options: [
+                { value: 'auto', label: 'Automatic' },
+                { value: 'hero', label: 'Hero + Logo' },
+                { value: 'capsule', label: 'Box Art' },
+                { value: 'banner', label: 'Banner' },
+                { value: 'grid', label: 'SteamGridDB Square' },
+              ],
+            },
+            {
+              type: 'choice',
+              key: 'artSource',
+              label: 'Preferred Source',
+              options: [
+                { value: 'steam', label: 'Steam' },
+                { value: 'sgdb', label: 'SteamGridDB' },
+              ],
+            },
+          ],
+        },
+        {
+          label: 'Game Pages',
+          items: () => [
+            onOff('gameTrailers', 'Game Trailers', 'A Watch Video button on a game’s page. The trailer only loads and plays when you press it.'),
           ],
         },
       ],
@@ -1121,7 +1170,7 @@ export function buildSchema(router) {
       id: 'home',
       label: 'Home Screen',
       icon: 'fHome',
-      desc: 'Carousel, order and store tiles',
+      desc: 'Carousel, Explore cards, clock and store tiles',
       sections: [
         {
           label: 'Layout',
@@ -1149,6 +1198,33 @@ export function buildSchema(router) {
             onOff('homeEpicStore', 'Show Epic Games Store', 'An Epic Games Store tile next to the Steam Store. It loads only when opened; nothing runs in the background.'),
           ],
         },
+        {
+          label: 'Explore Cards',
+          items: () => [
+            onOff('exploreNews', 'What’s New Card', 'The What’s New card in Explore, with a featured game from the launcher’s own Steam Store.'),
+            onOff('exploreGameNews', 'Game News Card', 'The Game News card in Explore: real news about games in general, including ones you do not own. L1 / R1 walks through it.'),
+            onOff('exploreMostPlayed', 'Most Played Card', 'The big Most Played card in Explore, with L1 / R1 to walk through your games by play time.'),
+            onOff('explorePc', 'This PC Card', 'The This PC card in Explore, with your processor, graphics card, memory and system.'),
+            onOff('exploreAutoCards', 'Cards Pass by Themselves', 'What’s New, Game News and Most Played advance on their own in Explore. They only move while Explore is in front with no game running, and L1 / R1 holds a card still for a while.'),
+          ],
+        },
+        {
+          label: 'Clock',
+          items: () => [
+            onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.'),
+            {
+              type: 'choice',
+              key: 'clockPosition',
+              label: 'Clock Position',
+              icon: 'clock',
+              options: [
+                { value: 'after', label: 'After the Buttons' },
+                { value: 'before', label: 'Before the Buttons' },
+              ],
+            },
+            onOff('showDate', 'Show Date', 'Show the date beside the clock at the top, like “Mon, Dec 14”.'),
+          ],
+        },
       ],
     },
     {
@@ -1169,8 +1245,8 @@ export function buildSchema(router) {
                 ],
         },
         // The PS5's tab and switch names: Microphone, Audio Output, Sound Effects, Home Screen Music.
-        { label: 'Microphone', items: inputItems, onEnter: () => loadInputs() },
         { label: 'Audio Output', items: outputItems, onEnter: () => loadOutputs() },
+        { label: 'Microphone', items: inputItems, onEnter: () => loadInputs() },
         { label: 'Sound Effects', items: () => packChoiceItems('ui'), onEnter: () => loadPacks() },
         { label: 'Home Screen Music', items: () => packChoiceItems('music'), onEnter: () => loadPacks() },
         { label: 'Game Theme Music', items: themeMusicItems, onEnter: () => loadYtdlp() },
@@ -1183,6 +1259,30 @@ export function buildSchema(router) {
       icon: 'fScreen',
       desc: 'Brightness, HDR and full screen',
       sections: [
+        {
+          label: 'Display',
+          items: () => [
+            ...hdrDisplays().map((d, _i, all) => ({
+              type: 'toggle',
+              icon: 'display',
+              label: all.length > 1 ? t('HDR · {name}', { name: d.name || t('Display {n}', { n: d.index + 1 }) }) : 'HDR',
+              get: () => !!(sys.hdr[d.index] && sys.hdr[d.index].on),
+              set: (v) => setHdr(d.index, v),
+            })),
+            sys.hdr && sys.hdr.length && !hdrDisplays().length ? { type: 'info', icon: 'display', label: 'HDR', value: 'Not supported by this display' } : null,
+            sys.nightLight === null
+              ? null
+              : { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
+            onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
+            onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
+            {
+              type: 'action',
+              label: 'Launcher GPU',
+              run: chooseLauncherGpu,
+              desc: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.',
+            },
+          ],
+        },
         {
           label: 'Brightness',
           items: () => {
@@ -1229,48 +1329,13 @@ export function buildSchema(router) {
             ];
           },
         },
-        {
-          label: 'Display',
-          items: () => [
-            ...hdrDisplays().map((d, _i, all) => ({
-              type: 'toggle',
-              icon: 'display',
-              label: all.length > 1 ? t('HDR · {name}', { name: d.name || t('Display {n}', { n: d.index + 1 }) }) : 'HDR',
-              get: () => !!(sys.hdr[d.index] && sys.hdr[d.index].on),
-              set: (v) => setHdr(d.index, v),
-            })),
-            sys.hdr && sys.hdr.length && !hdrDisplays().length ? { type: 'info', icon: 'display', label: 'HDR', value: 'Not supported by this display' } : null,
-            sys.nightLight === null
-              ? null
-              : { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
-            onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
-            onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
-            {
-              type: 'action',
-              label: 'Launcher GPU',
-              run: chooseLauncherGpu,
-              desc: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.',
-            },
-          ],
-        },
-      ],
-    },
-    {
-      id: 'bluetooth',
-      label: 'Bluetooth',
-      icon: 'fBluetooth',
-      desc: 'Wireless devices',
-      onEnter: () => loadBluetooth(),
-      sections: [
-        { label: 'Devices', items: bluetoothItems },
-        { label: 'Add a Device', items: scanItems, onEnter: () => startScan(), onLeave: () => stopScan() },
       ],
     },
     {
       id: 'accessories',
       label: 'Accessories',
       icon: 'fAccessories',
-      desc: 'Controllers and button prompts',
+      desc: 'Controllers, Bluetooth and shortcuts',
       sections: [
         {
           label: 'Controllers',
@@ -1318,6 +1383,8 @@ export function buildSchema(router) {
           },
         },
         { label: 'PlayStation Controller', items: dualsenseItems, onEnter: () => refreshDualsense() },
+        { label: 'Bluetooth', items: bluetoothItems, onEnter: () => loadBluetooth() },
+        { label: 'Add a Device', items: scanItems, onEnter: () => startScan(), onLeave: () => stopScan() },
         {
           label: 'Shortcuts',
           items: () => [
@@ -1337,28 +1404,13 @@ export function buildSchema(router) {
       ],
     },
     {
-      id: 'system',
-      label: 'System',
-      icon: 'fSystem',
-      desc: 'Appearance, startup and game launch behaviour',
+      id: 'appearance',
+      label: 'Appearance',
+      icon: 'appearance',
+      desc: 'Design, background and interface',
       sections: [
-        { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
         {
-          label: 'Language',
-          items: () => [
-            {
-              type: 'choice',
-              key: 'language',
-              label: 'Language',
-              icon: 'globe',
-              options: LANGUAGES,
-              desc: 'The interface reloads in the new language. Game names and descriptions stay as they come from the store.',
-            },
-          ],
-        },
-        {
-          // As on the PS5 (System › Appearance), but the sounds stay separate: Sound › Sound Effects.
-          label: 'Appearance',
+          label: 'Design',
           items: () => [
             {
               type: 'choice',
@@ -1368,6 +1420,19 @@ export function buildSchema(router) {
               options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
               desc: 'Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme with its official key art standing still behind Home. It also changes the background light and the colours. Sound effects stay as set in Sound › Sound Effects.',
             },
+            // With a design picked: what else it may change.
+            ...(appearance() === 'ps5'
+              ? []
+              : [
+                  onOff('designFocus', 'Design Colours on Focus and Menus', 'Also colour the focus, its glint, and menus such as a game’s Options in the design’s colours. The PS5 keeps these as in its own design.'),
+                  { ...onOff('designBanner', 'Design Art on Home', 'Show the design’s band across the top of Home, behind the tiles and the game’s art.'), get: designBannerOn, set: (v) => setSetting('designBanner', v) },
+                ]),
+            onOff('themeIcons', 'Theme Icons', 'With a game theme on, the icons at the top (search, settings, profile) and in the quick menu take the theme’s colour and shape — a pixel gear on Minecraft, a neon cut on Cyberpunk. Turn it off to keep the original icons; the theme, art and effect stay.'),
+          ],
+        },
+        {
+          label: 'Background',
+          items: () => [
             {
               type: 'action',
               label: 'Home Background',
@@ -1376,6 +1441,28 @@ export function buildSchema(router) {
               desc: 'Your own picture behind Home’s first screen, in place of the theme’s art, with the theme effect still over it. Pick an image already on this PC, or search a game name on SteamGridDB for its background art. A selected game’s own art still shows on its tile. Back to Default returns to the theme’s background.',
               run: (el) => chooseCustomBackground(el),
             },
+            {
+              type: 'choice',
+              key: 'background',
+              label: 'Theme Background',
+              options: [
+                { value: 'animated', label: 'Animated' },
+                { value: 'static', label: 'Static' },
+                { value: 'off', label: 'Black' },
+              ],
+            },
+            // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
+            ...(exploreBackgroundList().length
+              ? [
+                  {
+                    type: 'choice',
+                    key: 'exploreBackground',
+                    label: 'Explore Background',
+                    options: [{ value: '', label: 'Theme Background' }, ...exploreBackgroundList().map((b) => ({ value: b.id, label: b.label }))],
+                    desc: 'Shown behind Explore on Home, as on the PS5.',
+                  },
+                ]
+              : []),
             {
               type: 'choice',
               key: 'themeEffect',
@@ -1465,58 +1552,11 @@ export function buildSchema(router) {
               ],
               desc: 'How sharp the background art is. High uses the 3840-pixel official art and is the best balance. Original keeps every pixel and uses more memory. Low and Medium are lighter on the processor.',
             },
-            onOff('themeIcons', 'Theme Icons', 'With a game theme on, the icons at the top (search, settings, profile) and in the quick menu take the theme’s colour and shape — a pixel gear on Minecraft, a neon cut on Cyberpunk. Turn it off to keep the original icons; the theme, art and effect stay.'),
-            onOff('startupScreen', 'Startup Screen', 'Start like a PS5 every time: the logo on black, golden particles, “Press the PS button on your controller.”, then the profile select. Pick your profile and Home builds in. Turn it off to open straight on Home. Reduce Motion skips the animation and goes straight to the profile.'),
-            // With a design picked: what else it may change.
-            ...(appearance() === 'ps5'
-              ? []
-              : [
-                  onOff('designFocus', 'Design Colours on Focus and Menus', 'Also colour the focus, its glint, and menus such as a game’s Options in the design’s colours. The PS5 keeps these as in its own design.'),
-                  { ...onOff('designBanner', 'Design Art on Home', 'Show the design’s band across the top of Home, behind the tiles and the game’s art.'), get: designBannerOn, set: (v) => setSetting('designBanner', v) },
-                ]),
-            {
-              type: 'choice',
-              key: 'background',
-              label: 'Theme Background',
-              options: [
-                { value: 'animated', label: 'Animated' },
-                { value: 'static', label: 'Static' },
-                { value: 'off', label: 'Black' },
-              ],
-            },
-            // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
-            ...(exploreBackgroundList().length
-              ? [
-                  {
-                    type: 'choice',
-                    key: 'exploreBackground',
-                    label: 'Explore Background',
-                    options: [{ value: '', label: 'Theme Background' }, ...exploreBackgroundList().map((b) => ({ value: b.id, label: b.label }))],
-                    desc: 'Shown behind Explore on Home, as on the PS5.',
-                  },
-                ]
-              : []),
-            {
-              type: 'choice',
-              key: 'tileStyle',
-              label: 'Tile Artwork',
-              options: [
-                { value: 'auto', label: 'Automatic' },
-                { value: 'hero', label: 'Hero + Logo' },
-                { value: 'capsule', label: 'Box Art' },
-                { value: 'banner', label: 'Banner' },
-                { value: 'grid', label: 'SteamGridDB Square' },
-              ],
-            },
-            {
-              type: 'choice',
-              key: 'artSource',
-              label: 'Preferred Source',
-              options: [
-                { value: 'steam', label: 'Steam' },
-                { value: 'sgdb', label: 'SteamGridDB' },
-              ],
-            },
+          ],
+        },
+        {
+          label: 'Interface',
+          items: () => [
             {
               type: 'choice',
               key: 'font',
@@ -1533,34 +1573,33 @@ export function buildSchema(router) {
               label: 'Interface Size',
               options: [80, 90, 100, 110, 125].map((n) => ({ value: n, label: `${n}%` })),
             },
-            onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.'),
+            onOff('reduceMotion', 'Reduce Motion'),          ],
+        },
+      ],
+    },
+    {
+      id: 'games',
+      label: 'Games',
+      icon: 'gamepad',
+      desc: 'Launching, the quick menu over games and performance',
+      sections: [
+        {
+          label: 'Game Launch',
+          items: () => [
             {
               type: 'choice',
-              key: 'clockPosition',
-              label: 'Clock Position',
-              icon: 'clock',
+              key: 'onLaunch',
+              label: 'When a Game Starts',
               options: [
-                { value: 'after', label: 'After the Buttons' },
-                { value: 'before', label: 'Before the Buttons' },
+                { value: 'minimize', label: 'Minimize Launcher' },
+                { value: 'stay', label: 'Keep Launcher Open' },
+                { value: 'close', label: 'Close Launcher' },
               ],
             },
-            onOff('showDate', 'Show Date', 'Show the date beside the clock at the top, like “Mon, Dec 14”.'),
-            onOff('exploreNews', 'What’s New Card', 'The What’s New card in Explore, with a featured game from the launcher’s own Steam Store.'),
-            onOff('exploreGameNews', 'Game News Card', 'The Game News card in Explore: real news about games in general, including ones you do not own. L1 / R1 walks through it.'),
-            onOff('gameTrailers', 'Game Trailers', 'A Watch Video button on a game’s page. The trailer only loads and plays when you press it.'),
-            onOff('exploreMostPlayed', 'Most Played Card', 'The big Most Played card in Explore, with L1 / R1 to walk through your games by play time.'),
-            onOff('explorePc', 'This PC Card', 'The This PC card in Explore, with your processor, graphics card, memory and system.'),
-            onOff('exploreAutoCards', 'Cards Pass by Themselves', 'What’s New, Game News and Most Played advance on their own in Explore. They only move while Explore is in front with no game running, and L1 / R1 holds a card still for a while.'),
-            onOff('reduceMotion', 'Reduce Motion'),
-          ],
-        },
-        {
-          label: 'Startup',
-          items: () => [
-            onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
-            onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
-            onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
-            { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
+            onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
+            onOff('closeUnusedStoresOnLaunch', 'Close Unused Stores When a Game Starts', 'After a game starts, close the other store apps to free memory and processor. The game’s own store stays open. Known Steam and Epic downloads are protected; downloads inside Ubisoft Connect or the EA App cannot be detected, so leave this off while they are downloading. Local shortcuts keep Steam and the EA App open, because a shortcut may depend on them.'),
+            onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
+            { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
           ],
         },
         {
@@ -1596,23 +1635,36 @@ export function buildSchema(router) {
             ] : []),
           ],
         },
+      ],
+    },
+    {
+      id: 'system',
+      label: 'System',
+      icon: 'fSystem',
+      desc: 'Software, language, startup and debug',
+      sections: [
+        { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
         {
-          label: 'Game Launch',
+          label: 'Language',
           items: () => [
             {
               type: 'choice',
-              key: 'onLaunch',
-              label: 'When a Game Starts',
-              options: [
-                { value: 'minimize', label: 'Minimize Launcher' },
-                { value: 'stay', label: 'Keep Launcher Open' },
-                { value: 'close', label: 'Close Launcher' },
-              ],
+              key: 'language',
+              label: 'Language',
+              icon: 'globe',
+              options: LANGUAGES,
+              desc: 'The interface reloads in the new language. Game names and descriptions stay as they come from the store.',
             },
-            onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
-            onOff('closeUnusedStoresOnLaunch', 'Close Unused Stores When a Game Starts', 'After a game starts, close the other store apps to free memory and processor. The game’s own store stays open. Known Steam and Epic downloads are protected; downloads inside Ubisoft Connect or the EA App cannot be detected, so leave this off while they are downloading. Local shortcuts keep Steam and the EA App open, because a shortcut may depend on them.'),
-            onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
-            { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
+          ],
+        },
+        {
+          label: 'Startup',
+          items: () => [
+            onOff('startupScreen', 'Startup Screen', 'Start like a PS5 every time: the logo on black, golden particles, “Press the PS button on your controller.”, then the profile select. Pick your profile and Home builds in. Turn it off to open straight on Home. Reduce Motion skips the animation and goes straight to the profile.'),
+            onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
+            onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
+            onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
+            { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
           ],
         },
         {
@@ -1667,6 +1719,7 @@ export function buildSchema(router) {
           label: 'Avatar',
           items: () => [
             onOff('avatar3d', 'Avatar', 'Your avatar stands on Home and the welcome screen, beside your name. Off, it is gone from everywhere and nothing loads. The saved avatar shows even without internet; dressing it in the editor needs a connection.'),
+            onOff('avatarReactions', 'Avatar Reactions', 'He reacts to what happens on the quiet screens with the avatar project’s own animations — celebrating downloads and achievements, looking at the Explore cards, yawning late at night, getting bored or falling asleep when left alone, and now and then performing with a real prop when the PC is online. Off, he just stands there; LT, RT, X and Y still work.'),
             onOff('avatarOnBoot', 'Avatar on Start-Up', 'Show the avatar on the start screens too, while the launcher opens. Off, he only appears on Home, so he does not flash up and vanish on the press-PS screen.'),
             {
               type: 'choice',
@@ -1714,7 +1767,7 @@ export function buildSchema(router) {
               desc: 'Browse this PC and open, move or delete files and folders with the controller.',
               run: () => openFileManager(),
             },
-            { type: 'note', label: 'Deleted items go to the Windows Recycle Bin, so they can be restored. System folders and the launcher’s own files are protected.' },
+            { type: 'note', label: 'Deleting in the file explorer deletes for good — it does not go to the Recycle Bin, and it asks first. System folders and the launcher’s own files are protected.' },
           ],
         },
         {
@@ -1760,12 +1813,11 @@ export function buildSchema(router) {
       ],
     },
   ];
-  // The console's order (its Settings app: Guide & Tips, Accessibility,
-  // Network, Users and Accounts, Family, System, Storage, Sound, Screen and
-  // Video, Accessories, Saved Data and Game/App Settings, Notifications,
-  // Captures and Broadcasts). The launcher's own go where they fit: Bluetooth
-  // with Accessories, Library and Home Screen in the games' place, About last.
-  const order = ['guide', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures', 'about'];
+  // Grouped by purpose: who you are, your games and Home, how it looks,
+  // how games run, then the PC itself (sound, screen, accessories with
+  // Bluetooth inside), captures and notifications, storage, system last
+  // but About. Every option kept its key; only its place moved.
+  const order = ['guide', 'users', 'library', 'home', 'appearance', 'games', 'sound', 'screen', 'accessories', 'captures', 'notifications', 'storage', 'system', 'about'];
   return order.map((id) => cats.find((c) => c.id === id)).filter(Boolean);
 }
 
