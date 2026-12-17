@@ -1121,6 +1121,36 @@ test('V39: the avatar shows only when on, awake, visible and on Home/welcome', a
   assert.equal(all.celebrate, 'Hooray!');
 });
 
+test('V42: the avatar main animation matches the game in focus', async () => {
+  const { gameThemeFor } = await import('../renderer/js/ui/sonaclips.js');
+  // FC is football, with the ball prop online and kick offline.
+  assert.equal(gameThemeFor('EA SPORTS FC 26').id, 'football');
+  assert.equal(gameThemeFor('EA SPORTS FC 26').clip, 'kick');
+  assert.equal(gameThemeFor('EA SPORTS FC 26').prop.name, 'Spain Soccer Ball');
+  assert.equal(gameThemeFor('Forza Horizon 5').clip, 'drive');
+  assert.equal(gameThemeFor('STAR WARS Jedi: Survivor').prop.name, 'Luke Skywalker Blue Lightsaber');
+  assert.equal(gameThemeFor('Mortal Kombat 1').clip, 'punch');
+  assert.equal(gameThemeFor('Resident Evil 4').clip, 'crawl');
+  assert.equal(gameThemeFor('Some Quiet Indie'), null);
+  assert.equal(gameThemeFor(''), null);
+  assert.equal(gameThemeFor(null), null);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.42.0'), /Animações sozinhas, combinando com o jogo/);
+  assert.match(releaseNotes('2.42.0'), /Bordas grandes, nada corta/);
+  assert.match(releaseNotes('2.42.0'), /Editor abre direto na prévia/);
+  assert.match(releaseNotes('2.42.0'), /O jogo congela atrás do menu rápido/);
+  // Freeze on the quick menu: on by default, in Settings › Games, and
+  // the backend road skips the network check only for the menu.
+  const { readFile } = await import('node:fs/promises');
+  const defaults = JSON.parse(await readFile(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
+  assert.equal(defaults.freezeGameOnQuickMenu, true);
+  const gamesRs = await readFile(new URL('../src-tauri/src/games.rs', import.meta.url), 'utf8');
+  assert.match(gamesRs, /freezeGameOnQuickMenu/);
+  assert.match(gamesRs, /freeze_menu = menu_open/);
+  const schema = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
+  assert.match(schema, /freezeGameOnQuickMenu', 'Freeze the Game When the Quick Menu Opens'/);
+});
+
 test('V39: running apps stand in the quick menu, outside the saved order', async () => {
   const { runningAppEntries } = await import('../renderer/js/views/quickmenu.js');
   const games = [{ id: 'ds4', name: 'DS4Windows' }, { id: 'msi', name: 'MSI Afterburner' }, { id: 'g', name: 'Game' }];
@@ -1271,11 +1301,13 @@ test('V41: spin preview back, no halo light, one editor step per press, head nev
   assert.match(offline, /0xdfe7f4/);
   assert.match(offline, /sonaLum/);
   // Back near the V39 spot Edley liked, a touch higher so the name and
-  // hint pills clear the hub information below; the drawing box is wide
-  // enough for open arms, and the camera fits the arm span too, so no
-  // gesture cuts his hands at an invisible wall.
-  assert.match(css, /\.sona-host \{[^}]*top: 36rem/);
-  assert.match(css, /\.sona-host \{[^}]*width: 38rem/);
+  // hint pills clear the hub information below. V42: the drawing box
+  // borders are big on every side (64x60rem, same centre and bottom)
+  // and the camera fits the whole box, so a big animation — a
+  // lightsaber swung wide — never cuts at an invisible edge.
+  assert.match(css, /\.sona-host \{[^}]*top: 19rem/);
+  assert.match(css, /\.sona-host \{[^}]*width: 64rem/);
+  assert.match(css, /\.sona-host \{[^}]*height: 60rem/);
   assert.match(offline, /fitW/);
 });
 

@@ -22,9 +22,10 @@
 // exports the look being dressed as a GLB (cached per look) and stands
 // that model in the same spot, turned a step per press. Dressing a new
 // piece while it is up re-exports in the background and swaps him in at
-// the same angle; Options hands the spot back to the live figure. The
-// first turn of a look therefore waits on one export — every later
-// press of that same look is instant.
+// the same angle; Options hands the spot back to the live figure.
+// V42 (Edley's ask): the editor opens straight on that big preview —
+// the saved model stands up at once, no fixed live figure behind it —
+// and the live frame only shows when Options asks for it.
 
 import { state, setSetting, pushNotification } from '../state.js';
 import { h } from '../util.js';
@@ -196,7 +197,7 @@ export function openAvatarEditor() {
   const stage = h('div', { class: 'sona-frame' });
   // The turning model stands exactly where the live figure stands.
   const spinEl = h('div', {
-    style: { position: 'absolute', inset: '4rem 2rem 7rem', display: 'none' },
+    style: { position: 'absolute', inset: '2rem 0 5rem', display: 'none' },
     onclick: () => spinOffline && spinOffline.interact(),
   });
   const spinBadge = h('div', {
@@ -862,7 +863,7 @@ export function openAvatarEditor() {
     const off = new OfflineAvatar(spinEl);
     spinOffline = off;
     spinEl.style.display = '';
-    const ok = await off.show(url).catch(() => false);
+    const ok = await off.show(url, { fit: 'editor' }).catch(() => false);
     if (closed || spinOffline !== off) return false;
     if (!spinWanted) {
       spinEl.style.display = 'none';
@@ -872,6 +873,9 @@ export function openAvatarEditor() {
     if (!ok) throw new Error('model would not load');
     spinSig = sig;
     off.rotate(spinDeg);
+    // No fixed figure behind the preview (V42): the live frame hides
+    // while the preview stands; Options brings it back (hideSpin).
+    stage.style.visibility = 'hidden';
     spinBadgeText(t('Spin preview · Options for the live avatar'));
     return true;
   }
@@ -912,6 +916,7 @@ export function openAvatarEditor() {
         if (!closed && spinWanted) {
           spinWanted = false;
           spinEl.style.display = 'none';
+          stage.style.visibility = '';
           spinBadgeText('');
           msgEl.textContent = t('The spin preview needs the internet. Check the connection and try again.');
           sfx.error();
@@ -950,6 +955,7 @@ export function openAvatarEditor() {
     spinWanted = false;
     clearTimeout(spinTimer);
     spinEl.style.display = 'none';
+    stage.style.visibility = '';
     spinBadgeText('');
     sfx.back();
   }
@@ -1171,6 +1177,17 @@ export function openAvatarEditor() {
       await frame.call('drag', { value: true }).catch(() => frame.call('drag', { drag: true }).catch(() => {}));
       await refreshFigure(await frame.call('worn'));
       msgEl.textContent = '';
+      // Open straight on the big preview (V42): the saved model of
+      // this exact look stands up at once from the cache seed, and
+      // dressing re-exports behind it. No saved model yet: the first
+      // export is the wait, said on the badge, live figure hidden
+      // only once the preview actually stands.
+      spinWanted = true;
+      const saved = state.settings;
+      if (manifest && saved.avatarModel && saved.avatarModelFor === manifest) {
+        spinCache.set(lookSig(), window.appUrl ? window.appUrl(saved.avatarModel) : saved.avatarModel);
+      }
+      ensureSpin();
       await pickSection(section);
     } catch {
       if (!closed) msgEl.textContent = t('The avatar editor needs the internet. Check the connection and try again.');

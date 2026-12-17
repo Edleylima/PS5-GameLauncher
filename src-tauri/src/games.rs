@@ -452,8 +452,22 @@ pub async fn update_pause(app: &AppHandle) {
         let menu_open = overlay::visible(app) && overlay::mode(app) != "capture";
         let closing = *l.games.closing_pid.lock().unwrap();
         let paused = *l.games.paused_pid.lock().unwrap();
-        if (setting(app, "pauseGames") != false || real_pad) && settled && closing != Some(r.pid) && !l.monitor.has_anti_cheat(id) && (menu_open || launcher_front) {
-            let mode = if real_pad { "always".to_string() } else { g.as_ref().and_then(|g| g["pauseMode"].as_str()).filter(|m| !m.is_empty()).unwrap_or("auto").to_string() };
+        // Freeze on the quick menu (V42, Edley's ask, on by default):
+        // opening the menu suspends the game process itself, so it
+        // stops behind the menu instead of running on — God of War
+        // kept going because the automatic pause lets a game with a
+        // network connection run. This road skips that connection
+        // check for the menu only; the home screen keeps the old
+        // rules. Anti-cheat games are still never touched, a per-game
+        // "Never" still wins, and Apps never reach here (current()
+        // is games only). Closing the menu, going back to the game
+        // or closing the game all resume it (update_pause below,
+        // continue_game, close/force_close, quit, and the helper if
+        // the launcher ever goes away), so it is never left frozen.
+        let pause_mode = g.as_ref().and_then(|g| g["pauseMode"].as_str()).filter(|m| !m.is_empty()).unwrap_or("auto");
+        let freeze_menu = menu_open && setting(app, "freezeGameOnQuickMenu") != false && pause_mode != "never";
+        if settled && closing != Some(r.pid) && !l.monitor.has_anti_cheat(id) && (freeze_menu || ((setting(app, "pauseGames") != false || real_pad) && (menu_open || launcher_front))) {
+            let mode = if real_pad || freeze_menu { "always".to_string() } else { pause_mode.to_string() };
             if mode == "always" {
                 want = Some(r.pid);
             } else if mode == "auto" {

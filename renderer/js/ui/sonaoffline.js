@@ -44,7 +44,7 @@ export class OfflineAvatar {
     this.turn = 0;
   }
 
-  async show(url, { wave = false, stockUrl = null } = {}) {
+  async show(url, { wave = false, stockUrl = null, fit = 'wide' } = {}) {
     const { THREE, GLTFLoader } = await loadThree();
     if (this.destroyed) return false;
     const gltf = await new GLTFLoader().loadAsync(url);
@@ -156,20 +156,30 @@ export class OfflineAvatar {
     // point sits a touch high, so raised arms and a sword stay in frame;
     // the jumping gestures get a camera step-back on top (playClip).
     const tan = Math.tan((fov * Math.PI) / 360);
-    const fitH = ((size.y / 2) / tan) * 1.16;
-    // 0.58, not more: in the taller V41 box the width fit is the one
-    // that sets his size, and a wider fit shrank him on screen. Arms
-    // open reach ~0.55 of his height each way; this keeps the hands
-    // (and a held prop) inside with his old size restored.
-    const fitW = (size.y * 0.58) / (tan * (w / h));
+    // V42: the drawing box grew a lot on every side (avatar.css) and
+    // the camera fits that whole box, so a big animation — a lightsaber
+    // swung wide, a kick, a jump — has real room and nothing cuts at
+    // an invisible edge (Edley's ask: "faz grande as bordas"). He keeps
+    // his old size on screen because the box grew with the fit: the
+    // wide fit shows ~0.98 of his height to each side and ~0.83 of his
+    // height above his head. The editor's preview is big and closer,
+    // with the same generous sides.
+    const FITS = { wide: { h: 1.83, w: 0.98, look: 0.74 }, editor: { h: 1.38, w: 0.8, look: 0.52 } };
+    const F = FITS[fit] || FITS.wide;
+    const fitH = ((size.y / 2) / tan) * F.h;
+    const fitW = (size.y * F.w) / (tan * (w / h));
     this.sizeY = size.y;
     this.camDist = Math.max(fitH, fitW);
-    this.camY = size.y * 0.54;
+    // The wide box looks a touch high, so his feet stay down near his
+    // name pill (where they stood in V41) and the extra room is above
+    // and beside him, where a big animation needs it.
+    this.lookY = size.y * F.look;
+    this.camY = size.y * (F.look + 0.02);
     this.zoom = 1;
     this.zoomTarget = 1;
     this.baseZoom = 1;
     this.camera.position.set(0, this.camY, this.camDist);
-    this.camera.lookAt(0, size.y * 0.52, 0);
+    this.camera.lookAt(0, this.lookY, 0);
     this.elapsed = 0;
     this.THREE = THREE;
     this.mixer = new THREE.AnimationMixer(this.model);
@@ -183,13 +193,20 @@ export class OfflineAvatar {
     if (this.idleAction) this.idleAction.play();
     this.funIdx = 0;
     this.playing = null;
-    // One gesture at a time; when it ends the idle takes over again.
+    this.queuedClip = null; // asked for mid-gesture: plays after, never over
+    // One gesture at a time, and it always runs to its end (V42: a new
+    // ask used to cut the animation in the middle — Edley's report).
+    // When it ends, the queued gesture takes over, else the idle.
     this.mixer.addEventListener('finished', (e) => {
       if (this.playing && e.action === this.playing) {
         this.playing.fadeOut(0.3);
         this.playing = null;
         this.zoomTarget = this.baseZoom;
-        if (this.idleAction) this.idleAction.reset().fadeIn(0.3).play();
+        const next = this.queuedClip;
+        this.queuedClip = null;
+        if (next && !this.destroyed) {
+          setTimeout(() => !this.destroyed && this.playClip(next), 280);
+        } else if (this.idleAction) this.idleAction.reset().fadeIn(0.3).play();
       }
     });
     if (wave) this.wave();
@@ -225,7 +242,7 @@ export class OfflineAvatar {
       if (Math.abs(this.zoom - this.zoomTarget) > 0.001) {
         this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 5);
         this.camera.position.set(0, this.camY + (this.zoom - 1) * this.sizeY * 0.35, this.camDist * this.zoom);
-        this.camera.lookAt(0, this.sizeY * 0.52 + (this.zoom - 1) * this.sizeY * 0.3, 0);
+        this.camera.lookAt(0, this.lookY + (this.zoom - 1) * this.sizeY * 0.3, 0);
       }
       this.renderer.render(this.scene, this.camera);
     };
@@ -268,12 +285,18 @@ export class OfflineAvatar {
     return true;
   }
 
-  /** Play one gesture clip over the idle; a new one replaces the old. */
+  /**
+   * Play one gesture clip over the idle. A gesture already playing is
+   * never cut: the new one queues and starts when it ends (V42).
+   */
   playClip(name) {
     if (!this.mixer || !name || this.destroyed) return false;
     const clip = this.byName(name);
     if (!clip) return false;
-    if (this.playing) this.playing.fadeOut(0.15);
+    if (this.playing) {
+      this.queuedClip = name;
+      return true;
+    }
     // The idle must step aside, or its full weight drowns the gesture.
     if (this.idleAction) this.idleAction.fadeOut(0.2);
     const action = this.mixer.clipAction(clip);
@@ -284,7 +307,9 @@ export class OfflineAvatar {
     this.playing = action;
     // He leaves the ground in these: step the camera back before the
     // peak, or the top of the box takes his head off (Edley's report).
-    if (JUMPY_CLIPS.has(name)) this.zoomTarget = Math.max(this.baseZoom, 1.42);
+    // V42's big borders already hold a jump; only a small step back
+    // now, so he does not shrink away mid-gesture.
+    if (JUMPY_CLIPS.has(name)) this.zoomTarget = Math.max(this.baseZoom, 1.16);
     return true;
   }
 
@@ -296,9 +321,10 @@ export class OfflineAvatar {
     return this.playClip(have[Math.floor(Math.random() * have.length)]);
   }
 
-  /** One named gesture if the model carries it and nothing is playing. */
+  /** One named gesture if the model carries it; queues behind a
+   *  gesture already playing instead of cutting it (V42). */
   gesture(name) {
-    if (!this.mixer || this.playing || this.destroyed) return false;
+    if (!this.mixer || this.destroyed) return false;
     return this.playClip(resolveClip(name, this.animNames, this.body) || name);
   }
 
@@ -332,6 +358,7 @@ export class OfflineAvatar {
 
   destroy() {
     this.destroyed = true;
+    this.queuedClip = null;
     cancelAnimationFrame(this.raf);
     if (this.renderer) {
       this.renderer.dispose();

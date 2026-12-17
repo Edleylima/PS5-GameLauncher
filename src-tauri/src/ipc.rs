@@ -204,7 +204,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             if has("overlayHotkey") {
                 controller::apply_hotkey(&app);
             }
-            if has("pauseGames") {
+            if has("pauseGames") || has("freezeGameOnQuickMenu") {
                 games::schedule_pause(&app);
             }
             if patch.as_object().is_some_and(|p| p.keys().any(|k| k.starts_with("performance"))) {

@@ -14,21 +14,29 @@
    reaches 1.5rem past the right edge): at 25rem the drawing box was
    narrower than his arm span and gestures cut his hands off at an
    invisible wall. The extra width is transparent; only the figure,
-   name and hint show. */
+   name and hint show.
+   V42 makes the borders big, as Edley asked ("faz grande as bordas
+   da animação"): the drawing box is now 64x60rem with the same centre
+   and the same bottom (feet ~79rem), and the camera in sonaoffline.js
+   fits the whole box — a lightsaber swung wide, a kick or a jump has
+   room on every side and nothing cuts, while he keeps his size. */
 
 .sona-host {
   position: absolute;
-  right: -1.5rem;
-  top: 36rem;
-  width: 38rem;
-  height: 43rem;
+  right: -14.5rem;
+  top: 19rem;
+  width: 64rem;
+  height: 60rem;
   pointer-events: none;
   z-index: 3;
   visibility: hidden;
   opacity: 0;
   transition: opacity 0.45s ease;
 }
-.sona-host.on { visibility: visible; opacity: 1; pointer-events: auto; cursor: pointer; }
+/* The big transparent box must not swallow clicks meant for the cards
+   behind it: only his name and hint pills take a click (a poke). */
+.sona-host.on { visibility: visible; opacity: 1; }
+.sona-host.on .sona-name, .sona-host.on .sona-hint { pointer-events: auto; cursor: pointer; }
 /* Never on the dark start screens: Home is drawn behind the boot stage
    from the first moment, and .on above would win over the stage's
    hidden views and stand him on the logo / press-PS screen (V41). The
@@ -80,14 +88,13 @@ body.asleep .sona-host { display: none; }
 /* Welcome screen: clear of the title (ends ~23rem), the profile row
    (centre) and Select (bottom right). */
 .welcome .sona-host {
-  /* Same wide drawing box as Home (centre kept), so a wave on the
-     welcome screen does not cut his hand either; stretched upward the
-     same way (same bottom), so a jump keeps his head here too. */
-  right: -2rem;
-  top: 24rem;
+  /* Same big borders as Home (centre and bottom kept), so a wave or a
+     jump on the welcome screen does not cut either (V42). */
+  right: -15rem;
+  top: 6rem;
   bottom: auto;
-  width: 42rem;
-  height: 48rem;
+  width: 68rem;
+  height: 66rem;
 }
 
 /* Editor */
@@ -107,7 +114,9 @@ body.asleep .sona-host { display: none; }
   position: relative;
   min-width: 0;
 }
-.sona-ed-stage .sona-frame { position: absolute; inset: 4rem 2rem 7rem; }
+/* The preview stands big in the whole stage (V42: the editor opens
+   straight on it, no fixed figure behind). */
+.sona-ed-stage .sona-frame { position: absolute; inset: 2rem 0 5rem; }
 .sona-ed-title {
   position: absolute;
   top: 3.2rem;

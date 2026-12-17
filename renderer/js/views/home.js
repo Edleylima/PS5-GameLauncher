@@ -348,7 +348,7 @@ export class HomeView {
     const cur = this.items[this.sel];
     this.hub.setItem(cur, { animate: cur && cur.key !== this.hubKey });
     if (cur) {
-      this.sona.setContext(cur.type);
+      this.sona.setContext(cur.type, cur.game ? cur.game.name : null);
     }
     this.hubKey = cur && cur.key;
     if (this.zone === 'cards' && !this.hub.hasCards()) this.zone = 'actions';
@@ -547,7 +547,7 @@ export class HomeView {
     const cur = this.items[i];
     setThemeFxGame(cur && cur.type === 'game' ? cur.game : null);
     this.hub.setItem(cur);
-    this.sona.setContext(cur.type);
+    this.sona.setContext(cur.type, cur.game ? cur.game.name : null);
     this.hubKey = cur.key;
     this.syncLibrary();
     this.restoreFocusVisual();

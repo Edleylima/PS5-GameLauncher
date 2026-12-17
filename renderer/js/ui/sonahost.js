@@ -13,7 +13,7 @@
 import { state, api, setSetting, on } from '../state.js';
 import { h } from '../util.js';
 import { t } from '../i18n.js';
-import { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK, PROP_ITEMS, editorNameFor, FUN_STOCK } from './sonaclips.js';
+import { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK, PROP_ITEMS, editorNameFor, FUN_STOCK, gameThemeFor } from './sonaclips.js';
 import { SonaFrame, isManifest, avatarShouldShow } from './sona.js';
 import { OfflineAvatar } from './sonaoffline.js';
 
@@ -190,48 +190,95 @@ export class SonaHost {
     else if (this.live) this.live.play(editorNameFor(name)).catch(() => {});
   }
 
-  /** Home tells him which tile is selected (explore/store/epicstore/game…). */
-  setContext(type) {
-    if (this.context === type) return;
+  /**
+   * Home tells him which tile is selected (explore/store/epicstore/
+   * game…) and, on a game, which game — so his main animation is the
+   * game's own (V42: football on FC), by itself, no triangle press.
+   * Landing on a game starts that animation soon after; moving along
+   * the row restarts the short wait, so walking the tiles does not
+   * fire a gesture per tile, and one already playing is never cut.
+   */
+  setContext(type, gameName = null) {
+    const changed = this.context !== type || this.gameName !== gameName;
     this.context = type;
+    this.gameName = gameName;
+    if (!changed) return;
     this.activity();
     this.sync();
+    if (type === 'game' && this.reactionsOn()) this.scheduleIdle(1100);
+  }
+
+  /** The theme of the game in focus, or null. */
+  theme() {
+    return this.context === 'game' ? gameThemeFor(this.gameName) : null;
   }
 
   /**
-   * Standing idle on Home, he does a quiet gesture of his own every so
-   * often — long, irregular gaps, and only while he is actually there:
-   * torn down, deep in the cards, reactions off or a game running all
-   * stop the clock outright.
+   * His animations run by themselves (V42, Edley's ask — before, he
+   * only moved when triangle was pressed, and the idle gaps were so
+   * long it read as manual-only). On a game tile the main animation
+   * is that game's theme (football on FC, driving on a racer, the
+   * lightsaber on Star Wars), online prop when there is a connection
+   * and the saved model's clip when there is not; on Explore and the
+   * stores he looks around and shows off. A gesture already playing
+   * is waited out, never cut. Torn down, deep in the cards, reactions
+   * off or a game running all stop the clock outright — nothing of
+   * this runs while a game is open.
    */
-  scheduleIdle() {
+  scheduleIdle(delay = null) {
     clearTimeout(this.idleTimer);
     this.idleTimer = 0;
     if (this.kind !== 'home' || this.deep || !this.reactionsOn()) return;
     if (!this.offline && !this.live) return;
+    const wait = delay !== null ? delay : this.context === 'game' ? 11000 + Math.random() * 6000 : 20000 + Math.random() * 12000;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = 0;
-      if (this.el.classList.contains('on') && !this.deep && this.reactionsOn()) {
-        // How long Edley has left him alone decides the mood: a quiet
-        // gesture now and then, bored after ~4 minutes, asleep after
-        // ~8 (and he stays asleep, snoring now and then, until any
-        // navigation or command wakes him — see activity()). On
-        // Explore he looks over the cards; in a store he shows off.
-        const alone = Date.now() - this.lastActivity;
-        let pool = IDLE_STOCK;
-        if (alone > 8 * 60000) {
-          pool = SLEEP_STOCK;
-          this.sleeping = true;
-        } else if (alone > 4 * 60000) pool = BORED_STOCK;
-        else if (this.context === 'explore') pool = EXPLORE_STOCK;
-        else if (this.context === 'store' || this.context === 'epicstore') pool = STORE_STOCK;
-        if (this.offline && alone <= 4 * 60000 && this.propPerformance(true)) {
-          // A prop performing now and then, online only (above).
-        } else if (this.offline) this.offline.idleGesture(pool);
-        else if (this.live) this.live.play(editorNameFor(pool[Math.floor(Math.random() * pool.length)])).catch(() => {});
+      if (!this.el.classList.contains('on') || this.deep || !this.reactionsOn()) return;
+      // Mid-gesture or mid-prop: wait for it to finish, then go.
+      if (this.propBusy || (this.offline && this.offline.playing)) {
+        this.scheduleIdle(2200);
+        return;
       }
+      this.autoGesture();
       this.scheduleIdle();
-    }, 45000 + Math.random() * 45000);
+    }, wait);
+  }
+
+  /** One automatic gesture for where he is standing. */
+  autoGesture() {
+    // How long Edley has left him alone decides the mood: bored after
+    // ~4 minutes, asleep after ~8 (snoring now and then until any
+    // navigation or command wakes him — see activity()).
+    const alone = Date.now() - this.lastActivity;
+    if (alone > 4 * 60000) {
+      const pool = alone > 8 * 60000 ? SLEEP_STOCK : BORED_STOCK;
+      if (alone > 8 * 60000) this.sleeping = true;
+      if (this.offline) this.offline.idleGesture(pool);
+      else if (this.live) this.live.play(editorNameFor(pool[Math.floor(Math.random() * pool.length)])).catch(() => {});
+      return;
+    }
+    const theme = this.theme();
+    if (this.context === 'game') {
+      if (theme && theme.prop && this.offline && Date.now() - (this.lastThemedPropAt || 0) > 50000 && this.propPerformance(false, theme.prop)) {
+        this.lastThemedPropAt = Date.now();
+        return;
+      }
+      if (theme) {
+        this.gesture(theme.clip);
+        return;
+      }
+      // A game with no theme of its own: the fun cycle, by itself.
+      if (this.offline) this.offline.interact();
+      else if (this.live) this.live.play(editorNameFor(FUN_STOCK[this.funIdx++ % FUN_STOCK.length])).catch(() => {});
+      return;
+    }
+    let pool = IDLE_STOCK;
+    if (this.context === 'explore') pool = EXPLORE_STOCK;
+    else if (this.context === 'store' || this.context === 'epicstore') pool = STORE_STOCK;
+    if (this.offline && this.propPerformance(true)) {
+      // A prop performing now and then, online only (above).
+    } else if (this.offline) this.offline.idleGesture(pool);
+    else if (this.live) this.live.play(editorNameFor(pool[Math.floor(Math.random() * pool.length)])).catch(() => {});
   }
 
   /**
@@ -372,13 +419,22 @@ export class SonaHost {
   }
 
   playFun() {
-    // Y mixes the two roads Edley asked for: the stock clips from the
-    // saved model (offline), and now and then — only with a connection
-    // — a real carryable prop performing its own animation online.
-    // No connection, or the performance fails: the stock gesture plays
-    // instead, with no error on screen.
+    // Triangle keeps switching by hand (V42): on a game the main
+    // animation is that game's theme — its prop online now and then,
+    // its clip otherwise, alternating with the fun cycle — so FC
+    // never pulls an axe again. Off a game, Y mixes the stock clips
+    // from the saved model (offline) with a real carryable prop
+    // online every fifth press. No connection, or the performance
+    // fails: the stock gesture plays instead, no error on screen.
+    // A gesture already playing finishes first; this one queues.
     this.yPresses = (this.yPresses || 0) + 1;
-    if (this.yPresses % 5 === 0 && this.propPerformance()) return;
+    const theme = this.theme();
+    if (theme && theme.prop && this.yPresses % 3 === 0 && this.propPerformance(false, theme.prop)) return;
+    if (theme && this.yPresses % 2 === 1) {
+      this.gesture(theme.clip);
+      return;
+    }
+    if (!theme && this.yPresses % 5 === 0 && this.propPerformance()) return;
     if (this.offline) this.offline.interact();
     else if (this.live) this.live.play(editorNameFor(FUN_STOCK[this.funIdx++ % FUN_STOCK.length])).catch(() => {});
   }
@@ -394,7 +450,7 @@ export class SonaHost {
    * cannot run (offline, no manifest, already performing, a game
    * running tears the host down anyway).
    */
-  propPerformance(fromIdle = false) {
+  propPerformance(fromIdle = false, wantedItem = null) {
     if (this.propBusy || this.kind !== 'home' || this.deep) return false;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     const manifest = isManifest(state.settings.avatarManifest) ? state.settings.avatarManifest : null;
@@ -403,7 +459,7 @@ export class SonaHost {
     if (fromIdle && now - (this.lastPropAt || 0) < 10 * 60000) return false;
     this.lastPropAt = now;
     this.propBusy = true;
-    const item = PROP_ITEMS[(this.propIdx = ((this.propIdx || 0) + 1) % PROP_ITEMS.length)];
+    const item = wantedItem || PROP_ITEMS[(this.propIdx = ((this.propIdx || 0) + 1) % PROP_ITEMS.length)];
     const wrap = h('div', { class: 'sona-prop-stage' });
     wrap.style.cssText = 'position:absolute;inset:0;opacity:0;transition:opacity .35s ease';
     this.stage.append(wrap);
@@ -418,6 +474,14 @@ export class SonaHost {
       const canvas = this.stage.querySelector('canvas');
       if (canvas) canvas.style.visibility = '';
       this.propBusy = false;
+      // A command pressed mid-performance plays now it has finished,
+      // instead of being lost or cutting it (V42).
+      if (this.pendingPropAction && this.el.classList.contains('on')) {
+        const a = this.pendingPropAction;
+        this.pendingPropAction = null;
+        if (a === 'y') this.playFun();
+        else if (a === 'x') this.wave();
+      } else this.pendingPropAction = null;
     };
     this.propDone = done;
     (async () => {
@@ -427,14 +491,19 @@ export class SonaHost {
         // Already wearing a carryable of his own? That one performs.
         const worn = await frame.call('worn').catch(() => null);
         const own = worn && Array.isArray(worn.worn) && worn.worn.some((w) => w && (w.section === 'carryable' || String(w.id || '').startsWith('00001000-')));
-        if (!own) await frame.call('wear', { id: item.id });
+        // A themed performance wears the game's own prop even when he
+        // already carries something else (V42: no axe on FC); a free
+        // performance lets his own carryable perform.
+        if (!own || wantedItem) await frame.call('wear', { id: item.id });
         if (this.propFrame !== frame) return;
         await frame.play('Prop');
         if (this.propFrame !== frame) return;
         const canvas = this.stage.querySelector('canvas');
         if (canvas) canvas.style.visibility = 'hidden';
         wrap.style.opacity = '1';
-        this.propTimer = setTimeout(done, 7000);
+        // Long enough for the prop's own animation to run to its end
+        // instead of cutting in the middle (V42).
+        this.propTimer = setTimeout(done, 9500);
       } catch {
         // No connection after all, or the service refused: the stock
         // gesture takes the moment, nothing breaks on screen.
@@ -460,7 +529,10 @@ export class SonaHost {
     // Mid prop performance the figure on screen is the live frame:
     // direct commands wait the few seconds out instead of moving the
     // hidden offline figure or navigating behind him.
-    if (this.propBusy && ['l2', 'r2', 'x', 'y'].includes(action)) return true;
+    if (this.propBusy && ['l2', 'r2', 'x', 'y'].includes(action)) {
+      if (action === 'x' || action === 'y') this.pendingPropAction = action;
+      return true;
+    }
     this.activity();
     // Any direct command is Edley playing with him: the turn-back-front
     // count below starts over, so it never fights whoever is spinning.

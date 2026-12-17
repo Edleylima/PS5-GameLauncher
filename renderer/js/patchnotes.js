@@ -4,6 +4,25 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.42.0': {
+    from: '2.41.0',
+    sections: [
+      {
+        id: 'avatar', icon: 'user', title: 'Avatar',
+        items: [
+          ["Animations by Themselves, Matching the Game", "He no longer waits for triangle: his animations run by themselves, and the main one matches the game in focus — football on FC, driving on a racing game, the lightsaber on Star Wars, a punch on a fighting game. With the PC online the game's own prop performs; without internet the saved animation plays, with no error. Triangle still switches by hand, and no animation is cut in the middle any more: each one runs to its end before the next starts. Nothing of it runs while a game is open."],
+          ["Big Borders, Nothing Cut", "His area on Home grew a lot on every side, so a big animation — a lightsaber swung wide, a kick, a jump — has room and nothing cuts at an invisible edge. He stays the same size, in the same spot."],
+          ["Editor Opens on the Preview", "Editing the avatar now opens straight on the big preview, with no fixed figure standing behind it. Dressing updates the preview, L2 and R2 spin him, and Options brings the live avatar back if you want it."],
+        ],
+      },
+      {
+        id: 'games', icon: 'gamepad', title: 'Games',
+        items: [
+          ["The Game Freezes Behind the Quick Menu", "Opening the quick menu now freezes the game itself, so it stops behind the menu instead of running on — God of War kept going before. It unfreezes when you close the menu, go back to the game or close the game, so it is never left frozen. The option lives in Settings › Games › In-Game Overlay, as Freeze the Game When the Quick Menu Opens, and it starts on. Games with anti-cheat are never frozen, Apps are never frozen, and an online game can disconnect while frozen, so turn it off for those."],
+        ],
+      },
+    ],
+  },
   '2.41.0': {
     from: '2.40.0',
     sections: [

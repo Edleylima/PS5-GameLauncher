@@ -222,3 +222,40 @@ export const PROP_ITEMS = [
   { id: '00001000-f5bb-f2b3-c3ee-4e434c4107f4', name: 'Luke Skywalker Blue Lightsaber' },
   { id: '00001000-c6f4-2253-caa5-9f694d5309cf', name: 'Needler Toy Prop' },
 ];
+
+/**
+ * The animation that belongs to the game in focus (V42, Edley's ask:
+ * on FC the main one is football, by itself, no triangle press). Every
+ * clip and prop is still the 360sona project's own — `clip` is a stock
+ * name for the saved model (offline), `prop` a carryable performed
+ * online when the PC has a connection; no connection, the clip plays
+ * and nothing errors. First match wins, so the specific games come
+ * before the broad kinds. Null for a game with no theme: the fun
+ * cycle carries those.
+ */
+const GAME_THEMES = [
+  { id: 'starwars', match: /star wars|jedi|skywalker/, clip: 'punch', prop: 'Luke Skywalker Blue Lightsaber' },
+  { id: 'halo', match: /\bhalo\b/, clip: 'punch', prop: 'Gravity Hammer' },
+  { id: 'football', match: /\bfc ?\d|fifa|efootball|pes \d|pro evolution|soccer|futebol|football manager|champions league/, clip: 'kick', prop: 'Spain Soccer Ball' },
+  { id: 'racing', match: /forza|gran turismo|\bf1 ?\d|formula|need for speed|nfs|dirt|wrc|assetto|racing|corrida|rocket league|mario kart|the crew|grid|project cars|beamng|euro truck|american truck/, clip: 'drive', prop: null },
+  { id: 'baseball', match: /mlb|baseball|beisebol/, clip: 'baseball_swing', prop: null },
+  { id: 'basketball', match: /nba|basketball|basquete/, clip: 'jump', prop: null },
+  { id: 'tennisgolf', match: /tennis|tenis|golf|golfe|pga/, clip: 'baseball_swing', prop: null },
+  { id: 'skate', match: /skate|tony hawk|skater/, clip: 'jump', prop: null },
+  { id: 'swim', match: /swim|natacao|surf/, clip: 'swim', prop: null },
+  { id: 'horror', match: /resident evil|silent hill|outlast|amnesia|dead space|alien|horror|terror|five nights|fnaf|phasmophobia/, clip: 'crawl', prop: null },
+  { id: 'fighting', match: /mortal kombat|street fighter|tekken|dragon ball|naruto|smash|fight|boxe|boxing|ufc|wwe/, clip: 'punch', prop: null },
+  { id: 'shooter', match: /call of duty|battlefield|counter|valorant|fortnite|apex|doom|wolfenstein|halo|destiny|overwatch|pubg|warzone|rainbow six|gta|grand theft|red dead|mafia|cyberpunk|fallout|far cry|assassin|god of war|elden|dark souls|witcher|skyrim|zelda|mario|sonic|minecraft|roblox|lego/, clip: 'punch', prop: null },
+];
+
+/** The theme for a game name, or null. Accents and case do not matter. */
+export function gameThemeFor(name) {
+  const n = String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+  if (!n) return null;
+  const hit = GAME_THEMES.find((th) => th.match.test(n));
+  if (!hit) return null;
+  return { id: hit.id, clip: hit.clip, prop: hit.prop ? PROP_ITEMS.find((p) => p.name === hit.prop) || null : null };
+}

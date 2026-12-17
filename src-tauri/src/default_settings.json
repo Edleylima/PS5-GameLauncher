@@ -47,6 +47,7 @@
   "overlay": true,
   "overlayHotkey": true,
   "pauseGames": true,
+  "freezeGameOnQuickMenu": true,
   "qmHidden": [],
   "qmOrder": [],
   "restoreOnExit": true,

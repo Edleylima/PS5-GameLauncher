@@ -1610,6 +1610,7 @@ export function buildSchema(router) {
             { type: 'info', label: 'Emergency Return to the Launcher', value: 'Hold L1 + R1 + Options for 2 seconds', desc: 'For a game where neither the quick menu nor the Xbox windows show: hold L1, R1 and Options together for two seconds and the launcher comes back to the front. The game is not closed.' },
             { type: 'info', label: 'Emergency Force-Close', value: 'Hold L1 + R1 + Share for 3 seconds', desc: 'If even that does not take the screen back: hold L1, R1 and Share together for three seconds and the game is closed by force and the launcher comes back to the front. Unsaved progress is lost. Apps like DS4Windows and MSI Afterburner are never closed.' },
             onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
+            onOff('freezeGameOnQuickMenu', 'Freeze the Game When the Quick Menu Opens', 'Opening the quick menu freezes the game itself, so it stops behind the menu instead of running on, and it unfreezes when you close the menu, go back to the game or close the game — it is never left frozen. Games with anti-cheat are never frozen, and a game set to Never in its Options › Pause in Menus stays as you set it. An online game can disconnect while frozen; turn this off for those. Apps are never frozen.'),
             {
               type: 'toggle',
               label: 'Block Controller in Games While Menus Are Open',
@@ -1719,7 +1720,7 @@ export function buildSchema(router) {
           label: 'Avatar',
           items: () => [
             onOff('avatar3d', 'Avatar', 'Your avatar stands on Home and the welcome screen, beside your name. Off, it is gone from everywhere and nothing loads. The saved avatar shows even without internet; dressing it in the editor needs a connection.'),
-            onOff('avatarReactions', 'Avatar Reactions', 'He reacts to what happens on the quiet screens with the avatar project’s own animations — celebrating downloads and achievements, looking at the Explore cards, yawning late at night, getting bored or falling asleep when left alone, and now and then performing with a real prop when the PC is online. Off, he just stands there; LT, RT, X and Y still work.'),
+            onOff('avatarReactions', 'Avatar Reactions', 'His animations run by themselves with the avatar project’s own clips: on a game the main one matches it — football on FC, driving on a racing game, the lightsaber on Star Wars — with the game’s prop online and the saved animation offline. He also celebrates downloads and achievements, looks at the Explore cards, and gets bored or falls asleep when left alone. Off, he just stands there; LT, RT, X and triangle still work.'),
             onOff('avatarOnBoot', 'Avatar on Start-Up', 'Show the avatar on the start screens too, while the launcher opens. Off, he only appears on Home, so he does not flash up and vanish on the press-PS screen.'),
             {
               type: 'choice',
