@@ -50,6 +50,29 @@ jobs:
         run: node --test tests/renderer.test.mjs
       - if: steps.gate.outputs.proceed != 'false'
         run: choco install nsis -y --no-progress
+      - name: Download the 360sona exporter (avatar action clips)
+        if: steps.gate.outputs.proceed != 'false'
+        env:
+          SONA_APP_ID: ${{ secrets.SONA_APP_ID }}
+          SONA_APP_KEY: ${{ secrets.SONA_APP_KEY }}
+        run: |
+          if (-not $env:SONA_APP_ID -or -not $env:SONA_APP_KEY) {
+            throw "Faltam os segredos SONA_APP_ID e SONA_APP_KEY no repositorio (Settings > Secrets and variables > Actions). Sem eles o exportador do avatar nao entra na V41."
+          }
+          $url = "https://360sona.com/sona/v1/apps/$env:SONA_APP_ID/sdk?platform=windows-x64&catalogue=1"
+          Invoke-WebRequest -Uri $url -Headers @{ Authorization = "Bearer $env:SONA_APP_KEY" } -OutFile sona-sdk.zip
+          Expand-Archive sona-sdk.zip -DestinationPath sona-sdk-full -Force
+          $src = Get-ChildItem sona-sdk-full -Recurse -Filter sona-licence.json | Select-Object -First 1 | % DirectoryName
+          if (-not $src) { throw "sona-licence.json nao veio no download do SDK" }
+          foreach ($f in @("bin/sona.exe","bin/sona.dll","sona-licence.json","data/sona-catalogue.bin","LICENSE.txt")) {
+            $from = Join-Path $src $f
+            if (-not (Test-Path $from)) { throw "Arquivo do exportador faltando no SDK: $f" }
+            $to = Join-Path "sona-sdk" $f
+            New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+            Copy-Item $from $to -Force
+          }
+          Remove-Item sona-sdk.zip, sona-sdk-full -Recurse -Force
+          Write-Host "Exportador do avatar pronto em sona-sdk/"
       - if: steps.gate.outputs.proceed != 'false'
         run: npm run dist:rust
       - name: Publish release
@@ -75,7 +98,3 @@ jobs:
         with:
           name: ps5-game-launcher-custom-windows
           if-no-files-found: error
-          path: |
-            dist/rust/*.zip
-            dist/rust/*Setup*.exe
-            dist/rust/latest.yml
