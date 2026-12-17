@@ -1,6 +1,6 @@
 // Declarative settings tree: categories → sections → items.
 
-import { api, state, refreshInfo, pushNotification, setSetting, isInstalled } from '../state.js';
+import { api, state, refreshInfo, pushNotification, setSetting, isInstalled, suggestedGameFolders } from '../state.js';
 import { fmtBytes, escapeHtml, displayVersion } from '../util.js';
 import { confirmDialog, optionsMenu, infoDialog } from '../ui/dialogs.js';
 import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
@@ -22,7 +22,7 @@ import { connectedPads } from '../input.js';
 import { refreshDualsense, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
 import { chooseCustomBackground, customBackgroundLabel } from '../ui/themebackground.js';
 import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
-import { browseFiles, addGameFolder, addGameFiles, showFolder } from '../ui/filebrowser.js';
+import { browseFiles, addGameFolder, addGameFiles, showFolder, openFileManager } from '../ui/filebrowser.js';
 import { loadEmulators, emulatorItems } from './emulators.js';
 import { loadEncoders, encoderItems } from './captureEncoders.js';
 import { clearAchievementsCache } from '../ui/achievements.js';
@@ -57,6 +57,20 @@ import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfri
 import { t } from '../i18n.js';
 
 const onOff = (key, label, desc) => ({ type: 'toggle', key, label, desc });
+
+// Library › Game Folders: whether the suggested folders (D:\Jogos, C:\Jogos)
+// exist on this PC, checked when the section opens — never in the background.
+let suggestedFoldersExist = {};
+async function loadSuggestedFolders() {
+  const next = {};
+  await Promise.all(
+    suggestedGameFolders(state.settings.folders).map(async (p) => {
+      next[p] = (await api.fsKind(p).catch(() => null)) === 'dir';
+    })
+  );
+  suggestedFoldersExist = next;
+  emit('settings', 'gameFolders');
+}
 
 
 let gpuMenuBusy = false;
@@ -958,8 +972,9 @@ export function buildSchema(router) {
       sections: [
         {
           label: 'Game Folders',
+          onEnter: () => loadSuggestedFolders(),
           items: () => [
-            { type: 'header', label: 'Folders with game shortcuts' },
+            { type: 'header', label: 'Folders searched for games' },
             ...(state.settings.folders || []).map((f) => ({
               type: 'action',
               label: f.split(/[\\/]/).filter(Boolean).pop() || f,
@@ -977,7 +992,7 @@ export function buildSchema(router) {
                       icon: 'trash',
                       danger: true,
                       run: async () => {
-                        if (await confirmDialog({ title: 'Remove this folder?', message: t('Games found in\n{folder}\nwill be removed from the library.', { folder: f }), confirmLabel: 'Remove', danger: true })) {
+                        if (await confirmDialog({ title: 'Remove this folder?', message: t('Games found in\n{folder}\nwill be removed from the library. No files will be deleted.', { folder: f }), confirmLabel: 'Remove', danger: true })) {
                           await api.removeFolder(f);
                         }
                       },
@@ -987,14 +1002,51 @@ export function buildSchema(router) {
               },
             })),
             (state.settings.folders || []).length ? null : { type: 'info', label: 'No folders added yet', value: '' },
+            ...(suggestedGameFolders(state.settings.folders).length
+              ? [
+                  { type: 'header', label: 'Suggested folders' },
+                  ...suggestedGameFolders(state.settings.folders).map((p) => ({
+                    type: 'action',
+                    label: t('Add {folder}', { folder: p }),
+                    value: p,
+                    valueClass: 'path',
+                    icon: 'folderPlus',
+                    desc:
+                      suggestedFoldersExist[p] === false
+                        ? 'This folder doesn’t exist on this PC yet.'
+                        : suggestedFoldersExist[p]
+                          ? 'Found on this PC. Its games join the library right away.'
+                          : undefined,
+                    run: async () => {
+                      if ((await api.fsKind(p).catch(() => null)) !== 'dir') {
+                        suggestedFoldersExist = { ...suggestedFoldersExist, [p]: false };
+                        emit('settings', 'gameFolders');
+                        await infoDialog({
+                          title: 'Folder not found',
+                          html: escapeHtml(t('{folder} doesn’t exist on this PC yet. Create it first, or add another folder.', { folder: p })),
+                        });
+                        return;
+                      }
+                      await api.addFolder(p);
+                    },
+                  })),
+                ]
+              : []),
             {
               type: 'action',
               label: 'Add Folder…',
               icon: 'folderPlus',
               run: () => addGameFolder(),
-              desc: 'Shortcuts (.lnk, .url), executables and sub-folders with installed games are detected. You can also drag and drop shortcuts onto the launcher.',
+              desc: 'Each sub-folder is one game: its main .exe (or a .bat/.cmd launcher) is detected, and installers are ignored. Shortcuts (.lnk, .url) and programs in the folder itself are detected too.',
             },
             { type: 'action', label: 'Add Games from Files…', icon: 'file', run: () => addGameFiles() },
+            {
+              type: 'action',
+              label: 'Scan Now',
+              icon: 'refresh',
+              run: () => api.scan(),
+              desc: 'Search the stores and these folders again for new games.',
+            },
           ],
         },
         { label: 'Emulators', items: emulatorItems, onEnter: () => loadEmulators() },
@@ -1271,6 +1323,7 @@ export function buildSchema(router) {
           items: () => [
             { type: 'header', label: 'Controller' },
             { type: 'info', label: 'Quick Menu', value: 'Guide / PS button' },
+            { type: 'info', label: 'Emergency Return to the Launcher', value: 'Hold L1 + R1 + Options for 2 seconds', desc: 'For a game where neither the quick menu nor the Xbox windows show: hold L1, R1 and Options together for two seconds and the launcher comes back to the front. The game is not closed.' },
             { type: 'info', label: 'Options', value: 'Menu / Options button' },
             { type: 'info', label: 'Switch Tabs', value: 'LB / RB' },
             { type: 'header', label: 'Keyboard' },
@@ -1514,6 +1567,7 @@ export function buildSchema(router) {
           items: () => [
             onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
             onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)', 'Ctrl+Alt+Home works as the PS button, and Ctrl+Alt+End as the Create button.'),
+            { type: 'info', label: 'Emergency Return to the Launcher', value: 'Hold L1 + R1 + Options for 2 seconds', desc: 'For a game where neither the quick menu nor the Xbox windows show: hold L1, R1 and Options together for two seconds and the launcher comes back to the front. The game is not closed.' },
             onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
             {
               type: 'toggle',
@@ -1611,6 +1665,17 @@ export function buildSchema(router) {
           label: 'Avatar',
           items: () => [
             onOff('avatar3d', 'Avatar', 'Your avatar stands on Home and the welcome screen, beside your name. Off, it is gone from everywhere and nothing loads. The saved avatar shows even without internet; dressing it in the editor needs a connection.'),
+            onOff('avatarOnBoot', 'Avatar on Start-Up', 'Show the avatar on the start screens too, while the launcher opens. Off, he only appears on Home, so he does not flash up and vanish on the press-PS screen.'),
+            {
+              type: 'choice',
+              key: 'avatarWhere',
+              label: 'Where the Avatar Appears',
+              desc: 'On the main tab and the Steam and Epic stores, or on every tab — Games and Apps too.',
+              options: [
+                { value: 'main', label: 'Main, Steam and Epic' },
+                { value: 'all', label: 'All Tabs' },
+              ],
+            },
             {
               type: 'action',
               label: 'Edit Avatar…',
@@ -1637,6 +1702,19 @@ export function buildSchema(router) {
       desc: 'Drives, installed games and library data',
       sections: [
         { label: 'PC Storage', items: () => storageItems(router), onEnter: () => (loadStorage(), loadCaptureSize()) },
+        {
+          label: 'Files',
+          items: () => [
+            {
+              type: 'action',
+              label: 'File Explorer',
+              icon: 'folder',
+              desc: 'Browse this PC and open, move or delete files and folders with the controller.',
+              run: () => openFileManager(),
+            },
+            { type: 'note', label: 'Deleted items go to the Windows Recycle Bin, so they can be restored. System folders and the launcher’s own files are protected.' },
+          ],
+        },
         {
           label: 'Library Data',
           items: () => [

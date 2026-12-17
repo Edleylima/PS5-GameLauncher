@@ -544,6 +544,7 @@ export class HomeView {
     const cur = this.items[i];
     setThemeFxGame(cur && cur.type === 'game' ? cur.game : null);
     this.hub.setItem(cur);
+    this.sona.setContext(cur.type);
     this.hubKey = cur.key;
     this.syncLibrary();
     this.restoreFocusVisual();
@@ -632,6 +633,7 @@ export class HomeView {
     this.syncHubDeep(z);
     this.el.classList.toggle('scrolled', z === 'cards');
     this.el.classList.toggle('explore-deep', z === 'widgets');
+    this.sona.setDeep(z === 'widgets' || z === 'cards');
     this.syncTop();
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
@@ -820,9 +822,10 @@ export class HomeView {
   /* ---------------------------------------------------------------- */
 
   handle(action) {
-    // The standing avatar answers LT/RT (spin), X (wave) and Y (play);
-    // Home itself uses none of those, and with no figure they fall through.
-    if ((action === 'l2' || action === 'r2' || action === 'x' || action === 'y') && this.sona.handleAction(action)) return true;
+    // The avatar's direct commands (LT/RT spin, X wave, Y play) whenever
+    // he is on screen; those buttons do nothing else here, and every
+    // other press falls through to Home.
+    if (this.sona.handleAction(action)) return true;
     // On Explore's widgets L1 / R1 belong to them (the storage widget's drives).
     if ((action === 'l1' || action === 'r1') && this.zone === 'widgets') {
       if (!this.hub.explore.shoulder(action === 'l1' ? -1 : 1)) sfx.bump();

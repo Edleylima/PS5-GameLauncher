@@ -5264,6 +5264,24 @@ namespace PS5GameLauncher
         const long GuideTapMs = 400;
         static readonly Dictionary<string, long> GuideSince = new Dictionary<string, long>();
         static long lastGuideEmit;
+        // Emergency return to the launcher: hold L1 + R1 + Options for two
+        // seconds. For a game where neither the quick menu nor the Xbox
+        // switcher shows (exclusive full screen swallowing the overlay, a
+        // game with no controller support holding the foreground): the
+        // helper reads the pad globally over HID/XInput, so the game's
+        // focus cannot block the detection, and the host answers by
+        // bringing the launcher window itself forward — no overlay window
+        // for the game to swallow, and the game is not closed. The combo
+        // is not a tap/hold of Guide, so it never fights the quick menu or
+        // Xbox/AnyFSE. One physical pad can arrive twice (real DualShock
+        // over HID + DS4Windows' virtual Xbox pad): the first report wins,
+        // the other source is latched until the combo is let go, and
+        // holding on past the two seconds does not fire again.
+        const int EmergencyMask = L1 | R1 | OPTIONS;
+        const long EmergencyHoldMs = 2000;
+        static readonly Dictionary<string, long> EmergencySince = new Dictionary<string, long>();
+        static readonly HashSet<string> EmergencyFired = new HashSet<string>();
+        static long lastEmergencyEmit;
         // Same double source, other buttons: one press, one report.
         static readonly Dictionary<string, long> LastPadEmit = new Dictionary<string, long>();
         static readonly Dictionary<string, long> HoldSince = new Dictionary<string, long>();
@@ -5311,6 +5329,17 @@ namespace PS5GameLauncher
                 // A DualSense sends hundreds of reports a second; nearly all repeat the same buttons.
                 if (Prev.TryGetValue(src, out prev) && prev == mask) return; // outbox empty
                 Prev[src] = mask;
+                // The emergency combo's clock starts when the last of the
+                // three buttons lands and stops the moment any is let go.
+                if ((mask & EmergencyMask) == EmergencyMask)
+                {
+                    if (!EmergencySince.ContainsKey(src) && !EmergencyFired.Contains(src)) EmergencySince[src] = Now();
+                }
+                else
+                {
+                    EmergencySince.Remove(src);
+                    EmergencyFired.Remove(src);
+                }
                 var pressed = mask & ~prev;
                 if (pressed != 0)
                 {
@@ -5412,20 +5441,48 @@ namespace PS5GameLauncher
             lock (Gate) Sticks.Remove(src);
         }
 
+        // Gate held. Holding the combo still sends no new reports, so the
+        // two seconds are noticed here, on the XInput loop's tick (every
+        // 16 ms with a pad connected, 100 ms without — either way the
+        // combo is answered as soon as its time is up).
+        static void EmergencyCheck(List<Dictionary<string, object>> outbox)
+        {
+            if (EmergencySince.Count == 0) return;
+            var now = Now();
+            foreach (var src in EmergencySince.Keys.ToList())
+            {
+                int mask;
+                if (!Prev.TryGetValue(src, out mask) || (mask & EmergencyMask) != EmergencyMask)
+                {
+                    EmergencySince.Remove(src);
+                    continue;
+                }
+                if (now - EmergencySince[src] < EmergencyHoldMs) continue;
+                EmergencySince.Remove(src);
+                EmergencyFired.Add(src);
+                if (now - lastEmergencyEmit <= 5000) continue; // the same pad's other source
+                lastEmergencyEmit = now;
+                Emit(outbox, "emergency", null, false);
+            }
+        }
+
         static void Repeats()
         {
             var outbox = new List<Dictionary<string, object>>();
             lock (Gate)
             {
-                if (NextRepeat.Count == 0) return;
-                var now = Now();
-                foreach (var key in NextRepeat.Keys.ToList())
+                EmergencyCheck(outbox);
+                if (NextRepeat.Count > 0)
                 {
-                    if (now < NextRepeat[key]) continue;
-                    var n = ++RepeatCount[key];
-                    NextRepeat[key] = now + (n > 6 ? 65 : n > 2 ? 90 : 120);
-                    var bit = int.Parse(key.Substring(key.LastIndexOf(':') + 1));
-                    Emit(outbox, "pad", Names[Array.IndexOf(Bits, bit)], true);
+                    var now = Now();
+                    foreach (var key in NextRepeat.Keys.ToList())
+                    {
+                        if (now < NextRepeat[key]) continue;
+                        var n = ++RepeatCount[key];
+                        NextRepeat[key] = now + (n > 6 ? 65 : n > 2 ? 90 : 120);
+                        var bit = int.Parse(key.Substring(key.LastIndexOf(':') + 1));
+                        Emit(outbox, "pad", Names[Array.IndexOf(Bits, bit)], true);
+                    }
                 }
             }
             Flush(outbox);

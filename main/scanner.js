@@ -3,10 +3,17 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { shell } = require('electron');
+let shell = null;
+try {
+  ({ shell } = require('electron'));
+} catch {} // plain Node (tests): only .lnk reading needs the shell
 const { parseVdf, getCI } = require('./vdf');
 
 const SHORTCUT_EXT = new Set(['.lnk', '.url', '.exe', '.bat', '.cmd']);
+// Sub-folders that are never a game by themselves (redists, support files…).
+const SKIP_DIRS = /^(redist|_commonredist|directx|support|tools|docs?|engine|__installer|crashreport)/i;
+// A .bat/.cmd in a game folder with one of these names is its launcher.
+const BAT_LAUNCHER = /^(play|jogar|start|iniciar|run|launch|launcher|game|jogo)$/i;
 const EXE_SKIP = /(unins|uninstall|setup|install|crash|report|redist|vcredist|vc_redist|dxsetup|dotnet|directx|helper|updater|update|patcher|prereq|easyanticheat|eac_|be_service|battleye|cefprocess|webhelper|notification|overlay|benchmark|config|settings|server|editor|console|dump|7z|python|java|unity ?crash)/i;
 
 const STEAM_EXCLUDED_IDS = new Set([
@@ -165,7 +172,7 @@ async function findBestExe(dir, folderName, depth = 0, budget = { n: 0 }) {
       } catch {}
       const score = similarity(path.basename(e.name, '.exe'), folderName) * 3 + Math.min(size / 50e6, 1) - depth * 0.5;
       if (!best || score > best.score) best = { file: full, score };
-    } else if (e.isDirectory() && depth < 2 && !/^(redist|_commonredist|directx|support|tools|docs?|engine|__installer|crashreport)/i.test(e.name)) {
+    } else if (e.isDirectory() && depth < 2 && !SKIP_DIRS.test(e.name)) {
       const sub = await findBestExe(full, folderName, depth + 1, budget);
       if (sub && (!best || sub.score > best.score)) best = sub;
     }
@@ -174,9 +181,31 @@ async function findBestExe(dir, folderName, depth = 0, budget = { n: 0 }) {
 }
 
 /**
- * Scan a folder for game shortcuts (.lnk/.url/.exe/.bat). Sub-folders that
- * contain shortcuts are scanned too; sub-folders without shortcuts are treated
- * as game install folders and the best executable inside is picked.
+ * What a record actually starts, as a dedup key: the same .exe/.bat with the
+ * same arguments is the same game, however it was found (store, manual add,
+ * two overlapping game folders…). Null when there is nothing to compare.
+ */
+function launchKey(g) {
+  const launch = (g && g.launch) || {};
+  // Store games start through a URI, but their .exe on disk still identifies
+  // them, so a folder copy of an Epic/Ubisoft/Xbox game is recognised too.
+  let target = launch.target || '';
+  if (!/\.(exe|bat|cmd)$/i.test(String(target).trim())) target = (g && g.exe) || '';
+  if (!/\.(exe|bat|cmd)$/i.test(String(target).trim())) return null;
+  return `${path.normalize(String(target)).toLowerCase()}|${String(launch.args || '').trim().toLowerCase()}`;
+}
+
+/**
+ * Scan a folder the user picked as a games folder (D:\Jogos, C:\Jogos, a
+ * shortcuts folder…). Files in the folder itself: shortcuts (.lnk/.url),
+ * programs (.exe) and batch files (.bat/.cmd) each become an entry.
+ * Sub-folders that contain shortcuts are scanned too; any other sub-folder
+ * is one installed game (one game per sub-folder, named after it): its main
+ * executable is picked (findBestExe, up to two levels in, installers and
+ * redists ignored), unless a .bat/.cmd in its root is clearly its launcher
+ * (named after the game, or Play/Jogar/Start…) — that one starts the game
+ * instead, and the .exe is kept for the icon and running detection. A game
+ * with only a .bat/.cmd joins through it.
  */
 async function scanFolder(folder) {
   const games = [];
@@ -197,7 +226,7 @@ async function scanFolder(folder) {
   }
 
   for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('$')) continue;
+    if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('$') || SKIP_DIRS.test(e.name)) continue;
     const full = path.join(folder, e.name);
     let sub;
     try {
@@ -213,8 +242,29 @@ async function scanFolder(folder) {
       }
       continue;
     }
+    // One game per sub-folder. Batch launchers in its root (installers and
+    // uninstallers ignored, like .exe files): one named after the game or
+    // Play/Jogar/Start… wins over the .exe; any other only joins when the
+    // folder has no plausible .exe at all.
+    const bats = sub
+      .filter((s) => s.isFile() && /\.(bat|cmd)$/i.test(s.name) && !EXE_SKIP.test(s.name))
+      .map((s) => ({ file: path.join(full, s.name), score: similarity(path.basename(s.name, path.extname(s.name)), e.name) }))
+      .sort((a, b) => b.score - a.score);
+    const batLauncher = bats.find((b) => b.score >= 0.8 || BAT_LAUNCHER.test(path.basename(b.file, path.extname(b.file))));
     const best = await findBestExe(full, e.name);
-    if (best) {
+    const bat = batLauncher || (!best && bats[0]);
+    if (bat) {
+      games.push({
+        id: hashId('dir', full),
+        name: tidyName(e.name),
+        path: full,
+        folder,
+        source: 'folder',
+        exe: best ? best.file : null,
+        installDir: full,
+        launch: { type: 'shell', target: bat.file },
+      });
+    } else if (best) {
       games.push({
         id: hashId('dir', full),
         name: tidyName(e.name),
@@ -755,4 +805,4 @@ async function scanXbox() {
   return { found: true, games };
 }
 
-module.exports = { scanFolder, scanSteam, scanEpic, watchEpicInstalls, scanUbisoft, scanXbox, findBestExe, describeFile, readSteamUser, findSteamPath, tidyName, hashId, similarity, EXE_SKIP, STEAM_EXCLUDED_IDS, STEAM_EXCLUDED_NAMES };
+module.exports = { scanFolder, scanSteam, scanEpic, watchEpicInstalls, scanUbisoft, scanXbox, findBestExe, describeFile, readSteamUser, findSteamPath, tidyName, hashId, similarity, launchKey, EXE_SKIP, STEAM_EXCLUDED_IDS, STEAM_EXCLUDED_NAMES };

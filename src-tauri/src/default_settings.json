@@ -118,6 +118,8 @@
   "explorePc": true,
   "exploreAutoCards": true,
   "avatar3d": true,
+  "avatarOnBoot": true,
+  "avatarWhere": "main",
   "avatarManifest": null,
   "avatarModel": null,
   "avatarModelFor": null,

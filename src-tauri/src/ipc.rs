@@ -552,6 +552,25 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 json!("not a file")
             })
         }
+        // Managing files (Settings › Storage › Files): move, delete to the
+        // Recycle Bin, and count what is inside a folder. Slow on big
+        // folders, so off the main thread like fs:list.
+        "fs:move" => {
+            let (src, dest_dir, opts) = (s_or_empty(&arg(&args, 0)), s_or_empty(&arg(&args, 1)), arg(&args, 2));
+            tauri::async_runtime::spawn_blocking(move || files::move_item(&src, &dest_dir, &opts)).await.map_err(|e| e.to_string())?.map(Value::String)
+        }
+        "fs:copy" => {
+            let (src, dest_dir, opts) = (s_or_empty(&arg(&args, 0)), s_or_empty(&arg(&args, 1)), arg(&args, 2));
+            tauri::async_runtime::spawn_blocking(move || files::copy_item(&src, &dest_dir, &opts)).await.map_err(|e| e.to_string())?.map(Value::String)
+        }
+        "fs:delete" => {
+            let (p, opts) = (s_or_empty(&arg(&args, 0)), arg(&args, 1));
+            tauri::async_runtime::spawn_blocking(move || files::delete(&p, &opts)).await.map_err(|e| e.to_string())?
+        }
+        "fs:count" => {
+            let p = s_or_empty(&arg(&args, 0));
+            Ok(json!(tauri::async_runtime::spawn_blocking(move || files::count(&p)).await.unwrap_or(0)))
+        }
 
         /* ---------------- Emulators ---------------- */
         "emulators:info" => Ok(emulator_info(&app).await),

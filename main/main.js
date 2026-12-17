@@ -153,6 +153,8 @@ const DEFAULT_SETTINGS = {
   avatar: 0,
   avatarImage: null,
   avatar3d: true,
+  avatarOnBoot: true,
+  avatarWhere: 'main',
   avatarManifest: null,
   avatarModel: null,
   avatarModelFor: null,
@@ -599,6 +601,29 @@ function start() {
     overlay.show({ running: monitor.list() });
   }
   system.on('guide', onGuide);
+
+  // Emergency return (L1 + R1 + Options held for two seconds, detected in
+  // the helper): for a game where neither the quick menu nor the Xbox
+  // switcher shows — exclusive full screen can swallow the overlay window
+  // (it opens, never gets focus, and the watchdog closes it again, so it
+  // looks like nothing happened), and a game holding the foreground can
+  // refuse to give it up. This skips the overlay entirely and brings the
+  // launcher window itself forward, claiming focus again and again until
+  // it lands; a full-screen game minimizes as it loses the foreground.
+  // The game is not closed.
+  let lastEmergency = 0;
+  async function onEmergency() {
+    const now = Date.now();
+    if (now - lastEmergency < 2000) return;
+    lastEmergency = now;
+    if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 500));
+      await showLauncher();
+      if (win && win.isVisible() && !win.isMinimized() && win.isFocused()) break;
+    }
+  }
+  system.on('emergency', onEmergency);
 
   /* ---- Captures: the Create button opens the capture menu ----------
      A bar over the game (Save Recent Gameplay, Take Screenshot, Start
@@ -1219,6 +1244,150 @@ function start() {
     else if (k === 'dir') await shell.openPath(path.resolve(p));
   });
   ipcMain.handle('fs:open', async (_e, p) => ((await files.kind(p)) === 'file' ? shell.openPath(path.resolve(p)) : 'not a file'));
+
+  /* Managing files (Settings › Storage › Files): move, delete to the
+     Recycle Bin, count what is inside a folder. Mirror of files.rs in the
+     Rust build — keep the two in step. A path is 'free', 'warn' (inside a
+     system folder: only with the renderer's extra warning confirmed) or
+     'refuse' (Windows' core, a drive or profile root, the launcher's own
+     folder and data). */
+  const fsNorm = (p) => path.resolve(String(p || '')).replace(/\//g, '\\').toLowerCase();
+  const fsInside = (p, root) => {
+    const r = fsNorm(root).replace(/\\+$/, '');
+    return p === r || p.startsWith(`${r}\\`);
+  };
+  function fsProtection(p, dest) {
+    const n = fsNorm(p);
+    const segs = n.replace(/\\+$/, '').split('\\').filter(Boolean);
+    if (segs.length <= 1 || (n.startsWith('\\\\') && segs.length <= 2)) return dest ? 'free' : 'refuse';
+    if (fsInside(n, dataDir) || fsInside(n, path.dirname(process.execPath))) return 'refuse';
+    for (const root of [process.env.SystemRoot, process.env.WINDIR]) {
+      if (root && fsInside(n, root)) {
+        const rest = n.slice(fsNorm(root).replace(/\\+$/, '').length).split('\\').filter(Boolean);
+        return !rest.length || ['system32', 'syswow64', 'winsxs', 'system', 'inf'].includes(rest[0]) ? 'refuse' : 'warn';
+      }
+    }
+    if (segs.length >= 2 && segs[0].endsWith(':')) {
+      if (segs[1] === 'windows') return segs.length === 2 || ['system32', 'syswow64', 'winsxs', 'system', 'inf'].includes(segs[2]) ? 'refuse' : 'warn';
+      if (['program files', 'program files (x86)', 'programdata'].includes(segs[1])) return segs.length === 2 && !dest ? 'refuse' : 'warn';
+      if (segs[1] === 'users' && !dest && segs.length <= 3) return 'refuse';
+      if (['$recycle.bin', 'system volume information', 'recovery'].includes(segs[1])) return 'refuse';
+    }
+    return 'free';
+  }
+  function fsCheck(p, dest, confirmedSystem) {
+    const level = fsProtection(p, dest);
+    if (level === 'refuse') throw new Error('This is a protected system or launcher location, so the launcher won’t move or delete it.');
+    if (level === 'warn' && !confirmedSystem) throw new Error('This is inside a system folder, so it needs the extra warning confirmed first.');
+  }
+  async function fsTrash(p) {
+    try {
+      await shell.trashItem(p);
+    } catch {
+      throw new Error('Windows couldn’t move it to the Recycle Bin. It may be in use, or need administrator permission.');
+    }
+    if (fs.existsSync(p)) throw new Error('Windows couldn’t move it to the Recycle Bin. It may be in use, or need administrator permission.');
+  }
+  ipcMain.handle('fs:count', async (_e, p) => {
+    let total = 0;
+    const stack = [path.resolve(String(p || ''))];
+    while (stack.length && total < 1000000) {
+      const cur = stack.pop();
+      let names;
+      try {
+        names = await fs.promises.readdir(cur);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        total += 1;
+        const full = path.join(cur, name);
+        const st = await fs.promises.lstat(full).catch(() => null);
+        if (st && st.isDirectory()) stack.push(full);
+      }
+    }
+    return total;
+  });
+  ipcMain.handle('fs:delete', async (_e, p, opts) => {
+    const target = path.resolve(String(p || ''));
+    if (!fs.existsSync(target)) throw new Error('This file or folder isn’t there any more.');
+    fsCheck(target, false, !!(opts && opts.confirmedSystem));
+    await fsTrash(target);
+    return true;
+  });
+  ipcMain.handle('fs:move', async (_e, src, destDir, opts) => {
+    const from = path.resolve(String(src || ''));
+    const into = path.resolve(String(destDir || ''));
+    const st = await fs.promises.lstat(from).catch(() => null);
+    if (!st) throw new Error('This file or folder isn’t there any more.');
+    if ((await files.kind(into)) !== 'dir') throw new Error('The destination folder isn’t there any more.');
+    const confirmed = !!(opts && opts.confirmedSystem);
+    fsCheck(from, false, confirmed);
+    fsCheck(into, true, confirmed);
+    const dest = path.join(into, path.basename(from));
+    if (fsNorm(dest) === fsNorm(from)) throw new Error('It is already in that folder.');
+    if (st.isDirectory() && fsInside(fsNorm(into), from)) throw new Error('A folder can’t be moved into itself.');
+    const existing = await fs.promises.lstat(dest).catch(() => null);
+    if (existing) {
+      if (!(opts && opts.overwrite)) throw new Error('A file or folder with that name is already there.');
+      if (existing.isDirectory() || st.isDirectory()) throw new Error('A folder with that name is already there, so it can’t be replaced.');
+      await fsTrash(dest);
+    }
+    try {
+      await fs.promises.rename(from, dest);
+    } catch (err) {
+      if (err.code !== 'EXDEV') {
+        throw new Error(
+          err.code === 'EPERM' || err.code === 'EACCES'
+            ? 'Windows wouldn’t allow it. The file may be in use, or need administrator permission.'
+            : 'Windows couldn’t move it. It may be in use.'
+        );
+      }
+      // Another drive: copy, then the original goes.
+      try {
+        await fs.promises.cp(from, dest, { recursive: true, dereference: true, errorOnExist: true });
+      } catch {
+        await fs.promises.rm(dest, { recursive: true, force: true }).catch(() => {});
+        throw new Error('Windows couldn’t copy it. It may be in use, or the destination may be full.');
+      }
+      try {
+        await fs.promises.rm(from, { recursive: true });
+      } catch {
+        throw new Error('It was copied, but the original couldn’t be removed, so both are there now.');
+      }
+    }
+    return dest;
+  });
+
+  // Copy into a folder, original untouched; same protections and overwrite
+  // rules as fs:move. destName lets a copy land beside its original.
+  ipcMain.handle('fs:copy', async (_e, src, destDir, opts) => {
+    const from = path.resolve(String(src || ''));
+    const into = path.resolve(String(destDir || ''));
+    const st = await fs.promises.lstat(from).catch(() => null);
+    if (!st) throw new Error('This file or folder isn’t there any more.');
+    if ((await files.kind(into)) !== 'dir') throw new Error('The destination folder isn’t there any more.');
+    const confirmed = !!(opts && opts.confirmedSystem);
+    fsCheck(from, false, confirmed);
+    fsCheck(into, true, confirmed);
+    const wanted = opts && typeof opts.destName === 'string' && opts.destName && !/[\\/:]/.test(opts.destName) ? opts.destName : path.basename(from);
+    const dest = path.join(into, wanted);
+    if (fsNorm(dest) === fsNorm(from)) throw new Error('It is already in that folder.');
+    if (st.isDirectory() && fsInside(fsNorm(into), from)) throw new Error('A folder can’t be copied into itself.');
+    const existing = await fs.promises.lstat(dest).catch(() => null);
+    if (existing) {
+      if (!(opts && opts.overwrite)) throw new Error('A file or folder with that name is already there.');
+      if (existing.isDirectory() || st.isDirectory()) throw new Error('A folder with that name is already there, so it can’t be replaced.');
+      await fsTrash(dest);
+    }
+    try {
+      await fs.promises.cp(from, dest, { recursive: true, dereference: true, errorOnExist: true });
+    } catch {
+      await fs.promises.rm(dest, { recursive: true, force: true }).catch(() => {});
+      throw new Error('Windows couldn’t copy it. It may be in use, or the destination may be full.');
+    }
+    return dest;
+  });
 
   /* ---- Emulators (main/emulators.js) ------------------------------ */
   // Each console's emulator (emulators.PLATFORMS: Switch, Switch 2), null when not set.

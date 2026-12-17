@@ -3,14 +3,14 @@
 import { h, sleep, fmtBytes } from '../util.js';
 import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled, isAppEntry, isRunningEntry } from '../state.js';
 import { sfx } from '../sound.js';
-import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
+import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog, sliderDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
 import { startUpdate, startInstall } from './downloads.js';
 import { t } from '../i18n.js';
 import { deleteGame, offersDelete } from '../views/storage.js';
 import { pickImage, pickAudio, showGameLocation } from './filebrowser.js';
 import { steamGridDBPicker } from './steamgriddb.js';
-import { themeHold, themeChanged, themePause } from '../thememusic.js';
+import { themeHold, themeChanged, themePause, themeVolumeFor, themeVolumeChanged } from '../thememusic.js';
 import { trailersEnabled, savedTrailer, downloadTrailer, deleteSavedTrailer } from './gamevideo.js';
 import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, drawCover, loadImage } from './ripple.js';
 
@@ -663,8 +663,16 @@ async function chooseThemeMusic(game, anchor) {
       { value: 'track', label: 'Choose from YouTube…', hint: !youtube ? 'Turn on Game Theme Music in Settings' : mode === 'track' ? m.title : undefined, disabled: !youtube, checked: mode === 'track' },
       { value: 'file', label: 'Your Own File…', hint: mode === 'file' ? themeMusicLabel(game) : undefined, checked: mode === 'file' },
       { value: 'off', label: 'Off for This Game', checked: mode === 'off' },
+      { section: true },
+      {
+        value: 'volume',
+        label: 'Music Volume…',
+        icon: 'volume',
+        hint: typeof game.themeMusicVolume === 'number' ? `${game.themeMusicVolume}%` : t('General ({n}%)', { n: themeVolumeFor(game) }),
+      },
     ],
   });
+  if (choice && choice.value === 'volume') return chooseThemeVolume(game);
   if (!choice) return;
   let pick = null;
   if (choice.value === 'track') {
@@ -680,6 +688,45 @@ async function chooseThemeMusic(game, anchor) {
   const g = findGame(id);
   if (g) g.themeMusic = pick || undefined;
   themeChanged(id);
+}
+
+/**
+ * Options › Theme Music › Music Volume: this game's own volume, 0-100%,
+ * saved on the game and heard at once (the menu's pause lifts while the
+ * slider is up). Back leaves it as it was.
+ */
+async function chooseThemeVolume(game) {
+  const id = game.id;
+  const before = typeof game.themeMusicVolume === 'number' ? game.themeMusicVolume : null;
+  const apply = (v) => {
+    const g = findGame(id);
+    if (g) {
+      if (v == null) delete g.themeMusicVolume;
+      else g.themeMusicVolume = v;
+    }
+    themeVolumeChanged(id);
+  };
+  themePause(false);
+  let picked;
+  try {
+    picked = await sliderDialog({
+      title: 'Music Volume',
+      value: themeVolumeFor(game),
+      min: 0,
+      max: 100,
+      step: 5,
+      unit: '%',
+      onChange: (v) => apply(v),
+    });
+  } finally {
+    themePause(true);
+  }
+  if (picked == null) {
+    apply(before);
+    return;
+  }
+  apply(picked);
+  await api.updateGame(id, { themeMusicVolume: picked });
 }
 
 /**

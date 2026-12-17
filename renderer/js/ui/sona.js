@@ -38,6 +38,57 @@ export const SONA_SECTIONS = [
   { id: 'ears', label: 'Ears' },
 ];
 
+/**
+ * The editor's three tabs (V40): each subcategory lives under exactly one
+ * tab, so nothing is scattered. Body rows (gender/weight/height/colours)
+ * are the editor's own, listed under Body in ui/sonaeditor.js.
+ */
+export const SONA_TABS = [
+  { id: 'clothes', label: 'Clothes', sections: ['shirt', 'trousers', 'shoes', 'headwear', 'glasses', 'gloves', 'costume', 'carryable', 'wristwear', 'earrings', 'ring'] },
+  { id: 'face', label: 'Face', sections: ['hair', 'facialHair', 'eyes', 'eyebrows', 'mouth', 'nose', 'chin', 'ears'] },
+  { id: 'body', label: 'Body', sections: [] },
+];
+
+/** Sections that only exist for one body (1 male, 2 female). */
+const SECTION_BODY = { facialHair: 1 };
+
+/** The wardrobe sections of a tab for this body, in tab order. */
+export function sectionsForTab(tabId, gender) {
+  const tab = SONA_TABS.find((tb) => tb.id === tabId) || SONA_TABS[0];
+  return tab.sections
+    .filter((id) => !SECTION_BODY[id] || SECTION_BODY[id] === gender)
+    .map((id) => SONA_SECTIONS.find((s) => s.id === id))
+    .filter(Boolean);
+}
+
+/** Which tab a section belongs to ('clothes' when unknown). */
+export function tabForSection(sectionId) {
+  const tab = SONA_TABS.find((tb) => tb.sections.includes(sectionId));
+  return tab ? tab.id : 'clothes';
+}
+
+/** The wardrobe gender word for a body: 1 male, 2 female. */
+export function wardrobeGender(gender) {
+  return gender === 2 ? 'female' : 'male';
+}
+
+/**
+ * Whether a wardrobe item fits this body. Items say so in `gender`
+ * ('male' / 'female' / 'both' in the HTTP wardrobe; the runtime may use
+ * the same words or 1/2). An item that says nothing is kept — hiding
+ * everything unlabelled would empty the wardrobe on a guess.
+ */
+export function itemFitsBody(item, gender) {
+  const g = item && (item.gender ?? item.body);
+  if (g === undefined || g === null || g === '') return true;
+  if (g === 1 || g === '1') return gender === 1;
+  if (g === 2 || g === '2') return gender === 2;
+  const word = String(g).toLowerCase();
+  if (['both', 'unisex', 'any', 'all'].includes(word)) return true;
+  if (word === 'male' || word === 'female') return word === wardrobeGender(gender);
+  return true;
+}
+
 /** A manifest is exactly 1000 bytes, base64. Anything else is not one. */
 export function isManifest(s) {
   if (typeof s !== 'string' || s.length < 1000 || s.length > 2000) return false;
@@ -54,8 +105,14 @@ export function isManifest(s) {
  * game running (asleep), the window hidden or neither Home nor the welcome
  * screen in front: nothing is loaded and nothing draws — zero cost.
  */
-export function avatarShouldShow({ enabled, asleep, hidden, home, welcome }) {
-  return !!enabled && !asleep && !hidden && !!(home || welcome);
+export function avatarShouldShow({ enabled, asleep, hidden, home, welcome, onBoot = true, where = 'main', context = 'explore' }) {
+  // onBoot off: he waits for Home and never flashes up on the start
+  // screens (press PS, welcome) only to vanish again.
+  // Where he stands on Home: 'main' is Explore plus the Steam and Epic
+  // store tiles (Edley's pick, so he is not over a game's progress and
+  // achievements); 'all' is every tab and tile, Games and Apps included.
+  const here = where === 'all' || ['explore', 'store', 'epicstore'].includes(context);
+  return !!enabled && !asleep && !hidden && !!((home && here) || (welcome && onBoot));
 }
 
 /**
@@ -122,11 +179,38 @@ export class SonaFrame {
     });
   }
 
+  /**
+   * Play a gesture by name ('Hello there!') or key ('GenericWave').
+   * The postMessage field is `clip` and its value is a key from clips()
+   * ([{ key, name, prop }]) — sending { key: name } (the V39 bug) or a
+   * display name as the clip does nothing on the figure. Names are
+   * resolved through clips() once and cached; 'idle'/'still' pass
+   * straight through, as the docs name them.
+   */
+  async play(nameOrKey) {
+    if (!nameOrKey) return false;
+    let clip = nameOrKey;
+    if (clip !== 'idle' && clip !== 'still') {
+      try {
+        if (!this._clips) {
+          const r = await this.call('clips');
+          this._clips = (r && (r.clips || r.items || r.result || r.data)) || [];
+        }
+        const hit = this._clips.find((c) => c && (c.key === nameOrKey || c.name === nameOrKey));
+        if (hit) clip = hit.key;
+      } catch {
+        // No clip list: send what we have; a key still works.
+      }
+    }
+    await this.call('play', { clip });
+    return true;
+  }
+
   /** Draw the saved avatar, or a first one when there is none yet. */
   async show(manifest, { clip = 'idle' } = {}) {
     await this.ready;
     const r = isManifest(manifest) ? await this.call('avatar', { manifest }, 120000) : await this.call('starter', { gender: 1 }, 120000);
-    if (clip) await this.call('play', { clip }).catch(() => {});
+    if (clip) await this.play(clip).catch(() => {});
     return r && r.manifest ? r.manifest : manifest;
   }
 

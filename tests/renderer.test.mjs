@@ -1097,6 +1097,14 @@ test('V39: the avatar shows only when on, awake, visible and on Home/welcome', a
   assert.equal(avatarShouldShow({ ...base, hidden: true }), false);
   assert.equal(avatarShouldShow({ ...base, home: false }), false);
   assert.equal(avatarShouldShow({ ...base, home: false, welcome: true }), true);
+  // Avatar on Start-Up off: no flash on the welcome screen, Home unaffected.
+  assert.equal(avatarShouldShow({ ...base, home: false, welcome: true, onBoot: false }), false);
+  assert.equal(avatarShouldShow({ ...base, onBoot: false }), true);
+  // Where he appears: main/Steam/Epic by default, every tab if chosen.
+  assert.equal(avatarShouldShow({ ...base, context: 'store' }), true);
+  assert.equal(avatarShouldShow({ ...base, context: 'epicstore' }), true);
+  assert.equal(avatarShouldShow({ ...base, context: 'game' }), false);
+  assert.equal(avatarShouldShow({ ...base, context: 'game', where: 'all' }), true);
   assert.equal(SONA_CREDIT, 'Powered by 360sona');
   for (const id of ['hair', 'shirt', 'trousers', 'shoes', 'headwear', 'glasses', 'gloves', 'carryable']) {
     assert.ok(SONA_SECTIONS.some((s) => s.id === id), id);
@@ -1129,6 +1137,62 @@ test('V39: running apps stand in the quick menu, outside the saved order', async
   assert.match(releaseNotes('2.39.0'), /Nomes do guarda-roupa em português/);
 });
 
+test('V40: running apps sit in one tray, anchored outside Customize', async () => {
+  const { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } = await import('../renderer/js/ui/quickorder.js');
+  const items = ['home', 'game', 'apptray', 'library', 'notifications', 'power'].map((id) => ({ id }));
+  // The tray stands after the game whatever the saved order says (even a
+  // stale order naming it or a V39 per-app icon), and is never saved.
+  assert.deepEqual(
+    applyQuickOrder(items, ['notifications', 'apptray', 'app:ds4', 'library']).map((i) => i.id),
+    ['home', 'game', 'apptray', 'notifications', 'library', 'power']
+  );
+  assert.deepEqual(quickOrderIds(items), ['library', 'notifications']);
+  assert.equal(isAnchored('apptray'), true);
+  assert.equal(moveQuickItem(items, 2, -1), null);
+  assert.equal(moveQuickItem(items, 2, 1), null);
+  assert.equal(moveQuickItem(items, 3, -1), null);
+  // No apps running: no tray item at all, the bar is as it was.
+  const noApps = items.filter((i) => i.id !== 'apptray');
+  assert.deepEqual(applyQuickOrder(noApps, []).map((i) => i.id), ['home', 'game', 'library', 'notifications', 'power']);
+  // The bar gets the single tray, not one icon per app; picking an app in
+  // it still goes through openApp (never a close/pause path).
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../renderer/js/views/quickmenu.js', import.meta.url), 'utf8');
+  assert.match(src, /id: 'apptray', icon: 'chevronUp', label: 'Running Apps'/);
+  assert.doesNotMatch(src, /id: `app:/);
+  assert.match(src, /appTrayPanel\(\) \{[\s\S]*?openApp\(a\)/);
+});
+
+test('V40: Close Stores names only the stores that were really open', async () => {
+  const { openStoreLabels, storeListText } = await import('../renderer/js/views/quickmenu.js');
+  // Canonical order, duplicates and unknown names dropped.
+  assert.deepEqual(openStoreLabels(['ea', 'steam', 'ea', 'xbox']), ['Steam', 'EA App']);
+  assert.deepEqual(openStoreLabels([]), []);
+  assert.deepEqual(openStoreLabels(null), []);
+  assert.equal(storeListText(['steam', 'epic', 'ea'], 'en'), 'Steam, Epic Games, and EA App');
+  assert.equal(storeListText(['ea', 'steam'], 'pt'), 'Steam e EA App');
+  assert.equal(storeListText([], 'pt'), '');
+  // The Electron backend reads wasOpen from one tasklist snapshot; a
+  // helper alone (EpicWebHelper) still means its store was open.
+  const { createRequire } = await import('node:module');
+  const { wasOpenFromTasklist } = createRequire(import.meta.url)('../main/stores.js');
+  const list = [
+    'steam.exe                     1234 Console                    1    100.000 K',
+    'EpicWebHelper.exe             2345 Console                    1     50.000 K',
+    'explorer.exe                  3456 Console                    1     80.000 K',
+  ].join('\n');
+  assert.deepEqual(wasOpenFromTasklist(list, ['steam', 'epic', 'ubisoft', 'ea']), ['steam', 'epic']);
+  assert.deepEqual(wasOpenFromTasklist(list, ['ubisoft', 'ea']), []);
+  assert.deepEqual(wasOpenFromTasklist('', ['steam', 'epic', 'ubisoft', 'ea']), []);
+  // A lookalike image name is not the store.
+  assert.deepEqual(wasOpenFromTasklist('notsteam.exe  1 Console  1  1 K', ['steam']), []);
+  // The Rust backend reports the same wasOpen field.
+  const { readFile } = await import('node:fs/promises');
+  const rust = await readFile(new URL('../src-tauri/src/stores.rs', import.meta.url), 'utf8');
+  assert.match(rust, /"wasOpen": was_open/);
+  assert.match(rust, /fn store_was_open/);
+});
+
 test('V39: wardrobe item names come out in Portuguese', async () => {
   const { translateAvatarItemName, avatarNameNeedsTranslation, translateAvatarItemNames } = await import('../renderer/js/ui/sonatranslate.js');
   assert.equal(translateAvatarItemName('Pyromancer Goggles'), 'Óculos de proteção Pyromancer');
@@ -1157,4 +1221,285 @@ test('V39: wardrobe item names come out in Portuguese', async () => {
   const online = await translateAvatarItemNames(['flibberty hat'], 'pt', fakeFetch);
   assert.equal(sent, 'flibberty hat');
   assert.equal(online.get('flibberty hat'), 'Chapéu maluco');
+});
+
+test('V40: editor tabs group every section once, beards only on the male body', async () => {
+  const { SONA_TABS, SONA_SECTIONS, sectionsForTab, tabForSection, itemFitsBody, wardrobeGender } = await import('../renderer/js/ui/sona.js');
+  assert.deepEqual(SONA_TABS.map((tb) => tb.id), ['clothes', 'face', 'body']);
+  const grouped = SONA_TABS.flatMap((tb) => tb.sections);
+  assert.deepEqual([...grouped].sort(), SONA_SECTIONS.map((s) => s.id).sort());
+  assert.equal(tabForSection('shirt'), 'clothes');
+  assert.equal(tabForSection('eyes'), 'face');
+  assert.ok(sectionsForTab('face', 1).some((s) => s.id === 'facialHair'));
+  assert.ok(!sectionsForTab('face', 2).some((s) => s.id === 'facialHair'));
+  assert.equal(wardrobeGender(1), 'male');
+  assert.equal(wardrobeGender(2), 'female');
+  // Only the chosen body plus unisex; unlabelled items are kept, not guessed away.
+  assert.equal(itemFitsBody({ gender: 'female' }, 1), false);
+  assert.equal(itemFitsBody({ gender: 'female' }, 2), true);
+  assert.equal(itemFitsBody({ gender: 'both' }, 1), true);
+  assert.equal(itemFitsBody({ gender: 2 }, 1), false);
+  assert.equal(itemFitsBody({}, 2), true);
+  assert.equal(itemFitsBody({ gender: null }, 1), true);
+});
+
+test('V40: live gestures send play {clip: key}, resolving names via clips()', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const host = await readFile(new URL('../renderer/js/ui/sonahost.js', import.meta.url), 'utf8');
+  const editor = await readFile(new URL('../renderer/js/ui/sonaeditor.js', import.meta.url), 'utf8');
+  const sona = await readFile(new URL('../renderer/js/ui/sona.js', import.meta.url), 'utf8');
+  // The V39 bug: { key: 'Hello there!' } did nothing on the figure.
+  assert.doesNotMatch(host + editor, /call\('play', \{ key:/);
+  assert.match(sona, /call\('play', \{ clip \}\)/);
+  assert.match(host, /live\.play\('Hello there!'\)/);
+  assert.match(editor, /frame\.play\(/);
+});
+
+test('V40: no spin preview, no halo light, one editor step per press', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const editor = await readFile(new URL('../renderer/js/ui/sonaeditor.js', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../renderer/css/avatar.css', import.meta.url), 'utf8');
+  const offline = await readFile(new URL('../renderer/js/ui/sonaoffline.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(editor + css, /sona-preview/);
+  assert.doesNotMatch(editor, /dy \* 6/);
+  assert.match(editor, /meta && meta\.repeat/);
+  assert.doesNotMatch(offline, /HemisphereLight|DirectionalLight/);
+  assert.match(offline, /AmbientLight\(0xffffff, 0\.85\)/);
+  // Unlit baked textures run warm/washed on his side and back: neutral
+  // tone mapping and a cool tint keep the colour faithful at any angle.
+  assert.match(offline, /NeutralToneMapping/);
+  assert.match(offline, /0xdfe7f4/);
+  assert.match(offline, /sonaLum/);
+  // Back near the V39 spot Edley liked, a touch higher so the name and
+  // hint pills clear the hub information below; the drawing box is wide
+  // enough for open arms, and the camera fits the arm span too, so no
+  // gesture cuts his hands at an invisible wall.
+  assert.match(css, /\.sona-host \{[^}]*top: 42rem/);
+  assert.match(css, /\.sona-host \{[^}]*width: 38rem/);
+  assert.match(offline, /fitW/);
+});
+
+test('V40: direct avatar commands on Home, no mode to enter', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const host = await readFile(new URL('../renderer/js/ui/sonahost.js', import.meta.url), 'utf8');
+  const home = await readFile(new URL('../renderer/js/views/home.js', import.meta.url), 'utf8');
+  // LT/RT spin, X waves, Y plays, straight away; everything else falls
+  // through so Home navigation is untouched. No interact mode remains.
+  assert.doesNotMatch(host, /enterInteract|interacting/);
+  assert.match(host, /action === 'l2' \|\| action === 'r2'/);
+  assert.match(host, /action === 'x'[\s\S]{0,40}this\.wave\(\)/);
+  assert.match(host, /action === 'y'[\s\S]{0,40}this\.playFun\(\)/);
+  assert.match(host, /ensureModel\(\)/);
+  assert.match(home, /this\.sona\.handleAction\(action\)/);
+});
+
+test('V40: file explorer manages files, system folders protected, delete goes to the bin', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const fb = await read('../renderer/js/ui/filebrowser.js');
+  // The protection tiers, run for real from the shipped source.
+  const fn = fb.match(/export function classifyPath[\s\S]*?\n\}\n/)[0].replace('export ', '');
+  const classifyPath = new Function(`${fn}; return classifyPath;`)();
+  const dataDir = 'C:\\Users\\Edley\\AppData\\Roaming\\PS5 Game Launcher';
+  assert.equal(classifyPath('C:\\'), 'refuse');
+  assert.equal(classifyPath('C:\\Windows'), 'refuse');
+  assert.equal(classifyPath('C:\\Windows\\System32\\kernel32.dll'), 'refuse');
+  assert.equal(classifyPath('C:\\Windows\\Temp\\old.log'), 'warn');
+  assert.equal(classifyPath('C:\\Program Files'), 'refuse');
+  assert.equal(classifyPath('C:\\Program Files\\Some App\\app.exe'), 'warn');
+  assert.equal(classifyPath('C:\\Users\\Edley'), 'refuse');
+  assert.equal(classifyPath('C:\\Users\\Edley\\Downloads\\game.zip'), 'free');
+  assert.equal(classifyPath('D:\\Games\\FC 26'), 'free');
+  assert.equal(classifyPath(`${dataDir}\\settings.json`, { dataDir }), 'refuse');
+  // Destinations: a drive root or the profile is fine, System32 and the data folder never are.
+  assert.equal(classifyPath('D:\\', { dest: true }), 'free');
+  assert.equal(classifyPath('C:\\Users\\Edley', { dest: true }), 'free');
+  assert.equal(classifyPath('C:\\Windows\\System32', { dest: true }), 'refuse');
+  assert.equal(classifyPath(dataDir, { dest: true, dataDir }), 'refuse');
+  // Manage mode: item menu with move/delete, confirmation with the folder's
+  // item count, destination picked in the browser itself.
+  assert.match(fb, /mode: 'manage'/);
+  assert.match(fb, /label: 'Move to…'/);
+  // Copy, Cut and Paste here, like Windows: marking does nothing until the
+  // paste, a cut is spent only once it lands, a copy stays marked.
+  assert.match(fb, /label: 'Copy', icon: 'copy'/);
+  assert.match(fb, /label: 'Cut', icon: 'scissors'/);
+  assert.match(fb, /label: 'Paste here'/);
+  assert.match(fb, /if \(item\.cut\) clip = null;/);
+  assert.match(fb, /api\.fsCopy\(item\.path, destDir/);
+  // Back climbs one folder at a time and only closes at the top.
+  assert.match(fb, /action === 'back'[\s\S]*?if \(dir\) up\(\);[\s\S]*?finish\(null\)/);
+  assert.match(fb, /label: 'Delete', icon: 'trash'/);
+  assert.match(fb, /api\.fsCount\(el\._path\)/);
+  assert.match(fb, /confirmDialog\(\{[\s\S]*?danger: true/);
+  assert.match(fb, /browseFiles\(\{ title: t\('Move \{name\} to…'[\s\S]*?mode: 'folder'/);
+  assert.match(fb, /confirmedSystem/);
+  // Settings › Storage › Files opens it.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /label: 'Files',[\s\S]*?label: 'File Explorer',[\s\S]*?openFileManager\(\)/);
+  // Both backends: same routes, Recycle Bin, cross-drive move, protection enforced there too.
+  for (const p of ['../renderer/js/bridge.js', '../main/preload.js']) {
+    const src = await read(p);
+    assert.match(src, /fsMove/);
+    assert.match(src, /fsCopy/);
+    assert.match(src, /fsDelete/);
+    assert.match(src, /fsCount/);
+  }
+  const ipc = await read('../src-tauri/src/ipc.rs');
+  assert.match(ipc, /"fs:move"/);
+  assert.match(ipc, /"fs:copy"/);
+  assert.match(ipc, /"fs:delete"/);
+  assert.match(ipc, /"fs:count"/);
+  const rust = await read('../src-tauri/src/files.rs');
+  assert.match(rust, /SHFileOperationW/);
+  assert.match(rust, /FOF_ALLOWUNDO/);
+  assert.match(rust, /FOF_WANTNUKEWARNING/);
+  assert.match(rust, /raw_os_error\(\) == Some\(17\)/);
+  assert.match(rust, /confirmedSystem/);
+  const electron = await read('../main/main.js');
+  assert.match(electron, /shell\.trashItem/);
+  assert.match(electron, /err\.code !== 'EXDEV'/);
+  assert.match(electron, /confirmedSystem/);
+  // The new words exist in Portuguese.
+  const pt = await read('../renderer/js/locales/pt.js');
+  assert.match(pt, /"File Explorer": "Explorador de Arquivos"/);
+  assert.match(pt, /"Move to…": "Mover para…"/);
+  assert.match(pt, /"Delete Anyway": "Excluir mesmo assim"/);
+});
+
+test('V40: a games folder (D:\\Jogos style) scans one game per sub-folder', async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const path = (await import('node:path')).default;
+  const { createRequire } = await import('node:module');
+  const scanner = createRequire(import.meta.url)('../main/scanner.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'jogos-'));
+  try {
+    const put = async (rel, size = 10) => {
+      const file = path.join(root, rel);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, Buffer.alloc(size));
+    };
+    await put('Jogo Um/Jogo Um.exe', 4096); // main exe, named after the folder
+    await put('Jogo Um/unins000.exe'); // ignored
+    await put('Jogo Um/_CommonRedist/vcredist.exe'); // ignored
+    await put('Jogo Dois/Binaries/Win64/JogoDois-Win64-Shipping.exe', 4096); // two levels in
+    await put('Jogo Dois/Jogo Dois.bat'); // launcher named after the game wins
+    await put('Jogo Tres/Jogar.bat'); // only a .bat: joins through it
+    await put('Jogo Tres/uninstall.bat'); // ignored, not a second entry
+    await put('Jogo Quatro/game.exe', 4096);
+    await put('Jogo Quatro/qualquer.bat'); // stray .bat: the .exe wins
+    await put('_CommonRedist/DirectX/DXSETUP.exe'); // redist folder: not a game
+    await put('Solto.exe', 4096); // loose program in the folder itself
+    await put('Fechar Lojas.bat'); // loose batch shortcut (Apps tab material)
+
+    const games = await scanner.scanFolder(root);
+    const byName = new Map(games.map((g) => [g.name, g]));
+    assert.deepEqual([...byName.keys()].sort(), ['Fechar Lojas', 'Jogo Dois', 'Jogo Quatro', 'Jogo Tres', 'Jogo Um', 'Solto']);
+    assert.equal(byName.get('Jogo Um').launch.type, 'exe');
+    assert.match(byName.get('Jogo Um').launch.target, /Jogo Um\.exe$/);
+    assert.equal(byName.get('Jogo Um').installDir, path.join(root, 'Jogo Um'));
+    assert.equal(byName.get('Jogo Dois').launch.type, 'shell');
+    assert.match(byName.get('Jogo Dois').launch.target, /Jogo Dois\.bat$/);
+    assert.match(byName.get('Jogo Dois').exe, /Shipping\.exe$/); // kept for icon/monitor
+    assert.match(byName.get('Jogo Tres').launch.target, /Jogar\.bat$/);
+    assert.equal(byName.get('Jogo Tres').exe, null);
+    assert.match(byName.get('Jogo Quatro').launch.target, /game\.exe$/);
+    for (const g of games) assert.equal(g.folder, root);
+    // Stable ids: rescanning the same folder finds the same games.
+    const again = await scanner.scanFolder(root);
+    assert.deepEqual(again.map((g) => g.id).sort(), games.map((g) => g.id).sort());
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('V40: folder games never duplicate a store/manual entry or each other', async () => {
+  const { createRequire } = await import('node:module');
+  const { Library } = createRequire(import.meta.url)('../main/library.js');
+  const store = { data: { games: [], excluded: [] }, saveSoon() {}, saveNow() {} };
+  const settings = { data: { folders: ['D:\\Jogos', 'D:\\Jogos\\Jogo Um'], scanEpic: true }, saveNow() {} };
+  const lib = new Library({ store, settings, artDir: '/nonexistent-art', send() {} });
+  lib.deleteArt = () => {};
+  const exe = 'D:\\Jogos\\Jogo Um\\Jogo Um.exe';
+  // Already in the library by hand, plus a store game whose exe is on disk.
+  store.data.games.push(
+    { id: 'manual-1', name: 'Jogo Um', source: 'manual', exe, launch: { type: 'exe', target: exe, args: '' } },
+    { id: 'epic-x', name: 'Jogo Epic', source: 'epic', exe: 'D:\\Jogos\\Jogo Epic\\epic.exe', launch: { type: 'uri', target: 'com.epicgames.launcher://apps/x' } }
+  );
+  const found = [
+    { id: 'epic-x', name: 'Jogo Epic', source: 'epic', exe: 'D:\\Jogos\\Jogo Epic\\epic.exe', launch: { type: 'uri', target: 'com.epicgames.launcher://apps/x' } },
+    // From D:\Jogos (sub-folder) and from D:\Jogos\Jogo Um (loose exe): both
+    // are the manual entry's program, so neither joins again.
+    { id: 'dir-a', name: 'Jogo Um', source: 'folder', folder: 'D:\\Jogos', exe, installDir: 'D:\\Jogos\\Jogo Um', launch: { type: 'exe', target: exe, args: '' } },
+    { id: 'exe-b', name: 'Jogo Um', source: 'folder', folder: 'D:\\Jogos\\Jogo Um', exe, launch: { type: 'exe', target: exe, args: '' } },
+    { id: 'dir-c', name: 'Jogo Epic', source: 'folder', folder: 'D:\\Jogos', exe: 'D:\\Jogos\\Jogo Epic\\epic.exe', installDir: 'D:\\Jogos\\Jogo Epic', launch: { type: 'exe', target: 'D:\\Jogos\\Jogo Epic\\epic.exe', args: '' } },
+    { id: 'dir-d', name: 'Jogo Novo', source: 'folder', folder: 'D:\\Jogos', exe: 'D:\\Jogos\\Jogo Novo\\novo.exe', installDir: 'D:\\Jogos\\Jogo Novo', launch: { type: 'exe', target: 'D:\\Jogos\\Jogo Novo\\novo.exe', args: '' } },
+  ];
+  const added = lib.merge(found);
+  assert.deepEqual(added.map((g) => g.id), ['dir-d']);
+  assert.deepEqual(store.data.games.map((g) => g.id).sort(), ['dir-d', 'epic-x', 'manual-1']);
+  // Removing the folder from settings drops its games on the next scan,
+  // and only its games (no file is touched by merge).
+  settings.data.folders = [];
+  lib.merge(found.filter((g) => g.source !== 'folder'));
+  assert.deepEqual(store.data.games.map((g) => g.id).sort(), ['epic-x', 'manual-1']);
+});
+
+test('V40: suggested game folders and bat-launched folder games stay games', async () => {
+  const { suggestedGameFolders, isAppEntry } = await import('../renderer/js/state.js');
+  assert.deepEqual(suggestedGameFolders([]), ['D:\\Jogos', 'C:\\Jogos']);
+  assert.deepEqual(suggestedGameFolders(['d:\\jogos\\']), ['C:\\Jogos']);
+  assert.deepEqual(suggestedGameFolders(['D:\\Jogos', 'C:\\JOGOS']), []);
+  // A sub-folder game started by its .bat is a game; a loose .bat shortcut
+  // from a shortcuts folder still lives in Apps.
+  assert.equal(isAppEntry({ source: 'folder', installDir: 'D:\\Jogos\\Jogo Tres', launch: { type: 'shell', target: 'D:\\Jogos\\Jogo Tres\\Jogar.bat' } }), false);
+  assert.equal(isAppEntry({ source: 'folder', launch: { type: 'shell', target: 'C:\\Atalhos\\Fechar Lojas.bat' } }), true);
+  // Settings offers the suggestions in one click and scans folders too.
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
+  assert.match(schema, /label: 'Game Folders',\s*onEnter: \(\) => loadSuggestedFolders\(\)/);
+  assert.match(schema, /suggestedGameFolders\(state\.settings\.folders\)/);
+  assert.match(schema, /api\.fsKind\(p\)/);
+  assert.match(schema, /api\.addFolder\(p\)/);
+  const pt = await readFile(new URL('../renderer/js/locales/pt.js', import.meta.url), 'utf8');
+  assert.match(pt, /"Suggested folders": "Pastas sugeridas"/);
+  assert.match(pt, /"Add \{folder\}": "Adicionar \{folder\}"/);
+});
+
+test('V40: emergency return — hold L1 + R1 + Options for two seconds', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // The helper detects the combo globally (HID/XInput), so a game holding
+  // the foreground cannot block it; holding on does not fire twice, and
+  // the same pad arriving twice (real + DS4Windows virtual) reports once.
+  const helper = await read('../main/native/syshelper.cs');
+  assert.match(helper, /const int EmergencyMask = L1 \| R1 \| OPTIONS;/);
+  assert.match(helper, /const long EmergencyHoldMs = 2000;/);
+  assert.match(helper, /EmergencySince\[src\] = Now\(\);/);
+  assert.match(helper, /EmergencyFired\.Add\(src\);/);
+  assert.match(helper, /now - lastEmergencyEmit <= 5000/);
+  assert.match(helper, /Emit\(outbox, "emergency", null, false\);/);
+  // Noticed on the loop tick even with no button reports and no repeats.
+  assert.match(helper, /EmergencyCheck\(outbox\);\s*\n\s*if \(NextRepeat\.Count > 0\)/);
+  // Both hosts skip the overlay and bring the launcher window itself
+  // forward, retrying the focus claim; the game is never closed.
+  const controllerRs = await read('../src-tauri/src/controller.rs');
+  assert.match(controllerRs, /"emergency" => on_emergency\(app\),/);
+  assert.match(controllerRs, /overlay::hide_now\(&app, false\)\.await;/);
+  assert.match(controllerRs, /games::show_launcher\(&app, None\)\.await;/);
+  const mainJs = await read('../main/main.js');
+  assert.match(mainJs, /system\.on\('emergency', onEmergency\);/);
+  assert.match(mainJs, /overlay\.hideNow\(\{ restoreFocus: false \}\)/);
+  assert.match(mainJs, /await showLauncher\(\);/);
+  // The sequence is written down where he can find it, in Portuguese.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /label: 'Emergency Return to the Launcher', value: 'Hold L1 \+ R1 \+ Options for 2 seconds'/);
+  const guide = await read('../renderer/js/views/guide.js');
+  assert.match(guide, /Hold L1, R1 and Options together for two seconds/);
+  const pt = await read('../renderer/js/locales/pt.js');
+  assert.match(pt, /"Emergency Return to the Launcher": "Voltar pro launcher numa emergência"/);
+  assert.match(pt, /"Hold L1 \+ R1 \+ Options for 2 seconds": "Segura L1 \+ R1 \+ Options por 2 segundos"/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.40.0'), /Voltar pro launcher numa emergência/);
 });

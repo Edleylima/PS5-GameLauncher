@@ -5,16 +5,32 @@
 // closed, -shutdown would start it). Epic, Ubisoft Connect and the EA App
 // are asked to close with taskkill, given a few seconds, and only what is
 // still running is forced. Only the store clients named here are touched:
-// never the launcher, never a game, never an Apps-tab tool.
+// never the launcher, never a game, never an Apps-tab tool. The result's
+// wasOpen names the stores that were really open before closing (one
+// tasklist snapshot), so the message can name only those.
 
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 
 const STORES = {
-  steam: { graceful: ['steam.exe'], force: [] }, // Steam is never forced
-  epic: { graceful: ['EpicGamesLauncher.exe'], force: ['EpicGamesLauncher.exe', 'EpicWebHelper.exe'] },
-  ubisoft: { graceful: ['UbisoftConnect.exe', 'upc.exe'], force: ['UbisoftConnect.exe', 'upc.exe', 'UplayWebCore.exe'] },
-  ea: { graceful: ['EADesktop.exe', 'EALauncher.exe'], force: ['EADesktop.exe', 'EALauncher.exe'] },
+  // processes: every image that means the store is open (detection only;
+  // closing still uses graceful/force). Steam is never forced.
+  steam: { graceful: ['steam.exe'], force: [], processes: ['steam.exe'] },
+  epic: {
+    graceful: ['EpicGamesLauncher.exe'],
+    force: ['EpicGamesLauncher.exe', 'EpicWebHelper.exe'],
+    processes: ['EpicGamesLauncher.exe', 'EpicWebHelper.exe'],
+  },
+  ubisoft: {
+    graceful: ['UbisoftConnect.exe', 'upc.exe'],
+    force: ['UbisoftConnect.exe', 'upc.exe', 'UplayWebCore.exe'],
+    processes: ['UbisoftConnect.exe', 'upc.exe', 'UplayWebCore.exe'],
+  },
+  ea: {
+    graceful: ['EADesktop.exe', 'EALauncher.exe'],
+    force: ['EADesktop.exe', 'EALauncher.exe'],
+    processes: ['EADesktop.exe', 'EALauncher.exe'],
+  },
 };
 const ALL = Object.keys(STORES);
 
@@ -24,9 +40,24 @@ function run(cmd, args) {
   });
 }
 
-async function processRunning(image) {
-  const { ok, stdout } = await run('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/NH']);
-  return ok && stdout.toLowerCase().includes(image.toLowerCase());
+/**
+ * Which of `names` were open in a `tasklist /NH` snapshot (store order).
+ * The image name starts its line, so a lookalike ("notsteam.exe") never
+ * counts as the store.
+ */
+function wasOpenFromTasklist(stdout, names) {
+  const lines = String(stdout || '')
+    .toLowerCase()
+    .split(/\r?\n/)
+    .map((line) => line.trimStart());
+  return (names || []).filter(
+    (name) =>
+      STORES[name] &&
+      STORES[name].processes.some((image) => {
+        const img = image.toLowerCase();
+        return lines.some((line) => line.startsWith(img) && (line.length === img.length || /\s/.test(line[img.length])));
+      })
+  );
 }
 
 async function steamExe() {
@@ -43,8 +74,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function closeExcept(keepNames) {
   const keep = new Set((keepNames || []).filter((name) => ALL.includes(name)));
   const closing = ALL.filter((name) => !keep.has(name));
+  // Which of them are really open, before anything is closed. One tasklist
+  // for every store; on failure wasOpen is null (the message stays generic
+  // rather than claiming no store was open) and Steam is not asked to shut
+  // down (the safe answer, as before).
+  const { ok: listed, stdout: tasklist } = await run('tasklist', ['/NH']);
+  const wasOpen = listed ? wasOpenFromTasklist(tasklist, closing) : null;
   let steamShutdown = false;
-  if (closing.includes('steam') && (await processRunning('steam.exe'))) {
+  if (wasOpen && wasOpen.includes('steam')) {
     const exe = await steamExe();
     if (exe) {
       try {
@@ -66,10 +103,11 @@ async function closeExcept(keepNames) {
       if (await taskkill(image, true)) forced.push(image);
     }
   }
-  return { ok: true, steamShutdown, kept: [...keep], closed: closing, forced };
+  return { ok: true, steamShutdown, kept: [...keep], closed: closing, wasOpen, forced };
 }
 
 module.exports = {
   closeStores: () => closeExcept([]),
   closeStoresExcept: (keep, protectedStores) => closeExcept([...(keep || []), ...(protectedStores || [])]),
+  wasOpenFromTasklist,
 };

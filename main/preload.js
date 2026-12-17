@@ -152,6 +152,10 @@ contextBridge.exposeInMainWorld('api', {
   fsKind: invoke('fs:kind'),
   fsShowInExplorer: invoke('fs:showInExplorer'),
   fsOpen: invoke('fs:open'),
+  fsMove: invoke('fs:move'),
+  fsCopy: invoke('fs:copy'),
+  fsDelete: invoke('fs:delete'),
+  fsCount: invoke('fs:count'),
 
   emulatorsInfo: invoke('emulators:info'),
   emulatorsSet: invoke('emulators:set'),

@@ -514,6 +514,9 @@ class Welcome {
   handle(action) {
     if (this.busy) return;
     unlockAudio();
+    // Avatar interact mode (Y enters, Back leaves) owns the controller
+    // while it is on; outside it only Y is his.
+    if (this.sona && this.sona.handleAction(action)) return;
     if (this.zone === 'power') {
       if (action === 'up' || action === 'back') {
         this.zone = 'row';
@@ -523,7 +526,6 @@ class Welcome {
       else sfx.bump();
       return;
     }
-    else if ((action === 'l2' || action === 'r2' || action === 'x' || action === 'y') && this.sona && this.sona.handleAction(action)) return;
     else if (action === 'left') this.select(this.sel - 1);
     else if (action === 'right') this.select(this.sel + 1);
     else if (action === 'down') this.focusPower();

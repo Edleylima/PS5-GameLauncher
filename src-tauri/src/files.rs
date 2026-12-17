@@ -234,3 +234,266 @@ pub fn dir_size(d: &Path) -> u64 {
     }
     total
 }
+
+/* ------------------------------------------------------------------ */
+/* Managing files (Settings › Storage › Files): move, copy and delete, */
+/* the Recycle Bin and system folders protected. Port of the fs:move  */
+/* and fs:delete handlers in main/main.js — keep the two in step.     */
+/* ------------------------------------------------------------------ */
+
+/// How careful a path needs us to be. `Warn` may go ahead only when the
+/// renderer says the extra system-folder warning was confirmed
+/// (`confirmedSystem`); `Refuse` never goes ahead from here.
+#[derive(PartialEq)]
+enum Protection {
+    Free,
+    Warn,
+    Refuse,
+}
+
+/// Lower-case, back-slashed, no trailing separator (a root keeps its own).
+fn norm(p: &str) -> String {
+    resolve(&p.replace('/', "\\")).to_lowercase()
+}
+
+fn at_or_inside(p: &str, root: &str) -> bool {
+    let root = root.trim_end_matches('\\');
+    p == root || p.strip_prefix(root).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// The protection on `path`. `dest` is a folder something is being moved
+/// into: a drive root or the user's own folder is a fine destination, but
+/// never a fine thing to delete or move away.
+fn protection(path: &str, dest: bool) -> Protection {
+    let p = norm(path);
+    let segs: Vec<&str> = p.trim_end_matches('\\').split('\\').filter(|s| !s.is_empty()).collect();
+    // A drive root (C:\) or a share root (\\server\share).
+    if segs.len() <= 1 || (p.starts_with("\\\\") && segs.len() <= 2) {
+        return if dest { Protection::Free } else { Protection::Refuse };
+    }
+    // The launcher's own folder and data: settings and library live there.
+    let data = crate::data::data_dir().to_string_lossy().into_owned();
+    if at_or_inside(&p, &norm(&data)) {
+        return Protection::Refuse;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if at_or_inside(&p, &norm(&dir.to_string_lossy())) {
+                return Protection::Refuse;
+            }
+        }
+    }
+    // Windows itself, wherever it is installed (usually C:\Windows).
+    for var in ["SystemRoot", "WINDIR"] {
+        if let Ok(root) = std::env::var(var) {
+            let root = norm(&root);
+            if at_or_inside(&p, &root) {
+                let rest: Vec<&str> = p[root.trim_end_matches('\\').len()..].split('\\').filter(|s| !s.is_empty()).collect();
+                return if rest.is_empty() || matches!(rest[0], "system32" | "syswow64" | "winsxs" | "system" | "inf") {
+                    Protection::Refuse
+                } else {
+                    Protection::Warn
+                };
+            }
+        }
+    }
+    // By name on any drive, so D:\Windows is treated like C:\Windows.
+    if segs.len() >= 2 && segs[0].ends_with(':') {
+        match segs[1] {
+            "windows" => {
+                return if segs.len() == 2 || matches!(segs[2], "system32" | "syswow64" | "winsxs" | "system" | "inf") {
+                    Protection::Refuse
+                } else {
+                    Protection::Warn
+                }
+            }
+            "program files" | "program files (x86)" | "programdata" => {
+                return if segs.len() == 2 && !dest { Protection::Refuse } else { Protection::Warn };
+            }
+            // C:\Users and a profile root (C:\Users\<name>) hold everything.
+            "users" if !dest && segs.len() <= 3 => return Protection::Refuse,
+            "$recycle.bin" | "system volume information" | "recovery" => return Protection::Refuse,
+            _ => {}
+        }
+    }
+    Protection::Free
+}
+
+fn check(path: &str, dest: bool, confirmed_system: bool) -> Result<(), String> {
+    match protection(path, dest) {
+        Protection::Free => Ok(()),
+        Protection::Warn if confirmed_system => Ok(()),
+        Protection::Warn => Err("This is inside a system folder, so it needs the extra warning confirmed first.".into()),
+        Protection::Refuse => Err("This is a protected system or launcher location, so the launcher won’t move or delete it.".into()),
+    }
+}
+
+/// How many items are inside a folder, all the way down (links count as one
+/// and are not followed), so deleting a folder can say what goes with it.
+pub fn count(path: &str) -> u64 {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const CAP: u64 = 1_000_000;
+    let mut total = 0u64;
+    let mut stack = vec![resolve(path)];
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&cur) else { continue };
+        for e in rd.flatten() {
+            total += 1;
+            if total >= CAP {
+                return total;
+            }
+            let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
+            if meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+                stack.push(e.path().to_string_lossy().into_owned());
+            }
+        }
+    }
+    total
+}
+
+/// To the Recycle Bin, as Explorer's Delete does (SHFileOperationW with
+/// FOF_ALLOWUNDO): recoverable, never a silent permanent delete. Too big
+/// for the bin, Windows itself asks (FOF_WANTNUKEWARNING).
+fn trash(path: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{BOOL, HWND};
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE,
+    };
+    // A double-null-terminated list of one path.
+    let from: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: HWND(std::ptr::null_mut()),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        pTo: PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING).0 as u16,
+        fAnyOperationsAborted: BOOL(0),
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: PCWSTR::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted.as_bool() || Path::new(path).exists() {
+        return Err("Windows couldn’t move it to the Recycle Bin. It may be in use, or need administrator permission.".into());
+    }
+    Ok(())
+}
+
+/// Delete a file or folder: to the Recycle Bin, after the protection check.
+pub fn delete(path: &str, opts: &Value) -> Result<Value, String> {
+    let path = resolve(path);
+    if fs::symlink_metadata(&path).is_err() {
+        return Err("This file or folder isn’t there any more.".into());
+    }
+    check(&path, false, opts["confirmedSystem"] == true)?;
+    trash(&path)?;
+    Ok(json!(true))
+}
+
+fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let meta = fs::symlink_metadata(src).map_err(|_| "This file or folder isn’t there any more.".to_string())?;
+    if meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        fs::create_dir(dest).map_err(|_| "Windows couldn’t make the folder at the destination.".to_string())?;
+        let rd = fs::read_dir(src).map_err(|_| "This folder can’t be opened.".to_string())?;
+        for e in rd {
+            let e = e.map_err(|_| "Windows couldn’t read everything in that folder.".to_string())?;
+            copy_tree(&e.path(), &dest.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        // A file, or a link to one: its contents are copied.
+        fs::copy(src, dest).map(|_| ()).map_err(|_| "Windows couldn’t copy it. It may be in use, or the destination may be full.".to_string())
+    }
+}
+
+/// Move a file or folder into `dest_dir`, across drives too (copy, then the
+/// original goes). An item already there is only replaced with `overwrite`,
+/// and the replaced one goes to the Recycle Bin first.
+pub fn move_item(src: &str, dest_dir: &str, opts: &Value) -> Result<String, String> {
+    let src = resolve(src);
+    let dest_dir = resolve(dest_dir);
+    let meta = fs::symlink_metadata(&src).map_err(|_| "This file or folder isn’t there any more.".to_string())?;
+    if !Path::new(&dest_dir).is_dir() {
+        return Err("The destination folder isn’t there any more.".into());
+    }
+    let confirmed = opts["confirmedSystem"] == true;
+    check(&src, false, confirmed)?;
+    check(&dest_dir, true, confirmed)?;
+    let dest = crate::util::join(&[&dest_dir, &crate::util::basename(&src)]);
+    if norm(&dest) == norm(&src) {
+        return Err("It is already in that folder.".into());
+    }
+    if meta.is_dir() && at_or_inside(&norm(&dest_dir), &norm(&src)) {
+        return Err("A folder can’t be moved into itself.".into());
+    }
+    if let Ok(existing) = fs::symlink_metadata(&dest) {
+        if opts["overwrite"] != true {
+            return Err("A file or folder with that name is already there.".into());
+        }
+        if existing.is_dir() || meta.is_dir() {
+            return Err("A folder with that name is already there, so it can’t be replaced.".into());
+        }
+        trash(&dest)?;
+    }
+    match fs::rename(&src, &dest) {
+        Ok(()) => Ok(dest),
+        // ERROR_NOT_SAME_DEVICE: another drive, so copy and then remove.
+        Err(e) if e.raw_os_error() == Some(17) => {
+            if let Err(err) = copy_tree(Path::new(&src), Path::new(&dest)) {
+                let _ = if Path::new(&dest).is_dir() { fs::remove_dir_all(&dest) } else { fs::remove_file(&dest) };
+                return Err(err);
+            }
+            let removed = if meta.is_dir() { fs::remove_dir_all(&src) } else { fs::remove_file(&src) };
+            if removed.is_err() {
+                return Err("It was copied, but the original couldn’t be removed, so both are there now.".into());
+            }
+            Ok(dest)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err("Windows wouldn’t allow it. The file may be in use, or need administrator permission.".into())
+        }
+        Err(_) => Err("Windows couldn’t move it. It may be in use.".into()),
+    }
+}
+
+/// Copy a file or folder into `dest_dir`, leaving the original where it is.
+/// Same protections and overwrite rules as a move; `destName` lets a copy
+/// land beside its original ("name - Copy"). A failed copy leaves no
+/// half-written destination behind.
+pub fn copy_item(src: &str, dest_dir: &str, opts: &Value) -> Result<String, String> {
+    let src = resolve(src);
+    let dest_dir = resolve(dest_dir);
+    let meta = fs::symlink_metadata(&src).map_err(|_| "This file or folder isn’t there any more.".to_string())?;
+    if !Path::new(&dest_dir).is_dir() {
+        return Err("The destination folder isn’t there any more.".into());
+    }
+    let confirmed = opts["confirmedSystem"] == true;
+    check(&src, false, confirmed)?;
+    check(&dest_dir, true, confirmed)?;
+    let dest_name = opts["destName"].as_str().filter(|n| !n.is_empty() && !n.contains(['\\', '/', ':'])).map(str::to_string).unwrap_or_else(|| crate::util::basename(&src));
+    let dest = crate::util::join(&[&dest_dir, &dest_name]);
+    if norm(&dest) == norm(&src) {
+        return Err("It is already in that folder.".into());
+    }
+    if meta.is_dir() && at_or_inside(&norm(&dest_dir), &norm(&src)) {
+        return Err("A folder can’t be copied into itself.".into());
+    }
+    if let Ok(existing) = fs::symlink_metadata(&dest) {
+        if opts["overwrite"] != true {
+            return Err("A file or folder with that name is already there.".into());
+        }
+        if existing.is_dir() || meta.is_dir() {
+            return Err("A folder with that name is already there, so it can’t be replaced.".into());
+        }
+        trash(&dest)?;
+    }
+    if let Err(err) = copy_tree(Path::new(&src), Path::new(&dest)) {
+        let _ = if Path::new(&dest).is_dir() { fs::remove_dir_all(&dest) } else { fs::remove_file(&dest) };
+        return Err(err);
+    }
+    Ok(dest)
+}

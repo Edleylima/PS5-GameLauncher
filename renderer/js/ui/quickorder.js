@@ -1,8 +1,10 @@
 // The quick-menu bar's saved order (Customize › L1/R1 moves a shortcut).
-// Home and the running game stay at the left end, Power at the right end;
-// everything between them can be put wherever the user wants, hidden or not.
+// Home, the running game and the running-apps tray stay at the left end,
+// Power at the right end; everything between them can be put wherever the
+// user wants, hidden or not. The tray is only there while an app runs and
+// is never part of the saved order, so Customize can't hide or move it.
 
-export const QM_HEAD = ['home', 'game'];
+export const QM_HEAD = ['home', 'game', 'apptray'];
 export const QM_TAIL = ['power'];
 const ANCHORED = new Set([...QM_HEAD, ...QM_TAIL]);
 
@@ -11,8 +13,8 @@ export const isAnchored = (id) => ANCHORED.has(id);
 /** Items in the saved order; ones the order doesn't know keep their place after the known ones. */
 export function applyQuickOrder(items, order) {
   const rank = new Map((Array.isArray(order) ? order : []).map((id, i) => [id, i]));
-  // Running apps (app:<id>) stand with the head, after the game: they come
-  // and go with the app itself and are never part of the saved order.
+  // The head stands in its own order (Home, game, apps tray); a legacy
+  // per-app icon (app:<id>, V39) would still stand with it, after the game.
   const head = [
     ...QM_HEAD.map((id) => items.find((it) => it.id === id)).filter(Boolean),
     ...items.filter((it) => String(it.id).startsWith('app:')),

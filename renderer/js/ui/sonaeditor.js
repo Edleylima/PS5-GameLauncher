@@ -1,30 +1,38 @@
-// The avatar editor (V39): dress the figure with the live 360sona runtime
-// — clothes, glasses, hats, gloves, shoes, props, colours, face and body —
-// navigable by controller, in the launcher's language. Dressing needs the
-// internet (the items stream from 360sona); saving keeps the manifest in
-// settings and exports the GLB model to this PC, so Home shows the saved
-// avatar offline afterwards. Powered by 360sona (credit in Settings).
+// The avatar editor (V39, organised V40): dress the figure with the live
+// 360sona runtime — clothes, face and body in three tabs, each with its
+// subcategories — navigable by controller, in the launcher's language.
+// Dressing needs the internet (the items stream from 360sona); saving
+// keeps the manifest in settings and exports the GLB model to this PC,
+// so Home shows the saved avatar offline afterwards. Only the big figure
+// is on screen (the little spin preview is gone); X waves and Y plays on
+// him. Powered by 360sona (credit in Settings).
+//
+// Navigation is one step per press: held-direction repeats are ignored
+// here, Down in the item grid is the next row in the same column, and
+// L1/R1 walks the subcategories of the open tab.
 
 import { state, setSetting, pushNotification } from '../state.js';
-import { h, escapeHtml } from '../util.js';
+import { h } from '../util.js';
 import { t, language } from '../i18n.js';
 import { sfx } from '../sound.js';
 import { mountOverlay } from './overlay.js';
-import { SonaFrame, SONA_SECTIONS, isManifest } from './sona.js';
+import { SonaFrame, SONA_TABS, sectionsForTab, itemFitsBody, wardrobeGender, isManifest } from './sona.js';
 import { saveAvatarModel } from './sonahost.js';
-import { OfflineAvatar } from './sonaoffline.js';
 import { translateAvatarItemName, translateAvatarItemNames } from './sonatranslate.js';
 
 const PAGE = 40;
+// The Body tab's own rows (not wardrobe sections).
 const BODY_ROWS = [
   { id: 'gender', label: 'Body' },
   { id: 'weight', label: 'Weight' },
   { id: 'height', label: 'Height' },
   { id: 'colours', label: 'Colours' },
 ];
+const isBodyRow = (id) => BODY_ROWS.some((r) => r.id === id);
 
 export function openAvatarEditor() {
   const stage = h('div', { class: 'sona-frame' });
+  const tabsEl = h('div', { class: 'sona-ed-tabs' });
   const catsEl = h('div', { class: 'sona-ed-cats' });
   const itemsEl = h('div', { class: 'sona-ed-items' });
   const msgEl = h('div', { class: 'sona-ed-msg', text: t('Loading your avatar…') });
@@ -38,23 +46,28 @@ export function openAvatarEditor() {
       { class: 'sona-ed-stage' },
       h('div', { class: 'sona-ed-title', text: t('Avatar') }),
       stage,
-      h('div', { class: 'sona-ed-hint', text: t('LT / RT spin preview · X wave · Y play · L1 / R1 changes category') })
+      h('div', { class: 'sona-ed-hint', text: t('X wave · Y play · L1 / R1 changes section') })
     ),
-    h('div', { class: 'sona-ed-panel' }, catsEl, msgEl, itemsEl, h('div', { class: 'sona-ed-foot' }, cancelBtn, saveBtn))
+    h('div', { class: 'sona-ed-panel' }, tabsEl, catsEl, msgEl, itemsEl, h('div', { class: 'sona-ed-foot' }, cancelBtn, saveBtn))
   );
 
   const frame = new SonaFrame(stage);
   let worn = new Set();
   let figure = { gender: 1, weight: 0, height: 0, colours: [] };
-  let section = 'glasses';
+  let tab = 'clothes';
+  let section = 'shirt';
   let items = [];
-  let total = 0;
-  let zone = 'cats'; // cats | items | foot
-  let catIdx = SONA_SECTIONS.findIndex((s) => s.id === section);
+  let rawOffset = 0; // wardrobe rows fetched, before the body filter
+  let rawTotal = 0;
+  let zone = 'cats'; // tabs | cats | items | foot
+  let tabIdx = 0;
+  let catIdx = 0;
   let itemIdx = 0;
   let footIdx = 1;
   let busy = false;
   let closed = false;
+  let loadSeq = 0;
+  let pickTimer = null;
   const thumbs = new Map();
   // Each thumbnail is a few hundred KB from 360sona; four at a time keeps
   // the grid filling without flooding his connection or the CPU.
@@ -70,43 +83,59 @@ export function openAvatarEditor() {
       });
     }
   }
-  // The spin preview: the figure exported as it stands now, turning with
-  // LT/RT. The live editor frame has no turn call, so this is the honest
-  // way to see his back before saving. Cached per look.
-  let preview = null; // { el, avatar }
-  let previewFor = null;
-  let previewUrl = null;
 
-  const ctl = mountOverlay(el, (action) => handle(action), {
+  const ctl = mountOverlay(el, (action, meta) => handle(action, meta), {
     closeDelay: 360,
     onClose: () => {
       closed = true;
-      closePreview();
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      clearTimeout(pickTimer);
       frame.destroy();
       for (const u of thumbs.values()) URL.revokeObjectURL(u);
     },
   });
 
+  /** The subcategories of the open tab for the chosen body. */
+  function currentCats() {
+    return tab === 'body' ? BODY_ROWS : sectionsForTab(tab, figure.gender);
+  }
+
   function focusables() {
+    if (zone === 'tabs') return [...tabsEl.children];
     if (zone === 'cats') return [...catsEl.children];
-    if (zone === 'items') return [...itemsEl.children];
+    if (zone === 'items') return [...itemsEl.querySelectorAll('button')];
     return [cancelBtn, saveBtn];
   }
   function paintFocus() {
     for (const e of el.querySelectorAll('.focused')) e.classList.remove('focused');
     const list = focusables();
-    const idx = zone === 'cats' ? catIdx : zone === 'items' ? itemIdx : footIdx;
+    const idx = zone === 'tabs' ? tabIdx : zone === 'cats' ? catIdx : zone === 'items' ? itemIdx : footIdx;
     const target = list[Math.max(0, Math.min(idx, list.length - 1))];
     if (target) {
       target.classList.add('focused');
-      target.scrollIntoView({ block: 'nearest' });
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+  }
+
+  function renderTabs() {
+    tabsEl.replaceChildren(
+      ...SONA_TABS.map((tb, i) =>
+        h('button', {
+          class: `sona-ed-tab${tb.id === tab ? ' sel' : ''}`,
+          text: t(tb.label),
+          onclick: () => {
+            zone = 'tabs';
+            tabIdx = i;
+            pickTab(tb.id);
+          },
+        })
+      )
+    );
+    paintFocus();
   }
 
   function renderCats() {
     catsEl.replaceChildren(
-      ...SONA_SECTIONS.map((s, i) =>
+      ...currentCats().map((s, i) =>
         h('button', {
           class: `sona-ed-cat${s.id === section ? ' sel' : ''}`,
           text: t(s.label),
@@ -114,17 +143,6 @@ export function openAvatarEditor() {
             zone = 'cats';
             catIdx = i;
             pickSection(s.id);
-          },
-        })
-      ),
-      ...BODY_ROWS.map((r, i) =>
-        h('button', {
-          class: `sona-ed-cat${section === r.id ? ' sel' : ''}`,
-          text: t(r.label),
-          onclick: () => {
-            zone = 'cats';
-            catIdx = SONA_SECTIONS.length + i;
-            pickSection(r.id);
           },
         })
       )
@@ -156,7 +174,8 @@ export function openAvatarEditor() {
   }
 
   function renderItems() {
-    if (BODY_ROWS.some((r) => r.id === section)) return renderBody();
+    if (isBodyRow(section)) return renderBody();
+    itemsEl.classList.remove('list');
     itemsEl.replaceChildren(
       ...items.map((it, i) => {
         const img = h('img', { alt: '', loading: 'lazy' });
@@ -177,7 +196,8 @@ export function openAvatarEditor() {
         return btn;
       })
     );
-    msgEl.textContent = items.length ? t('{n} items', { n: total }) : t('Nothing here.');
+    const more = rawOffset < rawTotal;
+    msgEl.textContent = items.length ? t('{n} items', { n: more ? `${items.length}+` : items.length }) : t('Nothing here.');
     paintFocus();
     // Names the dictionary could not finish: one online batch, cached on
     // this PC, swapped in place without touching focus or thumbnails.
@@ -192,6 +212,7 @@ export function openAvatarEditor() {
   }
 
   function renderBody() {
+    itemsEl.classList.add('list');
     const rows = [];
     if (section === 'gender') {
       for (const [g, label] of [[1, 'Male'], [2, 'Female']]) {
@@ -235,40 +256,83 @@ export function openAvatarEditor() {
     }
   }
 
+  function pickTab(id) {
+    clearTimeout(pickTimer);
+    tab = id;
+    tabIdx = SONA_TABS.findIndex((tb) => tb.id === id);
+    const cats = currentCats();
+    catIdx = 0;
+    renderTabs();
+    if (cats.length) pickSection(cats[0].id);
+    else renderCats();
+  }
+
+  /**
+   * Fetch wardrobe rows until PAGE items that fit the chosen body are in
+   * hand (or the wardrobe runs out). The gender word goes with the call —
+   * the HTTP wardrobe documents it; the runtime's field list does not, so
+   * rows are also filtered here by their own gender field, and rows that
+   * say nothing are kept rather than guessed away.
+   */
+  async function fetchFiltered(id, seq, want) {
+    let guard = 0;
+    while (items.length < want && rawOffset < rawTotal && guard++ < 8) {
+      let r;
+      try {
+        r = await frame.call('wardrobe', { section: id, gender: wardrobeGender(figure.gender), offset: rawOffset, limit: PAGE });
+      } catch {
+        // A runtime that rejects the undocumented gender field still
+        // answers the plain call; the client filter below does the rest.
+        r = await frame.call('wardrobe', { section: id, offset: rawOffset, limit: PAGE });
+      }
+      if (closed || seq !== loadSeq) return false;
+      const raw = r.items || [];
+      rawTotal = typeof r.total === 'number' ? r.total : rawOffset + raw.length;
+      rawOffset += raw.length;
+      if (!raw.length) break;
+      items = items.concat(raw.filter((it) => itemFitsBody(it, figure.gender)));
+    }
+    return true;
+  }
+
   async function pickSection(id) {
+    clearTimeout(pickTimer);
+    const seq = ++loadSeq;
     section = id;
     itemIdx = 0;
+    const cats = currentCats();
+    const ci = cats.findIndex((s) => s.id === id);
+    if (ci >= 0) catIdx = ci;
+    renderTabs();
     renderCats();
-    if (BODY_ROWS.some((r) => r.id === id)) {
+    if (isBodyRow(id)) {
       if (id === 'colours' && !(figure.colours || []).length) {
         try {
           const r = await frame.call('colours');
           figure.colours = r.slots || [];
         } catch {}
       }
-      renderBody();
+      if (!closed && seq === loadSeq) renderBody();
       return;
     }
     msgEl.textContent = t('Loading…');
     itemsEl.replaceChildren();
+    items = [];
+    rawOffset = 0;
+    rawTotal = Infinity;
     try {
-      const r = await frame.call('wardrobe', { section: id, offset: 0, limit: PAGE });
-      if (closed || section !== id) return;
-      items = r.items || [];
-      total = r.total || items.length;
-      renderItems();
+      if (await fetchFiltered(id, seq, PAGE)) renderItems();
     } catch {
-      if (!closed) msgEl.textContent = t('The avatar wardrobe needs the internet. Check the connection and try again.');
+      if (!closed && seq === loadSeq) msgEl.textContent = t('The avatar wardrobe needs the internet. Check the connection and try again.');
     }
   }
 
   async function moreItems() {
-    if (items.length >= total || busy) return;
+    if (busy || isBodyRow(section) || rawOffset >= rawTotal) return;
     busy = true;
+    const seq = loadSeq;
     try {
-      const r = await frame.call('wardrobe', { section, offset: items.length, limit: PAGE });
-      items = items.concat(r.items || []);
-      renderItems();
+      if (await fetchFiltered(section, seq, items.length + PAGE)) renderItems();
     } catch {} finally {
       busy = false;
     }
@@ -289,9 +353,17 @@ export function openAvatarEditor() {
     }
   }
   async function setGender(g) {
+    if (g === figure.gender) return;
     try {
       await refreshFigure(await frame.call('gender', { gender: g }));
-      renderBody();
+      figure.gender = g;
+      sfx.select();
+      // Subcategories of one body only (beards) appear/disappear, and the
+      // open list reloads filtered for the new body.
+      renderTabs();
+      renderCats();
+      if (isBodyRow(section)) renderBody();
+      else pickSection(section);
     } catch {}
   }
   async function setShape(which, delta) {
@@ -343,125 +415,115 @@ export function openAvatarEditor() {
   saveBtn.addEventListener('click', save);
   cancelBtn.addEventListener('click', () => ctl.close());
 
-  function move(dx, dy) {
-    const cols = zone === 'items' ? 2 : 1;
-    if (zone === 'cats') {
-      const n = SONA_SECTIONS.length + BODY_ROWS.length;
-      catIdx = Math.max(0, Math.min(n - 1, catIdx + dx + dy * 6));
-      sfx.move();
-      paintFocus();
-    } else if (zone === 'items') {
-      const n = itemsEl.children.length;
-      itemIdx = Math.max(0, Math.min(n - 1, itemIdx + dx + dy * cols));
-      if (itemIdx >= n - 4) moreItems();
-      sfx.move();
-      paintFocus();
-    } else {
-      footIdx = Math.max(0, Math.min(1, footIdx + dx));
-      sfx.move();
-      paintFocus();
-    }
+  /** Columns of the item area as drawn: grid 2, body rows 1, swatches 6. */
+  function itemCols() {
+    if (section === 'colours') return 6;
+    return isBodyRow(section) ? 1 : 2;
   }
 
-  function closePreview() {
-    if (!preview) return;
-    preview.avatar && preview.avatar.destroy();
-    preview.el.remove();
-    preview = null;
-  }
-
-  /** LT/RT in the editor: open the turning preview (or keep turning it). */
-  async function spinPreview(dir) {
-    if (preview) {
-      if (preview.avatar) preview.avatar.turnBy(dir * 30);
-      return;
-    }
-    const stageEl = h('div', { class: 'sona-preview-stage' });
-    const msg = h('div', { class: 'sona-preview-msg', text: t('Preparing the spin preview…') });
-    const el2 = h(
-      'div',
-      { class: 'sona-preview' },
-      stageEl,
-      msg,
-      h('div', { class: 'sona-preview-hint', text: t('LT / RT spin · X wave · Y play · Back closes') })
-    );
-    el.append(el2);
-    preview = { el: el2, avatar: null };
-    try {
-      const r = await frame.call('manifest');
-      const manifest = r && r.manifest;
-      if (!previewUrl || previewFor !== manifest) {
-        const g = await frame.call('glb', {}, 180000);
-        if (!g || !g.glb || !g.glb.byteLength) throw new Error('no glb');
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        previewUrl = URL.createObjectURL(new Blob([g.glb], { type: 'model/gltf-binary' }));
-        previewFor = manifest;
-      }
-      if (closed || !preview || preview.el !== el2) return;
-      const avatar = new OfflineAvatar(stageEl);
-      preview.avatar = avatar;
-      const ok = await avatar.show(previewUrl, { wave: true });
-      if (!ok) throw new Error('preview failed');
-      msg.textContent = '';
-      avatar.turnBy(dir * 30);
-    } catch {
-      if (preview && preview.el === el2) msg.textContent = t('The spin preview needs the internet. Check the connection and try again.');
-    }
-  }
-
-  function handle(action) {
-    if (preview) {
-      if (action === 'back') closePreview();
-      else if (action === 'l2' || action === 'r2') preview.avatar && preview.avatar.turnBy(action === 'r2' ? 30 : -30);
-      else if (action === 'x') preview.avatar && preview.avatar.wave();
-      else if (action === 'y') preview.avatar && preview.avatar.interact();
+  function handle(action, meta) {
+    // One step per press: a held direction repeats (browser, helper and
+    // keyboard all send repeats) and used to skip several items at once.
+    if (meta && meta.repeat) return true;
+    if (action === 'x' || action === 'y') {
+      // Gestures on the big figure, through its play call.
+      frame.play(action === 'x' ? 'Hello there!' : 'Applause').catch(() => {});
       return true;
     }
     if (action === 'l2' || action === 'r2') {
-      spinPreview(action === 'r2' ? 1 : -1);
-      return true;
-    }
-    if (action === 'x' || action === 'y') {
-      // Gestures in the live editor, through its play call.
-      frame.call('play', { key: action === 'x' ? 'Hello there!' : 'Applause' }).catch(() => {});
+      // No little preview to spin any more, and the live frame has no
+      // turn call to spin the big figure with (mouse drag still can).
+      sfx.bump();
       return true;
     }
     if (action === 'back') {
-      if (zone !== 'cats') {
-        zone = 'cats';
-        paintFocus();
-      } else ctl.close();
+      if (zone === 'items' || zone === 'foot') zone = 'cats';
+      else if (zone === 'cats') zone = 'tabs';
+      else ctl.close();
+      paintFocus();
       return true;
     }
     if (action === 'l1' || action === 'r1') {
-      const all = [...SONA_SECTIONS.map((s) => s.id), ...BODY_ROWS.map((r) => r.id)];
-      const i = all.indexOf(section);
-      const next = all[(i + (action === 'r1' ? 1 : -1) + all.length) % all.length];
-      catIdx = all.indexOf(next);
+      // Walk the subcategories of the open tab, wrapping round.
+      const cats = currentCats();
+      if (!cats.length) return true;
+      const i = cats.findIndex((s) => s.id === section);
+      const next = cats[(i + (action === 'r1' ? 1 : -1) + cats.length) % cats.length];
       zone = 'cats';
       sfx.move();
-      pickSection(next);
+      pickSection(next.id);
       return true;
     }
-    if (action === 'up') {
-      if (zone === 'foot') zone = 'items';
-      else if (zone === 'items' && itemIdx < 2) zone = 'cats';
-      else move(0, -1);
+    if (action === 'left' || action === 'right') {
+      const d = action === 'right' ? 1 : -1;
+      if (zone === 'tabs') {
+        const next = Math.max(0, Math.min(SONA_TABS.length - 1, tabIdx + d));
+        if (next !== tabIdx) {
+          tabIdx = next;
+          sfx.move();
+          pickTab(SONA_TABS[next].id);
+          zone = 'tabs';
+          paintFocus();
+        } else sfx.bump();
+      } else if (zone === 'cats') {
+        const cats = currentCats();
+        const next = Math.max(0, Math.min(cats.length - 1, catIdx + d));
+        if (next !== catIdx) {
+          catIdx = next;
+          sfx.move();
+          paintFocus();
+          // Moving onto a subcategory opens it, after a beat so walking
+          // across several chips loads only the one he stops on.
+          clearTimeout(pickTimer);
+          const id = cats[next].id;
+          pickTimer = setTimeout(() => !closed && pickSection(id), 280);
+        } else sfx.bump();
+      } else if (zone === 'items') {
+        const n = focusables().length;
+        const next = Math.max(0, Math.min(n - 1, itemIdx + d));
+        if (next !== itemIdx) {
+          itemIdx = next;
+          sfx.move();
+          paintFocus();
+        } else sfx.bump();
+      } else {
+        footIdx = Math.max(0, Math.min(1, footIdx + d));
+        sfx.move();
+        paintFocus();
+      }
+      return true;
+    }
+    if (action === 'up' || action === 'down') {
+      const d = action === 'down' ? 1 : -1;
+      if (zone === 'tabs') {
+        if (d > 0) zone = 'cats';
+        else sfx.bump();
+      } else if (zone === 'cats') {
+        zone = d > 0 ? 'items' : 'tabs';
+      } else if (zone === 'foot') {
+        if (d < 0) {
+          zone = 'items';
+          itemIdx = Math.max(0, focusables().length - 1);
+        } else sfx.bump();
+      } else {
+        // Items: Down is the next row, same column — one row per press.
+        const cols = itemCols();
+        const n = focusables().length;
+        const next = itemIdx + d * cols;
+        if (next < 0) zone = 'cats';
+        else if (next >= n) {
+          if (itemIdx >= n - cols) zone = 'foot';
+          else itemIdx = n - 1;
+        } else itemIdx = next;
+        if (zone === 'items' && itemIdx >= n - 4) moreItems();
+        sfx.move();
+      }
       paintFocus();
       return true;
     }
-    if (action === 'down') {
-      if (zone === 'cats') zone = 'items';
-      else if (zone === 'items' && itemIdx >= itemsEl.children.length - 2) zone = 'foot';
-      else move(0, 1);
-      paintFocus();
-      return true;
-    }
-    if (action === 'left') return move(-1, 0), true;
-    if (action === 'right') return move(1, 0), true;
     if (action === 'confirm') {
       const list = focusables();
-      const idx = zone === 'cats' ? catIdx : zone === 'items' ? itemIdx : footIdx;
+      const idx = zone === 'tabs' ? tabIdx : zone === 'cats' ? catIdx : zone === 'items' ? itemIdx : footIdx;
       const target = list[idx];
       if (target) target.click();
       return true;
@@ -470,10 +532,13 @@ export function openAvatarEditor() {
   }
 
   (async () => {
+    renderTabs();
     renderCats();
     try {
       const manifest = isManifest(state.settings.avatarManifest) ? state.settings.avatarManifest : null;
       await frame.show(manifest, { clip: 'idle' });
+      // Mouse drag can spin the big figure; the controller cannot (the
+      // runtime has no turn call), so no preview stands in for it.
       await frame.call('drag', { value: true }).catch(() => frame.call('drag', { drag: true }).catch(() => {}));
       await refreshFigure(await frame.call('worn'));
       msgEl.textContent = '';

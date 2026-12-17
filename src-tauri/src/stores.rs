@@ -5,6 +5,8 @@
 //! Epic, Ubisoft Connect and the EA App are asked to close with taskkill,
 //! given a few seconds, and only what is still running is forced. Only the
 //! store clients named here are touched: never the launcher, never a game.
+//! The result's `wasOpen` names the stores that were really open before
+//! closing (one tasklist snapshot), so the message can name only those.
 
 use serde_json::{json, Value};
 use std::{
@@ -66,6 +68,18 @@ impl Store {
             Self::Ea => &["EADesktop.exe", "EALauncher.exe"],
         }
     }
+
+    /// Every process that means this store is open (its client or a helper
+    /// that only runs with it), for reporting which stores were really open
+    /// before closing. Detection only: closing still uses graceful/force.
+    fn processes(self) -> &'static [&'static str] {
+        match self {
+            Self::Steam => &["steam.exe"],
+            Self::Epic => &["EpicGamesLauncher.exe", "EpicWebHelper.exe"],
+            Self::Ubisoft => &["UbisoftConnect.exe", "upc.exe", "UplayWebCore.exe"],
+            Self::Ea => &["EADesktop.exe", "EALauncher.exe"],
+        }
+    }
 }
 
 const ALL_STORES: [Store; 4] = [Store::Steam, Store::Epic, Store::Ubisoft, Store::Ea];
@@ -93,18 +107,33 @@ fn taskkill(image: &str, force: bool) -> bool {
     }
 }
 
-fn process_running(image: &str) -> bool {
+/// One `tasklist` for every store at once, lowercased. None when it fails:
+/// then wasOpen is null (the message stays generic rather than claiming no
+/// store was open) and Steam is not asked to shut down — the same safe
+/// answer the old per-process check gave on failure.
+fn running_tasklist() -> Option<String> {
     Command::new("tasklist")
-        .args(["/FI", &format!("IMAGENAME eq {image}"), "/NH"])
+        .arg("/NH")
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .is_ok_and(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .to_ascii_lowercase()
-                .contains(&image.to_ascii_lowercase())
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).to_ascii_lowercase())
+}
+
+/// Was this store open in that tasklist snapshot? The image name starts its
+/// line, so a lookalike ("notsteam.exe") never counts as the store.
+fn store_was_open(store: Store, tasklist: &str) -> bool {
+    tasklist.lines().any(|line| {
+        let line = line.trim_start();
+        store.processes().iter().any(|image| {
+            let image = image.to_ascii_lowercase();
+            line.strip_prefix(&image)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
         })
+    })
 }
 
 fn steam_exe() -> Option<String> {
@@ -119,11 +148,21 @@ fn steam_exe() -> Option<String> {
 fn close_blocking(keep: HashSet<Store>) -> Value {
     let closing = stores_to_close(&keep);
 
+    // Which of them are really open, before anything is closed, so the
+    // quick menu can name only those (wasOpen). One tasklist, no polling.
+    let was_open: Option<Vec<Store>> = running_tasklist().map(|tasklist| {
+        closing
+            .iter()
+            .copied()
+            .filter(|store| store_was_open(*store, &tasklist))
+            .collect()
+    });
+
     // Steam first, the graceful way ("%STEAM_EXE%" -shutdown), but only when
     // Steam is already running. It is only started, not waited on, so a Steam
     // dialog cannot hold up closing the other stores.
     let mut steam_asked = false;
-    if closing.contains(&Store::Steam) && process_running("steam.exe") {
+    if was_open.as_ref().is_some_and(|open| open.contains(&Store::Steam)) {
         steam_asked = match steam_exe() {
             Some(exe) => Command::new(exe)
                 .arg("-shutdown")
@@ -167,6 +206,9 @@ fn close_blocking(keep: HashSet<Store>) -> Value {
         "steamShutdown": steam_asked,
         "kept": keep.iter().map(|store| store.name()).collect::<Vec<_>>(),
         "closed": closing.iter().map(|store| store.name()).collect::<Vec<_>>(),
+        // The ones that were really open before closing, in store order
+        // (null when the tasklist snapshot failed).
+        "wasOpen": was_open.map(|open| open.iter().map(|store| store.name()).collect::<Vec<_>>()),
         "forced": forced,
     })
 }
@@ -199,6 +241,25 @@ mod tests {
         assert_eq!(stores_to_close(&HashSet::new()), ALL_STORES.to_vec());
         let keep_all: HashSet<Store> = ALL_STORES.into_iter().collect();
         assert!(stores_to_close(&keep_all).is_empty());
+    }
+
+    #[test]
+    fn was_open_reads_the_tasklist_snapshot() {
+        // As `tasklist /NH` prints it (lowercased by running_tasklist).
+        let list = "steam.exe                     1234 console                    1    100.000 k\n\
+                    epicwebhelper.exe             2345 console                    1     50.000 k\n\
+                    explorer.exe                  3456 console                    1    80.000 k\n";
+        assert!(store_was_open(Store::Steam, list));
+        // A helper alone still means its store was open.
+        assert!(store_was_open(Store::Epic, list));
+        assert!(!store_was_open(Store::Ubisoft, list));
+        assert!(!store_was_open(Store::Ea, list));
+        // A lookalike image name is not the store.
+        assert!(!store_was_open(Store::Steam, "notsteam.exe  1 console  1  1 k\n"));
+        // An empty snapshot reports nothing open.
+        for store in ALL_STORES {
+            assert!(!store_was_open(store, ""));
+        }
     }
 
     #[test]

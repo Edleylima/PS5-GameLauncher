@@ -32,6 +32,7 @@ pub struct ControllerState {
     applied_emulation: Mutex<Option<String>>,
     launching_pad: Mutex<Option<(String, i64)>>,
     last_guide: AtomicI64,
+    last_emergency: AtomicI64,
     last_share: AtomicI64,
     last_mute_btn: AtomicI64,
     dualsense: Mutex<Value>,
@@ -50,6 +51,7 @@ fn main_active(app: &AppHandle) -> bool {
 pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
     match event {
         "guide" => on_guide(app),
+        "emergency" => on_emergency(app),
         "mute" => on_mute(app),
         "share" => {
             if setting(app, "captureCreateButton") != false {
@@ -139,6 +141,42 @@ pub fn on_guide(app: &AppHandle) {
         return;
     }
     on_guide_fresh(app);
+}
+
+/// Emergency return (L1 + R1 + Options held for two seconds, detected in
+/// the helper): for a game where neither the quick menu nor the Xbox
+/// switcher shows — exclusive full screen can swallow the overlay window
+/// (it opens, never gets focus, and the watchdog closes it again, so it
+/// looks like nothing happened), and a game holding the foreground can
+/// refuse to give it up. This skips the overlay entirely and brings the
+/// launcher window itself forward, claiming focus again and again until
+/// it lands; a full-screen game minimizes as it loses the foreground.
+/// The game is not closed (pausing while the launcher is in front still
+/// follows the usual setting).
+pub fn on_emergency(app: &AppHandle) {
+    let c = &launcher(app).controller;
+    let now = now_ms();
+    if now - c.last_emergency.load(Ordering::SeqCst) < 2000 {
+        return;
+    }
+    c.last_emergency.store(now, Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // A quick menu open (or stuck invisible) over the game goes away
+        // first, without handing focus back to the game.
+        if overlay::visible(&app) {
+            overlay::hide_now(&app, false).await;
+        }
+        for attempt in 0..4 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            games::show_launcher(&app, None).await;
+            if games::launcher_in_front(&app) {
+                break;
+            }
+        }
+    });
 }
 
 fn on_guide_fresh(app: &AppHandle) {

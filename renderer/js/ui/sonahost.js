@@ -4,6 +4,11 @@
 // live 360sona frame once, and the fresh model is exported and kept, so
 // the next time is offline again. Off in Settings, a game running or the
 // surface gone: the host is destroyed outright, never just hidden.
+//
+// Direct commands (V40, as Edley asked): whenever he is on screen,
+// LT/RT spin him, X waves, Y plays a gesture — no mode to enter first.
+// Those four buttons do nothing else on Home, so navigation behind him
+// never moves; every other press falls through to the surface.
 
 import { state, api, setSetting, on } from '../state.js';
 import { h } from '../util.js';
@@ -51,7 +56,8 @@ export class SonaHost {
       (this.hintEl = h('div', { class: 'sona-hint', text: t('LT / RT spin · X wave · Y play') }))
     );
     this.funIdx = 0;
-    // A click (or tap) on him is a poke: he answers with a gesture.
+    this.pendingTurn = 0; // spin asked for while only the live frame is up
+    // A click (or tap) on him pokes him: a fun gesture, like Y.
     this.el.addEventListener('click', () => this.handleAction('y'));
     // An achievement landed while he is standing there: he celebrates.
     // While a game runs the host is torn down, so this costs nothing.
@@ -62,7 +68,7 @@ export class SonaHost {
     this.offline = null;
     this.shownFor = null;
     this.offSettings = on('settings', (k) => {
-      if (k === null || ['avatar3d', 'avatarManifest', 'avatarModel', 'profileName'].includes(k)) this.sync();
+      if (k === null || ['avatar3d', 'avatarOnBoot', 'avatarWhere', 'avatarManifest', 'avatarModel', 'profileName'].includes(k)) this.sync();
     });
     this.offSleep = on('sleep', () => this.sync());
     this._vis = () => this.sync();
@@ -71,6 +77,18 @@ export class SonaHost {
 
   get active() {
     return !!(this.el.parentElement && this.el.offsetParent);
+  }
+
+  /** Home rolled down into the cards: he steps aside (see avatar.css). */
+  setDeep(deep) {
+    this.deep = !!deep;
+  }
+
+  /** Home tells him which tile is selected (explore/store/epicstore/game…). */
+  setContext(type) {
+    if (this.context === type) return;
+    this.context = type;
+    this.sync();
   }
 
   sync() {
@@ -82,6 +100,9 @@ export class SonaHost {
       hidden: document.hidden,
       home: this.kind === 'home' && this.active,
       welcome: this.kind === 'welcome' && !!this.el.parentElement,
+      onBoot: s.avatarOnBoot !== false,
+      where: s.avatarWhere || 'main',
+      context: this.context || 'explore',
     });
     if (!show) {
       this.teardown();
@@ -103,7 +124,13 @@ export class SonaHost {
     this.offline = off;
     const ok = await off.show(url, { wave: this.kind === 'welcome' }).catch(() => false);
     if (this.offline !== off) return;
-    if (ok) this.el.classList.add('on');
+    if (ok) {
+      this.el.classList.add('on');
+      if (this.pendingTurn) {
+        off.turnBy(this.pendingTurn);
+        this.pendingTurn = 0;
+      }
+    }
     else {
       // The saved model would not load: fall back to the live figure once.
       this.offline = null;
@@ -139,27 +166,56 @@ export class SonaHost {
   }
 
   /**
-   * LT/RT spin him, X waves, Y plays the next fun gesture. The saved
-   * model turns for real; the live frame has no turn call, so spinning
-   * waits for the saved copy (it is exported the first time he shows),
-   * while gestures go through its play call. Returns false when there
-   * is no figure to answer, so the keys fall through to the surface.
+   * Only the live frame up (no saved model yet): export now, so LT/RT
+   * spin for real as soon as the offline copy lands. Gestures already
+   * work on the live frame meanwhile (play {clip}).
+   */
+  ensureModel() {
+    if (this.offline || !this.live) return;
+    const manifest = isManifest(state.settings.avatarManifest) ? state.settings.avatarManifest : null;
+    if (manifest && state.settings.avatarModelFor !== manifest) {
+      const frame = this.live;
+      saveAvatarModel(frame, manifest).then((ok) => {
+        if (ok && this.live === frame) this.sync();
+      });
+    }
+  }
+
+  wave() {
+    if (this.offline) this.offline.wave();
+    else if (this.live) this.live.play('Hello there!').catch(() => {});
+  }
+
+  playFun() {
+    if (this.offline) this.offline.interact();
+    else if (this.live) this.live.play(FUN_CLIPS[this.funIdx++ % FUN_CLIPS.length]).catch(() => {});
+  }
+
+  /**
+   * Direct commands, whenever he is standing there: LT/RT spin, X waves,
+   * Y plays. Nothing else is ours — arrows, confirm, Back, Guide and the
+   * rest fall through, so Home navigates exactly as before. Spinning
+   * the live frame is impossible (no turn call), so the turn is
+   * remembered and applied when the exported model takes over.
    */
   handleAction(action) {
-    if (!this.offline && !this.live) return false;
+    if (this.deep) return false; // stepped aside while the cards are up
+    if ((!this.offline && !this.live) || !this.el.classList.contains('on')) return false;
     if (action === 'l2' || action === 'r2') {
-      if (!this.offline) return false;
-      this.offline.turnBy(action === 'r2' ? 30 : -30);
+      const deg = action === 'r2' ? 30 : -30;
+      if (this.offline) this.offline.turnBy(deg);
+      else {
+        this.pendingTurn += deg;
+        this.ensureModel();
+      }
       return true;
     }
     if (action === 'x') {
-      if (this.offline) this.offline.wave();
-      else this.live.call('play', { key: 'Hello there!' }).catch(() => {});
+      this.wave();
       return true;
     }
     if (action === 'y') {
-      if (this.offline) this.offline.interact();
-      else this.live.call('play', { key: FUN_CLIPS[this.funIdx++ % FUN_CLIPS.length] }).catch(() => {});
+      this.playFun();
       return true;
     }
     return false;
@@ -167,10 +223,11 @@ export class SonaHost {
 
   celebrate() {
     if (this.offline) this.offline.celebrate();
-    else if (this.live) this.live.call('play', { key: 'Hooray!' }).catch(() => {});
+    else if (this.live) this.live.play('Hooray!').catch(() => {});
   }
 
   teardown() {
+    this.pendingTurn = 0;
     this.el.classList.remove('on');
     this.shownFor = null;
     if (this.live) this.live.destroy();

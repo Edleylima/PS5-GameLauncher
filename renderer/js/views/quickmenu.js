@@ -17,7 +17,7 @@ import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
 import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } from '../ui/quickorder.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
-import { t } from '../i18n.js';
+import { t, language } from '../i18n.js';
 import { mainBattery, modelName, powerLabel, batteryIcon, showControllerBattery } from '../dualsense.js';
 import { statusText as dlStatus, progressOf, fmtLeft, pulsing } from '../ui/downloads.js';
 import {
@@ -102,17 +102,37 @@ export async function pickInputDevice(anchor) {
   }
 }
 
-// Always shown; everything else can be hidden with "Customize". A running
-// app's bar icon (app:<id>) is fixed too: it is only there while the app
-// runs, and Customize never hides or moves it.
-const FIXED = new Set(['home', 'game', 'notifications', 'settings', 'power']);
-const isFixed = (id) => FIXED.has(id) || String(id).startsWith('app:');
+// Always shown; everything else can be hidden with "Customize". The
+// running-apps tray is fixed too: it is only there while an app runs, and
+// Customize never hides or moves it.
+const FIXED = new Set(['home', 'game', 'apptray', 'notifications', 'settings', 'power']);
+const isFixed = (id) => FIXED.has(id);
 
 /** Apps running right now (DS4Windows, MSI Afterburner…), oldest first. */
 export function runningAppEntries(games, runningApps, since = {}) {
   return (games || [])
     .filter((g) => g && runningApps && runningApps.has(g.id))
     .sort((a, b) => (since[a.id] || 0) - (since[b.id] || 0));
+}
+
+// The stores "Close Stores" can close, in the order they are named in its
+// messages (the backend reports which of them were really open, wasOpen).
+export const STORE_LABELS = { steam: 'Steam', epic: 'Epic Games', ubisoft: 'Ubisoft Connect', ea: 'EA App' };
+
+/** Display names of the stores that were open, canonical order, no repeats. */
+export function openStoreLabels(wasOpen) {
+  const open = new Set(Array.isArray(wasOpen) ? wasOpen : []);
+  return Object.keys(STORE_LABELS).filter((id) => open.has(id)).map((id) => STORE_LABELS[id]);
+}
+
+/** "Steam, Epic Games and EA App" in the interface language. */
+export function storeListText(wasOpen, lang = 'en') {
+  const labels = openStoreLabels(wasOpen);
+  try {
+    return new Intl.ListFormat(lang, { style: 'long', type: 'conjunction' }).format(labels);
+  } catch {
+    return labels.join(', ');
+  }
 }
 
 // The bar's and the panels' icons are solid, as on the PS5 (icons.js qm*).
@@ -207,6 +227,12 @@ export class QuickMenu {
     on('running', () => {
       if (!this.ctl) return;
       if (this.panelIs('game') && this.panel.item.game?.id !== currentGame()?.id) this.closePanel();
+      // The apps tray follows the apps: its list rebuilds while it is open,
+      // and it closes itself when the last app goes away.
+      if (this.panelIs('apptray')) {
+        if (runningAppEntries(state.games, state.runningApps, state.runningAppsSince).length) this.rebuildPanel();
+        else this.closePanel();
+      }
       if (!this.customizing && !this.panel) this.refreshBar();
       if (!this.panel) this.renderCards(false);
     });
@@ -297,18 +323,15 @@ export class QuickMenu {
       // (Where the Home button is goes along: the wave back to Home starts there.)
       { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); this.router.home(undefined, at); } },
       g ? { id: 'game', game: g, label: g.name, panel: () => this.gamePanel(g) } : null,
-      // Apps running in the background stand beside the game (V39): pressing
-      // one brings its window forward — or opens its interface when it sits
-      // in the tray. They are never closed, paused or suspended from here.
-      ...runningAppEntries(state.games, state.runningApps, state.runningAppsSince).map((a) => ({
-        id: `app:${a.id}`,
-        app: a,
-        label: a.name,
-        run: () => {
-          this.close();
-          openApp(a);
-        },
-      })),
+      // Apps running in the background (DS4Windows, MSI Afterburner…) sit in
+      // one tray beside the game, like the Windows taskbar's hidden-icons
+      // chevron: opening it lists them, picking one brings its window
+      // forward — or opens its interface when it sits in the tray. They are
+      // never closed, paused or suspended from here, and the tray itself is
+      // outside Customize (fixed, anchored; see quickorder.js).
+      runningAppEntries(state.games, state.runningApps, state.runningAppsSince).length
+        ? { id: 'apptray', icon: 'chevronUp', label: 'Running Apps', panel: () => this.appTrayPanel() }
+        : null,
       { id: 'library', icon: 'library', label: 'Game Library', run: () => (close(), this.router.open('library')) },
       { id: 'notifications', icon: 'bell', label: 'Notifications', panel: () => this.notificationsPanel() },
       // Friends, Party and Messages in one card, as the PS5's Game Base (id kept from "Party").
@@ -350,13 +373,13 @@ export class QuickMenu {
     const keepId = focusId || (this.barNav && this.items[this.barNav.index] ? this.items[this.barNav.index].id : null);
     const hidden = this.customHidden || new Set(state.settings.qmHidden || []);
     const barEls = this.items.map((it, i) => {
-      const ic = it.game || it.app
-        ? `<img src="${escapeHtml(gameIconUrl(it.game || it.app) || '')}" alt="">`
+      const ic = it.game
+        ? `<img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt="">`
         : icon(solid(it.id === 'sound' && (sys.muted || sys.volume === 0) ? 'mute' : it.icon));
       const el = h(
         'button',
         {
-          class: `qm-btn fx ${it.app ? 'qm-app' : `qm-${it.id}`}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}`,
+          class: `qm-btn fx qm-${it.id}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}`,
           onmouseenter: () => mouseActive() && this.focus('bar', i, true),
           onclick: () => {
             this.focus('bar', i, true);
@@ -365,8 +388,10 @@ export class QuickMenu {
           },
         },
         h('span', { class: 'qm-label', text: t(it.label) }),
-        h('span', { class: `qm-ic${it.game || it.app ? ' qm-game-ic' : ''}`, html: ic }),
+        h('span', { class: `qm-ic${it.game ? ' qm-game-ic' : ''}`, html: ic }),
         h('span', { class: 'qm-active-dot', 'aria-hidden': 'true' }),
+        // The tray's green dot: apps are running in there (as on the taskbar).
+        it.id === 'apptray' ? h('span', { class: 'qm-tray-dot', 'aria-hidden': 'true' }) : null,
         it.id === 'notifications' ? h('span', { class: 'qm-badge' }) : null,
         it.id === 'music' ? h('span', { class: 'qm-eq', html: '<i></i><i></i><i></i>' }) : null,
         it.id === 'party' ? h('span', { class: 'qm-online' }) : null,
@@ -1340,6 +1365,16 @@ export class QuickMenu {
     el.classList.toggle('disabled', r.type === 'section' || !!(typeof r.disabled === 'function' ? r.disabled() : r.disabled));
     if (r.type === 'section') {
       put(`<span class="qp-section">${escapeHtml(t(typeof r.label === 'function' ? r.label() : r.label))}</span>`);
+      return;
+    }
+    if (r.type === 'app') {
+      // A running app in the tray: its own icon, its name, and that it is
+      // running (never game language: no playtime, no close).
+      const a = r.app;
+      const img = a && gameIconUrl(a);
+      put(
+        `<span class="qp-app-ic">${img ? `<img src="${escapeHtml(img)}" alt="">` : icon('grid')}</span><span class="qp-text"><span class="qp-label">${escapeHtml(a ? a.name : '')}</span><span class="qp-sub qp-app-sub"><i class="qp-app-dot"></i>${escapeHtml(t('Running'))}</span></span>`
+      );
       return;
     }
     if (r.type === 'download') {
@@ -2418,6 +2453,28 @@ export class QuickMenu {
     return { title: 'Power', rows: powerOptions({ close: () => this.close() }) };
   }
 
+  /**
+   * The running-apps tray, above its chevron like the Windows one: every app
+   * running in the background, oldest first. Picking one closes the menu and
+   * brings the app forward (openApp); Back closes only the tray. Apps are
+   * never closed, paused or suspended from here.
+   */
+  appTrayPanel() {
+    const apps = runningAppEntries(state.games, state.runningApps, state.runningAppsSince);
+    return {
+      title: 'Running Apps',
+      panelClass: 'apptray',
+      rows: apps.map((a) => ({
+        type: 'app',
+        app: a,
+        run: () => {
+          this.close();
+          openApp(a);
+        },
+      })),
+    };
+  }
+
   /** Close Steam, Epic, Ubisoft Connect and the EA App (stores.rs). */
   async closeStores() {
     const ok = await confirmDialog({
@@ -2430,7 +2487,29 @@ export class QuickMenu {
     try {
       const r = await api.closeStores();
       if (!r || r.ok === false) throw new Error('close failed');
-      pushNotification({ title: 'Stores closed', body: 'Steam, Epic, Ubisoft and EA were asked to close.', icon: 'bag', kind: 'system' });
+      // Name only the stores that were really open (the backend checked
+      // before closing); an older backend without wasOpen keeps the old text.
+      if (Array.isArray(r.wasOpen) && !openStoreLabels(r.wasOpen).length) {
+        pushNotification({
+          title: 'No stores were open',
+          body: 'Steam, Epic Games, Ubisoft Connect and the EA App were already closed.',
+          icon: 'bag',
+          kind: 'system',
+        });
+      } else if (Array.isArray(r.wasOpen)) {
+        const labels = openStoreLabels(r.wasOpen);
+        pushNotification({
+          title: 'Stores closed',
+          body:
+            labels.length === 1
+              ? t('{store} was asked to close.', { store: labels[0] })
+              : t('{stores} were asked to close.', { stores: storeListText(r.wasOpen, language()) }),
+          icon: 'bag',
+          kind: 'system',
+        });
+      } else {
+        pushNotification({ title: 'Stores closed', body: 'Steam, Epic, Ubisoft and EA were asked to close.', icon: 'bag', kind: 'system' });
+      }
     } catch {
       sfx.error();
       pushNotification({ error: true, title: 'Couldn’t close the stores', icon: 'info', kind: 'system', template: 'A' });
@@ -2495,7 +2574,10 @@ export class QuickMenu {
           bump(this.barNav.current, action);
         }
       } else if (action === 'up') {
-        if (this.panel && this.panel.rail) {
+        if (!this.panel && this.items[this.barNav.index]?.id === 'apptray') {
+          // Up on the tray's chevron opens the tray, as on the taskbar.
+          this.activateBar(this.barNav.index);
+        } else if (this.panel && this.panel.rail) {
           // Return to the selected Social tab, without jumping to the last server.
           this.zone = 'rail';
           sfx.move();
@@ -2557,7 +2639,13 @@ export class QuickMenu {
           this.applyFocus();
         } else sfx.bump();
       } else if (action === 'left' || action === 'right') {
-        if (!this.adjustRow(action === 'left' ? -1 : 1)) sfx.bump();
+        if (this.panelIs('apptray')) {
+          // In the tray every arrow walks the apps, as in the Windows one.
+          if (nav.move(action === 'left' ? -1 : 1)) {
+            sfx.move();
+            this.applyFocus();
+          } else sfx.bump();
+        } else if (!this.adjustRow(action === 'left' ? -1 : 1)) sfx.bump();
       } else if (action === 'confirm') {
         if (nav.current) this.activateRow(nav.current._row, nav.current);
       } else if ((action === 'x' || action === 'l1' || action === 'r1') && this.panel.player) this.mediaKey(action);

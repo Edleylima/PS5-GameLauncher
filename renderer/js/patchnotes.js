@@ -4,6 +4,43 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.40.0': {
+    from: '2.39.0',
+    sections: [
+      {
+        id: 'menus',
+        icon: 'power',
+        title: 'Quick Menu',
+        items: [
+          ['An App Tray in the Quick Menu', 'Running apps no longer stand loose in the quick-menu bar. They live in a tray, like the Windows one: one little arrow beside the game, and opening it shows DS4Windows, MSI Afterburner and the rest running. Picking one brings its window forward or opens its interface. Apps are still never closed, paused or suspended, and games are untouched.'],
+          ['Close Stores Names the Open Ones', 'Closing the stores now says which ones were really open — Steam and EA App, say — instead of naming all four every time. If none was open, it says so.'],
+          ['Emergency Return to the Launcher', 'Stuck in a game where neither the quick menu nor the Xbox windows show — a game with no controller support holding the screen? Hold L1, R1 and Options together for two seconds and the launcher comes back to the front, without closing the game. The sequence is also in Settings › Accessories › Shortcuts and in the User Guide.'],
+        ],
+      },
+      {
+        id: 'files',
+        icon: 'folder',
+        title: 'Files',
+        items: [
+          ['A File Explorer in Settings', 'Settings › Storage › Files opens a file explorer like the Windows one, driven by the controller: open, copy, cut, paste, move and delete files and folders without leaving the launcher. Copy or Cut marks the item, Paste here lands it in the folder you are in, and a cut only leaves once the paste succeeds. Deleting asks first and goes to the Recycle Bin, so it can be undone in Windows; system folders are protected and say so instead of letting anything vanish.'],
+          ['Music Volume per Game', 'Options › Theme Music › Music Volume sets each game’s theme volume on its own, 0 to 100%, saved on the game and heard at once while you adjust it. Games without their own volume follow the general setting.'],
+          ['Your Own Game Folders', 'Settings › Library › Game Folders now suggests D:\\Jogos and C:\\Jogos right there, one press to add. Folders you add are searched for games just like the stores — each sub-folder is one game, its main program detected and installers ignored — and Scan Now searches the stores and your folders together. Removing a folder takes its games out of the library and deletes no files.'],
+        ],
+      },
+      {
+        id: 'avatar',
+        icon: 'user',
+        title: 'Avatar',
+        items: [
+          ['Direct Commands', 'Whenever the avatar is on Home he answers straight away, no mode to enter: LT and RT spin him, X waves, Y plays a gesture — and the launcher behind him does not move. The buttons that did nothing on the television were sending the wrong call to the live figure; that is fixed, and he stands back near his old spot on Home, a touch higher so his phrases clear the cards, without the washed-out light around him, and his hands no longer cut off at an invisible wall when he opens his arms.'],
+          ['Where the Avatar Appears', 'By default he now stands only on the main tab and the Steam and Epic store tiles, instead of over a game’s progress and achievements. Settings › Users and Accounts › Avatar › Where the Avatar Appears can put him on every tab, Games and Apps included.'],
+          ['He Steps Aside', 'Rolling down into Explore’s cards, the avatar now slides aside with the scroll instead of standing fixed while the cards pass under him. Roll back up and he returns to his spot.'],
+          ['Avatar on Start-Up', 'Settings › Users and Accounts › Avatar gained Avatar on Start-Up. Off, he only appears on Home, instead of flashing up on the start screens and vanishing again.'],
+          ['A Tidy Editor', 'The editor is organised in three tabs — Clothes, Face and Body — each with its own sections, one step per press instead of jumping down the list, and only the big avatar on show, no little preview. The wardrobe now shows the chosen body’s items (plus unisex ones) instead of mixing men’s and women’s together.'],
+        ],
+      },
+    ],
+  },
   '2.39.0': {
     from: '2.38.0',
     sections: [

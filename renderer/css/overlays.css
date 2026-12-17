@@ -2331,6 +2331,11 @@ body[data-input="mouse"] .fb-crumb:hover {
   box-shadow: none;
 }
 
+/* Cut, waiting for Paste here: faded, as in Windows Explorer. */
+.fb-row.fb-cut {
+  opacity: 0.45;
+}
+
 .fb-check {
   flex: none;
   width: 3.6rem;

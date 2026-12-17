@@ -19,6 +19,8 @@ pub static EXE_SKIP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(unins|uninstall|setup|install|crash|report|redist|vcredist|vc_redist|dxsetup|dotnet|directx|helper|updater|update|patcher|prereq|easyanticheat|eac_|be_service|battleye|cefprocess|webhelper|notification|overlay|benchmark|config|settings|server|editor|console|dump|7z|python|java|unity ?crash)").unwrap()
 });
 static SKIP_DIRS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(redist|_commonredist|directx|support|tools|docs?|engine|__installer|crashreport)").unwrap());
+// A .bat/.cmd in a game folder with one of these names is its launcher.
+static BAT_LAUNCHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(play|jogar|start|iniciar|run|launch|launcher|game|jogo)$").unwrap());
 static SHORTCUT_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\s*-\s*(shortcut|verknüpfung|raccourci|acceso directo|collegamento|atalho)$").unwrap());
 pub static STEAM_EXCLUDED_NAMES: LazyLock<Regex> = LazyLock::new(|| {
@@ -176,9 +178,36 @@ fn best_exe_in(dir: &str, folder_name: &str, depth: u32, budget: &mut usize) -> 
     best
 }
 
-/// Scan a folder for game shortcuts (.lnk/.url/.exe/.bat). Sub-folders that
-/// contain shortcuts are scanned too; sub-folders without shortcuts are treated
-/// as game install folders and the best executable inside is picked.
+/// What a record actually starts, as a dedup key: the same .exe/.bat with the
+/// same arguments is the same game, however it was found (store, manual add,
+/// two overlapping game folders…). Store games start through a URI, but
+/// their .exe on disk still identifies them. None when nothing to compare.
+pub fn launch_key(g: &Value) -> Option<String> {
+    let is_program = |p: &str| {
+        let p = p.trim().to_lowercase();
+        p.ends_with(".exe") || p.ends_with(".bat") || p.ends_with(".cmd")
+    };
+    let mut target = g["launch"]["target"].as_str().unwrap_or("");
+    if !is_program(target) {
+        target = g["exe"].as_str().unwrap_or("");
+    }
+    if !is_program(target) {
+        return None;
+    }
+    let args = g["launch"]["args"].as_str().unwrap_or("").trim().to_lowercase();
+    Some(format!("{}|{args}", normalize(target.trim()).to_lowercase()))
+}
+
+/// Scan a folder the user picked as a games folder (D:\Jogos, C:\Jogos, a
+/// shortcuts folder…). Files in the folder itself: shortcuts (.lnk/.url),
+/// programs (.exe) and batch files (.bat/.cmd) each become an entry.
+/// Sub-folders that contain shortcuts are scanned too; any other sub-folder
+/// is one installed game (one game per sub-folder, named after it): its main
+/// executable is picked (find_best_exe, up to two levels in, installers and
+/// redists ignored), unless a .bat/.cmd in its root is clearly its launcher
+/// (named after the game, or Play/Jogar/Start…) — that one starts the game
+/// instead, and the .exe is kept for the icon and running detection. A game
+/// with only a .bat/.cmd joins through it.
 pub fn scan_folder(folder: &str) -> Vec<Value> {
     let mut games = Vec::new();
     let Ok(read) = fs::read_dir(folder) else { return games };
@@ -200,26 +229,50 @@ pub fn scan_folder(folder: &str) -> Vec<Value> {
     }
 
     for (name, ft) in &entries {
-        if !ft.is_dir() || name.starts_with('.') || name.starts_with('$') {
+        if !ft.is_dir() || name.starts_with('.') || name.starts_with('$') || SKIP_DIRS.is_match(name) {
             continue;
         }
         let full = join(&[folder, name]);
         let Ok(sub) = fs::read_dir(&full) else { continue };
-        let shortcuts: Vec<String> = sub
+        let sub_files: Vec<String> = sub
             .flatten()
             .filter(|s| s.file_type().is_ok_and(|t| t.is_file()))
             .filter_map(|s| s.file_name().into_string().ok())
-            .filter(|n| matches!(extname(n).as_str(), ".lnk" | ".url"))
             .collect();
+        let shortcuts: Vec<&String> = sub_files.iter().filter(|n| matches!(extname(n).as_str(), ".lnk" | ".url")).collect();
         if !shortcuts.is_empty() {
             for s in shortcuts {
-                if let Some(g) = describe_file(&join(&[&full, &s]), &extra) {
+                if let Some(g) = describe_file(&join(&[&full, s]), &extra) {
                     games.push(g);
                 }
             }
             continue;
         }
-        if let Some(best) = find_best_exe(&full, name) {
+        // One game per sub-folder. Batch launchers in its root (installers
+        // and uninstallers ignored, like .exe files): one named after the
+        // game or Play/Jogar/Start… wins over the .exe; any other only
+        // joins when the folder has no plausible .exe at all.
+        let mut bats: Vec<(String, f64)> = sub_files
+            .iter()
+            .filter(|n| matches!(extname(n).as_str(), ".bat" | ".cmd") && !EXE_SKIP.is_match(n))
+            .map(|n| (join(&[&full, n]), similarity(&stem(n), name)))
+            .collect();
+        bats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let bat_launcher = bats.iter().find(|(file, score)| *score >= 0.8 || BAT_LAUNCHER.is_match(&stem(file))).map(|(file, _)| file.clone());
+        let best = find_best_exe(&full, name);
+        let bat = bat_launcher.or_else(|| if best.is_none() { bats.first().map(|(file, _)| file.clone()) } else { None });
+        if let Some(bat) = bat {
+            games.push(json!({
+                "id": hash_id("dir", &full),
+                "name": tidy_name(name),
+                "path": full,
+                "folder": folder,
+                "source": "folder",
+                "exe": best.as_ref().map(|b| b.file.clone()),
+                "installDir": full,
+                "launch": { "type": "shell", "target": bat },
+            }));
+        } else if let Some(best) = best {
             games.push(json!({
                 "id": hash_id("dir", &full),
                 "name": tidy_name(name),

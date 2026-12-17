@@ -30,7 +30,18 @@ let failures = 0; // consecutive load/play failures for failureKey (bounded retr
 let failureKey = null;
 let noneKey = null; // request key known to have no theme: don't look it up again
 
-const volume = () => ((state.settings.themeMusicVolume ?? 50) / 100) * 0.8;
+// The selected game's own volume when it has one (Options › Theme Music
+// › Music Volume), else the general setting. 0-100 either way.
+export function themeVolumeFor(game) {
+  const own = game && typeof game.themeMusicVolume === 'number' ? game.themeMusicVolume : null;
+  return Math.max(0, Math.min(100, own ?? state.settings.themeMusicVolume ?? 50));
+}
+const volume = () => (themeVolumeFor(state.games.find((g) => g.id === wanted)) / 100) * 0.8;
+
+/** A game's music volume changed in its options: hear it at once. */
+export function themeVolumeChanged(id) {
+  if (id === wanted) setThemeVolume(volume());
+}
 
 function allowed() {
   return ready && !held && !otherMedia && state.settings.themeMusic === true && state.window.focused !== false && !state.asleep && state.running.size === 0;
@@ -219,6 +230,7 @@ export function themeFocus(game) {
     return;
   }
   wanted = id;
+  setThemeVolume(volume());
   failures = 0;
   failureKey = null;
   noneKey = null;

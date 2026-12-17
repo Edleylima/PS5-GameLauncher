@@ -255,7 +255,7 @@ const STEPS = [
                   icon: 'trash',
                   danger: true,
                   run: async () => {
-                    if (await confirmDialog({ title: 'Remove this folder?', message: t('Games found in\n{folder}\nwill be removed from the library.', { folder: f }), confirmLabel: 'Remove', danger: true })) await api.removeFolder(f);
+                    if (await confirmDialog({ title: 'Remove this folder?', message: t('Games found in\n{folder}\nwill be removed from the library. No files will be deleted.', { folder: f }), confirmLabel: 'Remove', danger: true })) await api.removeFolder(f);
                   },
                 },
               ],

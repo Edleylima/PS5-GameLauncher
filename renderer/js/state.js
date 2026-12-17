@@ -238,8 +238,22 @@ export function isAppEntry(g) {
   if (g.appTab === true || g.category === 'app') return true;
   if (g.appTab === false || g.category === 'media') return false;
   if (g.source !== 'folder' && g.source !== 'manual') return false;
+  // A game found in a games folder (D:\Jogos\Some Game) that starts through
+  // its own .bat/.cmd launcher is a game, not an Apps-tab batch shortcut:
+  // those sit loose in a shortcuts folder and have no install folder.
+  if (g.installDir) return false;
   const target = String((g.launch && g.launch.target) || g.path || g.exe || '');
   return /\.(bat|cmd)$/i.test(target.trim());
+}
+
+/** The usual places games live outside the stores, offered in Settings › Library. */
+export const SUGGESTED_GAME_FOLDERS = ['D:\\Jogos', 'C:\\Jogos'];
+
+/** Suggestions not added yet (Windows paths: case and a trailing slash don't count). */
+export function suggestedGameFolders(folders) {
+  const norm = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
+  const have = new Set((folders || []).map(norm));
+  return SUGGESTED_GAME_FOLDERS.filter((p) => !have.has(norm(p)));
 }
 
 export function gamesIn(category) {

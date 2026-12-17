@@ -420,6 +420,16 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         emulators::rom_of_launch(&g["launch"]).and_then(|r| roms.get(&r).copied())
     };
     let mut index: HashMap<String, usize> = list.iter().enumerate().map(|(i, g)| (s(g, "id").to_string(), i)).collect();
+    // The same program found twice is one game: a store/manual entry (or the
+    // first game folder that found it) wins over a game-folder copy, so
+    // adding D:\Jogos never duplicates a game already in the library, and
+    // overlapping folders (D:\Jogos and D:\Jogos\Some Game) don't either.
+    let mut claimed: HashSet<String> = found
+        .iter()
+        .filter(|r| s(r, "source") != "folder")
+        .chain(list.iter().filter(|g| s(g, "source") == "manual"))
+        .filter_map(scanner::launch_key)
+        .collect();
     let mut seen = HashSet::new();
     let mut added = Vec::new();
 
@@ -433,6 +443,14 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         }
         if rom_shortcut(r).is_some() {
             continue;
+        }
+        if s(r, "source") == "folder" {
+            if let Some(key) = scanner::launch_key(r) {
+                if claimed.contains(&key) {
+                    continue; // already in as that same program
+                }
+                claimed.insert(key);
+            }
         }
         seen.insert(id.clone());
         if let Some(&i) = index.get(&id) {
@@ -1002,10 +1020,15 @@ pub async fn set_custom_art(app: &AppHandle, id: &str, kind: &str, file: &Path) 
 pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
     let Some(p) = patch.as_object() else { return Value::Null };
     let done = with_game(app, id, |g| {
-        for k in ["name", "favorite", "hidden", "homePin", "category", "appTab", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation"] {
+        for k in ["name", "favorite", "hidden", "homePin", "category", "appTab", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "themeMusicVolume"] {
             if let Some(v) = p.get(k) {
                 g.insert(k.into(), v.clone());
             }
+        }
+        // themeMusicVolume: 0-100 for this game alone; anything else
+        // follows the general volume setting.
+        if p.contains_key("themeMusicVolume") && !g.get("themeMusicVolume").and_then(|v| v.as_f64()).is_some_and(|v| (0.0..=100.0).contains(&v)) {
+            g.remove("themeMusicVolume");
         }
         // padEmulation: anything else follows the setting.
         if p.contains_key("padEmulation") && !g.get("padEmulation").and_then(|v| v.as_str()).is_some_and(|m| ["dualsense", "dualshock4", "xbox360"].contains(&m)) {

@@ -16,7 +16,7 @@ import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { mountOverlay, FocusList } from './overlay.js';
 import { renderHints } from './glyphs.js';
-import { optionsMenu, textDialog } from './dialogs.js';
+import { optionsMenu, textDialog, confirmDialog, infoDialog } from './dialogs.js';
 import { toast } from './toast.js';
 import { fmtSize } from '../views/storage.js';
 import { t } from '../i18n.js';
@@ -32,6 +32,32 @@ const ROWS_ABOVE = 3;
 
 const join = (dir, name) => (/[\\/]$/.test(dir) ? dir + name : `${dir}\\${name}`);
 const baseName = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+const errText = (err) => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+/**
+ * How careful a path needs us to be, for managing files: 'free', 'warn'
+ * (inside a system folder — an extra explicit warning first) or 'refuse'
+ * (Windows' core, a drive or profile root, the launcher's data). The
+ * backend checks again and has the last word (it also knows the launcher's
+ * own folder); this is so the warning comes before anything is attempted.
+ * `dest` is a folder something is being moved into.
+ */
+export function classifyPath(p, { dest = false, dataDir = null } = {}) {
+  const n = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  const segs = n.split('\\').filter(Boolean);
+  if (segs.length <= 1 || (n.startsWith('\\\\') && segs.length <= 2)) return dest ? 'free' : 'refuse';
+  if (dataDir) {
+    const d = String(dataDir).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    if (n === d || n.startsWith(`${d}\\`)) return 'refuse';
+  }
+  if (segs.length >= 2 && segs[0].endsWith(':')) {
+    if (segs[1] === 'windows') return segs.length === 2 || ['system32', 'syswow64', 'winsxs', 'system', 'inf'].includes(segs[2]) ? 'refuse' : 'warn';
+    if (['program files', 'program files (x86)', 'programdata'].includes(segs[1])) return segs.length === 2 && !dest ? 'refuse' : 'warn';
+    if (segs[1] === 'users' && !dest && segs.length <= 3) return 'refuse';
+    if (['$recycle.bin', 'system volume information', 'recovery'].includes(segs[1])) return 'refuse';
+  }
+  return 'free';
+}
 
 function remember(key, dir) {
   if (!key) return;
@@ -60,7 +86,7 @@ function fileIcon(name) {
  * Open the file browser.
  * @param {object} o
  * @param {string} o.title
- * @param {'file'|'folder'|'view'} [o.mode]  pick a file, pick a folder, or just look
+ * @param {'file'|'folder'|'view'|'manage'} [o.mode]  pick a file, pick a folder, just look, or manage (open/move/delete)
  * @param {string[]} [o.exts]   file mode: the extensions that can be picked
  * @param {boolean} [o.multi]   file mode: several files (Cross marks them)
  * @param {string} [o.start]    folder to open (else the last one used for `key`, else This PC)
@@ -78,8 +104,12 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     let done = false;
     let loading = 0;
     const marked = new Set();
+    // Copy/Cut clipboard (manage mode), like Windows: marking an item does
+    // nothing to it until Paste here; a cut only leaves after the paste
+    // succeeds, a copy stays marked for another paste.
+    let clip = null; // { path, name, dir, cut }
 
-    const titleEl = h('div', { class: 'fb-title', text: t(title || (mode === 'folder' ? 'Choose a Folder' : mode === 'view' ? 'File Location' : 'Choose a File')) });
+    const titleEl = h('div', { class: 'fb-title', text: t(title || (mode === 'folder' ? 'Choose a Folder' : mode === 'view' ? 'File Location' : mode === 'manage' ? 'File Explorer' : 'Choose a File')) });
     const crumbs = h('div', { class: 'fb-crumbs' });
     const placesEl = h('div', { class: 'fb-places' });
     const list = h('div', { class: 'fb-list' });
@@ -89,7 +119,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     const btnDefs = [];
     if (mode === 'folder') btnDefs.push({ id: 'pick', label: 'Select This Folder', primary: true, disabled: () => !dir });
     if (mode === 'file' && multi) btnDefs.push({ id: 'pick', label: () => (marked.size ? t('Add {n} Selected', { n: marked.size }) : t('Add Selected')), primary: true, disabled: () => !marked.size });
-    btnDefs.push({ id: 'cancel', label: mode === 'view' ? 'Close' : 'Cancel' });
+    btnDefs.push({ id: 'cancel', label: mode === 'view' || mode === 'manage' ? 'Close' : 'Cancel' });
     const btns = btnDefs.map((b, i) => {
       const el = h('button', { class: `fb-btn fx${b.primary ? ' primary' : ''}` });
       el.addEventListener('mouseenter', () => mouseActive() && !el.classList.contains('disabled') && focusZone('buttons', i));
@@ -308,7 +338,10 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     /* ---- Focus ---------------------------------------------------- */
 
     function paint() {
-      rowEls.forEach((el) => el.classList.toggle('on', marked.has(el._path)));
+      rowEls.forEach((el) => {
+        el.classList.toggle('on', marked.has(el._path));
+        el.classList.toggle('fb-cut', !!(clip && clip.cut && clip.path === el._path));
+      });
       root.classList.toggle('multi', mode === 'file' && multi);
       btns.forEach((el, i) => {
         const b = btnDefs[i];
@@ -326,12 +359,13 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
         if (cur.dir) list.push(['confirm', 'Open']);
         else if (mode === 'file') list.push(['confirm', multi ? (marked.has(listNav.current._path) ? 'Unselect' : 'Select') : 'Select']);
         else if (mode === 'view') list.push(['confirm', 'Select']);
+        else if (mode === 'manage') list.push(['confirm', 'Options']);
       } else if (zone !== 'list') list.push(['confirm', 'Select']);
       if (dir) list.push(['x', 'Up One Level']);
       if (mode === 'folder' && dir) list.push(['y', 'Select This Folder']);
       if (mode === 'file' && multi && marked.size) list.push(['y', 'Add Selected']);
       list.push(['options', 'Options']);
-      list.push(['back', mode === 'view' ? 'Close' : 'Cancel']);
+      list.push(['back', dir ? 'Back' : mode === 'view' || mode === 'manage' ? 'Close' : 'Cancel']);
       renderHints(hints, list);
     }
 
@@ -425,19 +459,213 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
         finish(el._path);
         return;
       }
-      if (mode === 'view') return fileMenu(el);
+      if (mode === 'view' || mode === 'manage') return fileMenu(el);
       sfx.bump();
+    }
+
+    /* ---- Managing files (mode 'manage') --------------------------- */
+
+    // The launcher's data folder, so classifyPath can refuse it by name too
+    // (the backend refuses it either way).
+    let ownDataDir = null;
+    if (mode === 'manage') api.dataDir().then((d) => (ownDataDir = d)).catch(() => {});
+
+    function protectedDialog() {
+      sfx.error();
+      return infoDialog({
+        title: 'Protected',
+        html: escapeHtml(t('This is a protected system or launcher location, so the launcher won’t move or delete it.')),
+      });
+    }
+
+    /** The entry to land on after this one leaves: the next, else the one before. */
+    function neighborName(el) {
+      const shown = sorted(entries);
+      const i = shown.findIndex((e) => e.name === el._entry.name);
+      const next = shown[i + 1] || shown[i - 1];
+      return next ? next.name : null;
+    }
+
+    async function refresh(focusName) {
+      await open(dir, focusName);
+      zone = rowEls.length ? 'list' : 'places';
+      applyZone();
+      updateHints();
+    }
+
+    async function deleteItem(el) {
+      const name = el._entry.name;
+      const level = classifyPath(el._path, { dataDir: ownDataDir });
+      if (level === 'refuse') return protectedDialog();
+      const lines = [el._path];
+      if (el._entry.dir) {
+        const n = await api.fsCount(el._path).catch(() => null);
+        if (n === 0) lines.push(t('This empty folder will go to the Recycle Bin.'));
+        else if (n != null) lines.push(t('This folder and the {n} items inside it will go to the Recycle Bin.', { n }));
+        else lines.push(t('This folder and everything inside it will go to the Recycle Bin.'));
+      } else {
+        lines.push(t('It will go to the Recycle Bin, so you can restore it from there.'));
+      }
+      if (level === 'warn') lines.push(t('Warning: this is inside a system folder. Deleting the wrong thing here can stop programs or Windows itself from working.'));
+      const ok = await confirmDialog({
+        title: t('Delete {name}?', { name }),
+        message: lines.join('\n'),
+        confirmLabel: level === 'warn' ? 'Delete Anyway' : 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+      const focus = neighborName(el);
+      try {
+        await api.fsDelete(el._path, { confirmedSystem: level === 'warn' });
+        toast({ title: t('{name} moved to the Recycle Bin', { name }), icon: 'trash' });
+        await refresh(focus);
+      } catch (err) {
+        sfx.error();
+        toast({ error: true, template: 'A', title: t('Couldn’t delete {name}', { name }), body: t(errText(err)), icon: 'info' });
+      }
+    }
+
+    /**
+     * Move or copy `item` ({ path, name, dir }) into destDir, with the
+     * same protections either way: protected places refused, system
+     * folders warned, an existing file only replaced after confirmation
+     * (and it goes to the Recycle Bin). Returns true when it landed.
+     */
+    async function transferItem(item, destDir, { copy = false } = {}) {
+      const { name } = item;
+      const level = classifyPath(item.path, { dataDir: ownDataDir });
+      if (level === 'refuse') {
+        protectedDialog();
+        return false;
+      }
+      const norm = (p) => String(p).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      const sameFolder = norm(destDir) === norm(item.path.replace(/[\\/][^\\/]+[\\/]*$/, ''));
+      // Pasting a copy beside its original: Windows names it "name - Copy".
+      let destName = name;
+      if (copy && sameFolder) {
+        const dot = item.dir ? -1 : name.lastIndexOf('.');
+        const stem = dot > 0 ? name.slice(0, dot) : name;
+        const ext = dot > 0 ? name.slice(dot) : '';
+        destName = t('{name} - Copy', { name: stem }) + ext;
+        for (let n = 2; await api.fsKind(join(destDir, destName)).catch(() => null); n++) {
+          destName = `${t('{name} - Copy', { name: stem })} (${n})${ext}`;
+        }
+      } else if (!copy && sameFolder) {
+        toast({ title: t('It is already in that folder.'), icon: 'info' });
+        return false;
+      }
+      const destLevel = classifyPath(destDir, { dest: true, dataDir: ownDataDir });
+      if (destLevel === 'refuse') {
+        protectedDialog();
+        return false;
+      }
+      if (item.dir && (norm(destDir) === norm(item.path) || norm(destDir).startsWith(`${norm(item.path)}\\`))) {
+        sfx.error();
+        toast({ error: true, template: 'A', title: t(copy ? 'Couldn’t copy {name}' : 'Couldn’t move {name}', { name }), body: t(copy ? 'A folder can’t be copied into itself.' : 'A folder can’t be moved into itself.'), icon: 'info' });
+        return false;
+      }
+      let overwrite = false;
+      const existing = await api.fsKind(join(destDir, destName)).catch(() => null);
+      if (existing) {
+        if (existing === 'dir' || item.dir) {
+          sfx.error();
+          toast({ error: true, template: 'A', title: t(copy ? 'Couldn’t copy {name}' : 'Couldn’t move {name}', { name }), body: t('A folder with that name is already there, so it can’t be replaced.'), icon: 'info' });
+          return false;
+        }
+        const ok = await confirmDialog({
+          title: t('Replace {name}?', { name: destName }),
+          message: t('A file with that name is already in {folder}. It will go to the Recycle Bin and this one will take its place.', { folder: baseName(destDir) }),
+          confirmLabel: 'Replace',
+          danger: true,
+        });
+        if (!ok) return false;
+        overwrite = true;
+      }
+      const warn = level === 'warn' || destLevel === 'warn';
+      if (warn) {
+        const ok = await confirmDialog({
+          title: t(copy ? 'Copy {name}?' : 'Move {name}?', { name }),
+          message: `${item.path}\n${t('Warning: this is inside a system folder. Moving the wrong thing here can stop programs or Windows itself from working.')}`,
+          confirmLabel: copy ? 'Copy Anyway' : 'Move Anyway',
+          danger: true,
+        });
+        if (!ok) return false;
+      }
+      try {
+        if (copy) await api.fsCopy(item.path, destDir, { overwrite, confirmedSystem: warn, destName });
+        else await api.fsMove(item.path, destDir, { overwrite, confirmedSystem: warn });
+        toast({ title: t(copy ? 'Copied {name} to {folder}' : 'Moved {name} to {folder}', { name: destName, folder: baseName(destDir) }), icon: copy ? 'copy' : 'folder' });
+        return true;
+      } catch (err) {
+        sfx.error();
+        toast({ error: true, template: 'A', title: t(copy ? 'Couldn’t copy {name}' : 'Couldn’t move {name}', { name }), body: t(errText(err)), icon: 'info' });
+        return false;
+      }
+    }
+
+    async function moveItem(el) {
+      const level = classifyPath(el._path, { dataDir: ownDataDir });
+      if (level === 'refuse') return protectedDialog();
+      const destDir = await browseFiles({ title: t('Move {name} to…', { name: el._entry.name }), mode: 'folder', start: dir, key: 'moveDest' });
+      if (!destDir) return;
+      const focus = neighborName(el);
+      if (await transferItem({ path: el._path, name: el._entry.name, dir: el._entry.dir }, destDir)) await refresh(focus);
+    }
+
+    /** Copy or Cut: only marks the item; Paste here does the work. */
+    function markClip(el, cut) {
+      const level = classifyPath(el._path, { dataDir: ownDataDir });
+      if (cut && level === 'refuse') return protectedDialog();
+      clip = { path: el._path, name: el._entry.name, dir: el._entry.dir, cut };
+      sfx.select();
+      toast({
+        title: t(cut ? '{name} cut — go to the destination and choose Paste here.' : '{name} copied — go to the destination and choose Paste here.', { name: el._entry.name }),
+        icon: cut ? 'scissors' : 'copy',
+      });
+      paint();
+    }
+
+    async function pasteHere() {
+      if (!clip || !dir) return sfx.bump();
+      const item = clip;
+      const landed = await transferItem(item, dir, { copy: !item.cut });
+      if (!landed) return;
+      // A cut is spent once it lands; a copy stays for another paste.
+      if (item.cut) clip = null;
+      await refresh(item.name);
     }
 
     async function fileMenu(el) {
       sfx.select();
+      if (mode !== 'manage') {
+        await optionsMenu({
+          title: el._entry.name,
+          anchor: el,
+          side: 'below-right',
+          items: [
+            { label: 'Open', icon: 'play', run: () => api.fsOpen(el._path) },
+            { label: 'Show in File Explorer', icon: 'external', run: () => api.fsShowInExplorer(el._path) },
+          ],
+        });
+        return;
+      }
       await optionsMenu({
         title: el._entry.name,
         anchor: el,
         side: 'below-right',
         items: [
-          { label: 'Open', icon: 'play', run: () => api.fsOpen(el._path) },
+          {
+            label: 'Open',
+            icon: el._entry.dir ? 'folder' : 'play',
+            run: () => (el._entry.dir ? open(el._path, null, 'in') : api.fsOpen(el._path)),
+          },
+          { label: 'Copy', icon: 'copy', run: () => markClip(el, false) },
+          { label: 'Cut', icon: 'scissors', run: () => markClip(el, true) },
+          { label: 'Move to…', icon: 'folder', run: () => moveItem(el) },
+          { label: 'Delete', icon: 'trash', run: () => deleteItem(el) },
           { label: 'Show in File Explorer', icon: 'external', run: () => api.fsShowInExplorer(el._path) },
+          { section: true },
+          ...generalItems(true),
         ],
       });
     }
@@ -453,71 +681,82 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       }
     }
 
-    async function options() {
-      sfx.select();
+    /** Go to a Path, New Folder, Sort, the way out to File Explorer. */
+    function generalItems(forItem = false) {
       const cur = zone === 'list' && listNav.current && !listNav.current._entry.place ? listNav.current._path : null;
       const SORTS = [
         { value: 'name', label: 'Name' },
         { value: 'date', label: 'Date Modified' },
         { value: 'size', label: 'Size' },
       ];
-      await optionsMenu({
-        title: t('Options'),
-        anchor: hints,
-        side: 'above',
-        items: [
-          {
-            label: 'Go to a Path…',
-            icon: 'edit',
-            run: async () => {
-              const p = await textDialog({ title: 'Go to a Path', value: dir || '', placeholder: 'C:\\Games' });
-              if (!p || !p.trim()) return;
-              const target = p.trim().replace(/^"|"$/g, '');
-              const kind = await api.fsKind(target).catch(() => null);
-              if (kind === 'dir') open(target, null, 'in');
-              else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || target, baseName(target), 'in');
-              else {
-                sfx.error();
-                toast({ template: 'A', title: t('Can’t open {name}', { name: target }), body: t('This folder isn’t there any more.'), icon: 'info' });
-              }
-            },
+      return [
+        mode === 'manage' && clip && dir
+          ? {
+              label: 'Paste here',
+              icon: 'paste',
+              hint: clip.name,
+              run: () => pasteHere(),
+            }
+          : null,
+        {
+          label: 'Go to a Path…',
+          icon: 'edit',
+          run: async () => {
+            const p = await textDialog({ title: 'Go to a Path', value: dir || '', placeholder: 'C:\\Games' });
+            if (!p || !p.trim()) return;
+            const target = p.trim().replace(/^"|"$/g, '');
+            const kind = await api.fsKind(target).catch(() => null);
+            if (kind === 'dir') open(target, null, 'in');
+            else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || target, baseName(target), 'in');
+            else {
+              sfx.error();
+              toast({ template: 'A', title: t('Can’t open {name}', { name: target }), body: t('This folder isn’t there any more.'), icon: 'info' });
+            }
           },
-          mode === 'folder' && dir
-            ? {
-                label: 'New Folder…',
-                icon: 'folderPlus',
-                run: async () => {
-                  const name = await textDialog({ title: 'New Folder', value: '' });
-                  if (!name || !name.trim()) return;
-                  try {
-                    const made = await api.fsMkdir(dir, name.trim());
-                    await open(dir, baseName(made));
-                  } catch (err) {
-                    sfx.error();
-                    toast({ error: true, template: 'A', title: t('Couldn’t make the folder'), body: t(String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')), icon: 'info' });
-                  }
-                },
-              }
-            : null,
-          dir
-            ? {
-                label: 'Sort by',
-                icon: 'sort',
-                hint: SORTS.find((s) => s.value === sort).label,
-                submenu: true,
-                run: async () => {
-                  const c = await optionsMenu({ title: 'Sort by', anchor: hints, side: 'above', items: SORTS.map((s) => ({ ...s, checked: s.value === sort })) });
-                  if (c && c.value !== sort) {
-                    sort = c.value;
-                    render(listNav.current && listNav.current._entry.name);
-                  }
-                },
-              }
-            : null,
-          cur || dir ? { label: 'Show in File Explorer', icon: 'external', run: () => api.fsShowInExplorer(cur || dir) } : null,
-        ].filter(Boolean),
-      });
+        },
+        (mode === 'folder' || mode === 'manage') && dir
+          ? {
+              label: 'New Folder…',
+              icon: 'folderPlus',
+              run: async () => {
+                const name = await textDialog({ title: 'New Folder', value: '' });
+                if (!name || !name.trim()) return;
+                try {
+                  const made = await api.fsMkdir(dir, name.trim());
+                  await open(dir, baseName(made));
+                } catch (err) {
+                  sfx.error();
+                  toast({ error: true, template: 'A', title: t('Couldn’t make the folder'), body: t(errText(err)), icon: 'info' });
+                }
+              },
+            }
+          : null,
+        dir
+          ? {
+              label: 'Sort by',
+              icon: 'sort',
+              hint: SORTS.find((s) => s.value === sort).label,
+              submenu: true,
+              run: async () => {
+                const c = await optionsMenu({ title: 'Sort by', anchor: hints, side: 'above', items: SORTS.map((s) => ({ ...s, checked: s.value === sort })) });
+                if (c && c.value !== sort) {
+                  sort = c.value;
+                  render(listNav.current && listNav.current._entry.name);
+                }
+              },
+            }
+          : null,
+        !forItem && (cur || dir) ? { label: 'Show in File Explorer', icon: 'external', run: () => api.fsShowInExplorer(cur || dir) } : null,
+      ].filter(Boolean);
     }
+
+    async function options() {
+      // Managing: Options on an item is that item's menu (move, delete…).
+      if (mode === 'manage' && zone === 'list' && listNav.current && !listNav.current._entry.place) return fileMenu(listNav.current);
+      sfx.select();
+      await optionsMenu({ title: t('Options'), anchor: hints, side: 'above', items: generalItems() });
+    }
+
 
     /* ---- Input ---------------------------------------------------- */
 
@@ -525,8 +764,14 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       root,
       (action) => {
         if (action === 'back') {
-          sfx.back();
-          finish(null);
+          // One step at a time: Back climbs a folder, and only closes
+          // the browser once it is already at the top (This PC) — in the
+          // file explorer and in the pickers alike.
+          if (dir) up();
+          else {
+            sfx.back();
+            finish(null);
+          }
           return true;
         }
         if (action === 'options') {
@@ -568,7 +813,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
             updateHints();
             applyZone();
           } else if (action === 'confirm' || action === 'right') {
-            if (action === 'right' && !(listNav.current && listNav.current._entry.dir)) sfx.bump();
+            if (action === 'right' && mode !== 'manage' && !(listNav.current && listNav.current._entry.dir)) sfx.bump();
             else activate();
           } else sfx.bump();
         } else if (zone === 'places') {
@@ -682,4 +927,9 @@ export async function showGameLocation(game) {
 /** A folder to look at (captures, the launcher's data), optionally with one file picked out. */
 export function showFolder(title, dir, file = null) {
   return browseFiles({ title, mode: 'view', start: dir, select: file });
+}
+
+/** Settings › Storage › Files: browse, move and delete, with the controller. */
+export function openFileManager() {
+  return browseFiles({ title: 'File Explorer', mode: 'manage', key: 'files' });
 }

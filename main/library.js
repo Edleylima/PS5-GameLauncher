@@ -1,7 +1,10 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const { app } = require('electron');
+let app = null;
+try {
+  ({ app } = require('electron'));
+} catch {} // plain Node (tests): only the .exe icon fallback needs it
 const scanner = require('./scanner');
 const meta = require('./metadata');
 const emulators = require('./emulators');
@@ -189,6 +192,14 @@ class Library {
     // them gives way to the emulator's own entry (and hands over its history).
     const roms = new Map(found.filter((r) => r.source === 'emulator').map((r) => [path.normalize(r.path).toLowerCase(), r]));
     const romShortcut = (g) => g.source !== 'emulator' && roms.get(emulators.romOfLaunch(g.launch));
+    // The same program found twice is one game: a store/manual entry (or the
+    // first game folder that found it) wins over a game-folder copy, so
+    // adding D:\Jogos never duplicates a game already in the library, and
+    // overlapping folders (D:\Jogos and D:\Jogos\Some Game) don't either.
+    const claimed = new Set();
+    for (const r of found) if (r.source !== 'folder') claimed.add(scanner.launchKey(r));
+    for (const g of this.games) if (g.source === 'manual') claimed.add(scanner.launchKey(g));
+    claimed.delete(null);
     const seen = new Set();
     const added = [];
 
@@ -196,6 +207,11 @@ class Library {
       if (excluded.has(r.id) || seen.has(r.id)) continue;
       if (r.source === 'folder' && r.steamAppId && steamIds.has(r.steamAppId)) continue;
       if (romShortcut(r)) continue;
+      if (r.source === 'folder') {
+        const key = scanner.launchKey(r);
+        if (key && claimed.has(key)) continue; // already in as that same program
+        if (key) claimed.add(key);
+      }
       seen.add(r.id);
       const g = byId.get(r.id);
       if (g) {
@@ -402,7 +418,7 @@ class Library {
 
     // Executable icon as a last-resort tile (an emulator's icon says nothing about the game).
     const exe = g.platform ? null : g.exe || (g.launch && g.launch.type === 'exe' ? g.launch.target : null);
-    if (!art.icon && exe && fs.existsSync(exe)) {
+    if (!art.icon && exe && app && fs.existsSync(exe)) {
       try {
         const img = await app.getFileIcon(exe, { size: 'large' });
         if (!img.isEmpty()) {
@@ -518,8 +534,9 @@ class Library {
   update(id, patch) {
     const g = this.find(id);
     if (!g) return null;
-    const allowed = ['name', 'favorite', 'hidden', 'homePin', 'category', 'appTab', 'lastPlayed', 'launchCount', 'playtime', 'pauseMode', 'launchMode', 'controllerMode', 'padEmulation'];
+    const allowed = ['name', 'favorite', 'hidden', 'homePin', 'category', 'appTab', 'lastPlayed', 'launchCount', 'playtime', 'pauseMode', 'launchMode', 'controllerMode', 'padEmulation', 'themeMusicVolume'];
     for (const k of allowed) if (k in patch) g[k] = patch[k];
+    if ('themeMusicVolume' in patch && !(typeof g.themeMusicVolume === 'number' && g.themeMusicVolume >= 0 && g.themeMusicVolume <= 100)) delete g.themeMusicVolume;
     if ('padEmulation' in patch && !['dualsense', 'dualshock4', 'xbox360'].includes(g.padEmulation)) delete g.padEmulation; // follows the setting
     if ('themeMusic' in patch) {
       // Options › Theme Music: off, a chosen track or file; nothing = found automatically.

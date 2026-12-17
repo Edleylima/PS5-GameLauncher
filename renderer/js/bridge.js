@@ -234,6 +234,10 @@
     fsKind: 'fs:kind',
     fsShowInExplorer: 'fs:showInExplorer',
     fsOpen: 'fs:open',
+    fsMove: 'fs:move',
+    fsCopy: 'fs:copy',
+    fsDelete: 'fs:delete',
+    fsCount: 'fs:count',
 
     emulatorsInfo: 'emulators:info',
     emulatorsSet: 'emulators:set',

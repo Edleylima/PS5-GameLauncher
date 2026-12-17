@@ -45,16 +45,56 @@ export class OfflineAvatar {
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(w, h);
+    // The exported figure is unlit (KHR_materials_unlit): its shading is
+    // baked into the textures, and the bake runs warm and washed on his
+    // side and back while the front looks right. Neutral tone mapping
+    // with a touch less exposure, plus a cool-neutral material tint,
+    // pulls the yellow out at every angle without any light of ours —
+    // no halo, nothing behind him.
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 0.88;
     this.renderer.domElement.style.cssText = 'width:100%;height:100%;display:block';
     this.host.append(this.renderer.domElement);
     this.scene = new THREE.Scene();
-    // The editor's own lighting is baked into the textures; a soft key and
-    // fill keep the figure readable over dark and light art alike.
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.6));
-    const key = new THREE.DirectionalLight(0xffffff, 1.4);
-    key.position.set(1.5, 2.5, 3);
-    this.scene.add(key);
+    // The editor's own lighting is baked into the textures, so the figure
+    // needs almost nothing from us: one soft, neutral ambient and no key
+    // light at all. The old hemisphere + directional pair blew the figure
+    // out and read as a halo of light around his back on the TV (V40).
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.85));
     this.model = gltf.scene;
+    this.model.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) {
+        if (m.color) m.color.set(0xdfe7f4);
+        // The bake is not just warm, it is desaturated on his side and
+        // back (red cap gone pale). A saturation lift in the shader
+        // brings the colour back at every angle; the front, already
+        // right, only gets a touch richer.
+        m.customProgramCacheKey = () => 'sona-colour';
+        m.onBeforeCompile = (shader) => {
+          // The bake washes out toward his back (local -z) and sides,
+          // while the front is right. Correct by local direction: the
+          // front barely changes, the back gets its colour and depth
+          // back. No light of ours is involved.
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vSonaP;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSonaP = position;');
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vSonaP;')
+            .replace(
+              '#include <map_fragment>',
+              `#include <map_fragment>
+               float sonaBack = 1.0 - smoothstep(-0.08, 0.02, vSonaP.z);
+               float sonaSide = smoothstep(0.12, 0.24, abs(vSonaP.x)) * (1.0 - sonaBack);
+               float sonaSat = 1.05 + 0.45 * sonaSide + 1.55 * sonaBack;
+               float sonaLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+               diffuseColor.rgb = mix(vec3(sonaLum), diffuseColor.rgb, sonaSat);
+               diffuseColor.rgb *= 1.0 - 0.38 * sonaBack - 0.06 * sonaSide;
+               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.90, 0.95, 1.08), sonaBack);`
+            );
+        };
+      }
+    });
     const box = new THREE.Box3().setFromObject(this.model);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -64,8 +104,13 @@ export class OfflineAvatar {
     this.scene.add(this.pivot);
     const fov = 32;
     this.camera = new THREE.PerspectiveCamera(fov, w / h, 0.1, 100);
-    const fit = (size.y / 2) / Math.tan((fov * Math.PI) / 360);
-    this.camera.position.set(0, size.y * 0.52, fit * 1.12);
+    // Fit his height AND his arm span: fitting height alone in a narrow
+    // box cut his hands off mid-gesture, as if he stood in an invisible
+    // box (V40). Arms open reach about 1.1x his height across.
+    const tan = Math.tan((fov * Math.PI) / 360);
+    const fitH = ((size.y / 2) / tan) * 1.12;
+    const fitW = (size.y * 0.55) / (tan * (w / h));
+    this.camera.position.set(0, size.y * 0.52, Math.max(fitH, fitW));
     this.camera.lookAt(0, size.y * 0.5, 0);
     this.THREE = THREE;
     this.mixer = new THREE.AnimationMixer(this.model);

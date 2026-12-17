@@ -20,7 +20,7 @@ export function guideCategory(router) {
         items: () => [
           { type: 'header', label: 'Get your games into the launcher' },
           step(1, 'Steam and Epic Games are found automatically. Make sure the Steam and Epic switches are on in Settings › Library.'),
-          step(2, 'For any other game, make a folder (for example "D:\\Game Shortcuts") and put shortcuts to your games in it: .lnk, .url or .exe files.'),
+          step(2, 'For any other game, add the folder where your games live (for example "D:\\Jogos" or "C:\\Jogos"): each sub-folder is one game, and shortcuts (.lnk, .url) in the folder itself work too.'),
           step(3, 'Open Settings › Library and choose Add Folder…, then pick that folder. You can also drag a shortcut or a folder onto the window.'),
           step(4, 'Artwork, logos and descriptions are downloaded automatically. If a game shows the wrong art, open its … menu and choose Change Artwork › Find on Steam…'),
           { type: 'action', icon: 'folderPlus', label: 'Add a Game Folder…', run: () => addGameFolder() },
@@ -92,6 +92,7 @@ export function guideCategory(router) {
           step(1, 'Steam can take over the button. In Steam, open Settings › Controller and turn off the Guide button chord, or close Steam to test.'),
           step(2, 'The Xbox Game Bar can open on the Xbox button. In Windows Settings › Gaming › Game Bar, turn off "Open Game Bar using this button on a controller".'),
           step(3, 'In games, the quick menu also opens with Ctrl+Alt+Home on the keyboard. You can turn the overlay and the shortcut on or off in Settings › System › In-Game Overlay.'),
+          step(4, 'Stuck in a game where neither the quick menu nor the Xbox windows show? Hold L1, R1 and Options together for two seconds: the launcher comes back to the front and the game stays open behind it.'),
           { type: 'action', icon: 'settings', label: 'Go to Overlay Settings', run: go('system', 'In-Game Overlay') },
         ],
       },
