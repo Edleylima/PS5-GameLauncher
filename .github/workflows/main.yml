@@ -93,8 +93,3 @@ jobs:
             gh release upload $tag @assets --clobber
             gh release edit $tag --title $label --notes-file $notesFile
           } else { gh release create $tag @assets --title $label --notes-file $notesFile }
-      - if: steps.gate.outputs.proceed != 'false'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ps5-game-launcher-custom-windows
-          if-no-files-found: error
