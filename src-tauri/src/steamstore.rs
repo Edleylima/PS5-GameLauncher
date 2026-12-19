@@ -719,7 +719,14 @@ async fn translate_news(text: &str, target: &str) -> Option<String> {
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&q={}",
         encode_uri_component(text)
     );
-    let v = get(&url, Duration::from_secs(1800)).await.ok()?;
+    // One retry after a wait: the free endpoint rate-limits bursts
+    // with 429, and a single spaced retry usually lands (V43).
+    let mut v = get(&url, Duration::from_secs(1800)).await.ok();
+    if v.is_none() {
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+        v = get(&url, Duration::from_secs(1800)).await.ok();
+    }
+    let v = v?;
     let joined: String = v[0].as_array()?.iter().filter_map(|seg| seg[0].as_str()).collect();
     let joined = joined.trim().to_string();
     (!joined.is_empty()).then_some(joined)
@@ -731,6 +738,12 @@ async fn translate_news(text: &str, target: &str) -> Option<String> {
 /// summary are translated (ISteamNews itself has no language parameter);
 /// an item that cannot be translated is dropped, never shown in English.
 pub async fn game_news(l: &str) -> Result<Value, String> {
+    // "Press to try again" is a real reload (V43): drop the cached
+    // answers first instead of replaying the same empty result.
+    let (l, refresh) = refresh_lang(l);
+    if refresh {
+        trim_cache();
+    }
     let top = query(&json!({ "start": 0, "count": 40, "sort": 10 }), l).await?;
     let candidates = news_candidates(top["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
     let mut tasks = Vec::new();
@@ -778,26 +791,64 @@ pub async fn game_news(l: &str) -> Result<Value, String> {
             true
         }
     });
-    items.truncate(20);
+    items.truncate(12);
     if let Some(target) = news_target(l) {
-        let mut tasks = Vec::new();
-        for item in items {
-            tasks.push(tokio::spawn(async move {
-                let title = item["title"].as_str().unwrap_or("");
-                let summary = item["summary"].as_str().unwrap_or("");
-                let joined = translate_news(&format!("{title}\n@@@\n{summary}"), target).await?;
-                let (title, summary) = joined.split_once("@@@")?;
-                let mut item = item;
-                item["title"] = json!(title.trim());
-                item["summary"] = json!(summary.trim());
-                Some(item)
-            }));
-        }
+        // Translate in small sequential batches, never all at once
+        // (V43): twenty simultaneous requests to the free endpoint
+        // tripped its rate limit (429), every item was dropped for
+        // failing to translate, and the card said "no news" while
+        // each retry re-fired the same burst and kept the block
+        // alive. Four items ride one request under numbered
+        // markers; batches run one after another with a breath
+        // between them. A batch that still fails drops only its
+        // own items, never the whole card.
         let mut translated = Vec::new();
-        for task in tasks {
-            if let Ok(Some(item)) = task.await {
-                translated.push(item);
+        for batch in items.chunks(4) {
+            let joined_text = batch
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{}\n@@@\n{}",
+                        item["title"].as_str().unwrap_or(""),
+                        item["summary"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n@@@ITEM@@@\n");
+            if let Some(joined) = translate_news(&joined_text, target).await {
+                let parts: Vec<&str> = joined.split("@@@ITEM@@@").collect();
+                if parts.len() == batch.len() {
+                    for (item, part) in batch.iter().zip(parts) {
+                        if let Some((title, summary)) = part.split_once("@@@") {
+                            let mut item = item.clone();
+                            item["title"] = json!(title.trim());
+                            item["summary"] = json!(summary.trim());
+                            translated.push(item);
+                        }
+                    }
+                } else {
+                    // The batch markers did not survive: one item at
+                    // a time, still sequential, rather than losing
+                    // the batch.
+                    for item in batch {
+                        let text = format!(
+                            "{}\n@@@\n{}",
+                            item["title"].as_str().unwrap_or(""),
+                            item["summary"].as_str().unwrap_or("")
+                        );
+                        if let Some(one) = translate_news(&text, target).await {
+                            if let Some((title, summary)) = one.split_once("@@@") {
+                                let mut item = item.clone();
+                                item["title"] = json!(title.trim());
+                                item["summary"] = json!(summary.trim());
+                                translated.push(item);
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                    }
+                }
             }
+            tokio::time::sleep(Duration::from_millis(350)).await;
         }
         items = translated;
     }

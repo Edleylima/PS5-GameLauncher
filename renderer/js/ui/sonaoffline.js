@@ -5,7 +5,7 @@
 // while a game runs (the host is destroyed, not hidden). Three.js is
 // vendored (js/vendor/, MIT) and only loaded when an avatar is shown.
 
-import { resolveClip, funCycle, IDLE_STOCK } from './sonaclips.js';
+import { resolveClip, funCycle, makeBag, IDLE_STOCK } from './sonaclips.js';
 
 let threePromise = null;
 function loadThree() {
@@ -31,11 +31,6 @@ export function pickClips(names, body = 1) {
     celebrate: resolveClip('celebrate', names, body) || resolveClip('clap', names, body),
   };
 }
-
-// Clips where he leaves the ground (hips up to ~1.45x his height in the
-// exported model): the camera steps back while one plays, so the jump
-// never cuts his head off at the top of the box.
-const JUMPY_CLIPS = new Set(['Boing!', 'Zing!', 'BAM!', 'Check me out!', 'Yes!', 'Hooray!', 'Awww yeah!', 'jump', 'jump_squat', 'jump_climb', 'jump_turn_left', 'jump_turn_right', 'crouch_to_float', 'float_up', 'float_hover', 'float_spin_celebrate', 'hop_and_clap_female', 'kick']);
 
 export class OfflineAvatar {
   constructor(host) {
@@ -192,6 +187,9 @@ export class OfflineAvatar {
     this.idleAction = this.clips.idle ? this.mixer.clipAction(this.byName(this.clips.idle)) : null;
     if (this.idleAction) this.idleAction.play();
     this.funIdx = 0;
+    this.lastClip = null;
+    this.funBag = null;
+    this.poolBags = new Map();
     this.playing = null;
     this.queuedClip = null; // asked for mid-gesture: plays after, never over
     // One gesture at a time, and it always runs to its end (V42: a new
@@ -294,7 +292,9 @@ export class OfflineAvatar {
     const clip = this.byName(name);
     if (!clip) return false;
     if (this.playing) {
-      this.queuedClip = name;
+      // The same clip again right behind itself reads as a repeat:
+      // drop it instead of queueing a second showing (V43).
+      if (name !== this.lastClip) this.queuedClip = name;
       return true;
     }
     // The idle must step aside, or its full weight drowns the gesture.
@@ -305,27 +305,33 @@ export class OfflineAvatar {
     action.clampWhenFinished = true;
     action.fadeIn(0.15).play();
     this.playing = action;
-    // He leaves the ground in these: step the camera back before the
-    // peak, or the top of the box takes his head off (Edley's report).
-    // V42's big borders already hold a jump; only a small step back
-    // now, so he does not shrink away mid-gesture.
-    if (JUMPY_CLIPS.has(name)) this.zoomTarget = Math.max(this.baseZoom, 1.16);
+    this.lastClip = name;
+    // The camera never moves for a gesture (V43): V42's big borders
+    // already hold a jump, and the old step-back only made him shrink
+    // and grow again mid-animation, which Edley reported.
     return true;
   }
 
-  /** A quiet gesture of his own while idle; never over a user's. */
+  /** A quiet gesture of his own while idle; never over a user's.
+   *  The pool resolves to distinct clips and plays as a shuffle bag
+   *  (V43): everything in it shows before anything repeats, and the
+   *  clip that just played never comes straight back. */
   idleGesture(pool = IDLE_STOCK) {
     if (!this.mixer || this.playing || this.destroyed) return false;
-    const have = pool.map((n) => resolveClip(n, this.animNames, this.body)).filter(Boolean);
-    if (!have.length) return false;
-    return this.playClip(have[Math.floor(Math.random() * have.length)]);
+    const key = pool.join(',');
+    if (!this.poolBags.has(key)) {
+      const have = [...new Set(pool.map((n) => resolveClip(n, this.animNames, this.body)).filter(Boolean))];
+      if (!have.length) return false;
+      this.poolBags.set(key, makeBag(have));
+    }
+    return this.playClip(this.poolBags.get(key).next(this.lastClip));
   }
 
   /** One named gesture if the model carries it; queues behind a
    *  gesture already playing instead of cutting it (V42). */
   gesture(name) {
     if (!this.mixer || this.destroyed) return false;
-    return this.playClip(resolveClip(name, this.animNames, this.body) || name);
+    return this.playClip(resolveClip(name, this.animNames, this.body) || (this.clips && this.clips.wave) || name);
   }
 
   wave() {
@@ -343,8 +349,9 @@ export class OfflineAvatar {
       return true;
     }
     if (!this.clips || !this.clips.fun.length) return this.wave();
-    const name = this.clips.fun[this.funIdx++ % this.clips.fun.length];
-    return this.playClip(name);
+    // Shuffle bag, not the same fixed order every session (V43).
+    if (!this.funBag) this.funBag = makeBag(this.clips.fun);
+    return this.playClip(this.funBag.next(this.lastClip));
   }
 
   /** An achievement landed while he is on screen. */

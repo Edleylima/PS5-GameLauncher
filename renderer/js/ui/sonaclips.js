@@ -147,6 +147,22 @@ export const EDITOR_FALLBACK = {
   punch: 'BAM!',
   slap: 'BAM!',
   baseball_swing: 'BAM!',
+  baseball_swing_2: 'BAM!',
+  crawl: "What's that down there?",
+  swim: 'Boing!',
+  swim_2: 'Boing!',
+  sit: 'Ahhh...',
+  walk_forward: 'Enter stage left',
+  run_forward: 'Enter stage left',
+  run_forward_2: 'Enter stage left',
+  run_forward_3: 'Enter stage left',
+  push: 'BAM!',
+  pull: 'BAM!',
+  pick_up: 'Stretch',
+  side_step_left: 'Zing!',
+  side_step_right: 'Zing!',
+  step_aside_left: 'Zing!',
+  step_aside_right: 'Zing!',
 };
 
 /** The family of a stock name: laugh_male/laugh_female -> laugh. */
@@ -194,11 +210,11 @@ export const FUN_STOCK = [
   'laugh', 'crouch_cheer', 'jump_turn_left', 'side_step_left',
   'side_step_right', 'crawl', 'sit', 'baseball_swing_2', 'slap_2',
 ];
-export const IDLE_STOCK = ['stretch', 'yawn', 'looks_around', 'laugh', 'confused', 'look_down', 'examine_upper_body', 'checks_hand'];
-export const BORED_STOCK = ['shifts_weight', 'yawn', 'look_down', 'looks_around', 'stand_7'];
+export const IDLE_STOCK = ['stretch', 'yawn', 'looks_around', 'laugh', 'confused', 'look_down', 'examine_upper_body', 'checks_hand', 'wave', 'shocked', 'clap', 'celebrate'];
+export const BORED_STOCK = ['shifts_weight', 'yawn', 'look_down', 'looks_around', 'stand_7', 'confused', 'stretch', 'examine_shoes'];
 export const SLEEP_STOCK = ['sleep'];
-export const EXPLORE_STOCK = ['looks_around', 'look_down', 'confused', 'look_left', 'look_right'];
-export const STORE_STOCK = ['checks_hand', 'pick_me', 'looks_around', 'examine_upper_body'];
+export const EXPLORE_STOCK = ['looks_around', 'look_down', 'confused', 'shocked', 'stretch', 'wave', 'checks_hand', 'examine_upper_body', 'laugh', 'pick_me'];
+export const STORE_STOCK = ['checks_hand', 'pick_me', 'looks_around', 'examine_upper_body', 'clap', 'celebrate', 'laugh', 'wave', 'raise_arms', 'dance'];
 
 /** The Y cycle for this model: stock fun that resolves, no repeats. */
 export function funCycle(available, body = 1) {
@@ -208,6 +224,39 @@ export function funCycle(available, body = 1) {
     if (clip && !out.includes(clip)) out.push(clip);
   }
   return out;
+}
+
+/**
+ * A shuffle bag (V43): every entry plays once before any repeats, the
+ * reshuffle never opens with the clip that just played, and `next`
+ * can also avoid one named clip (the last one on screen). This is
+ * what stops the same gesture landing three times in a row.
+ */
+export function makeBag(items, rng = Math.random) {
+  const all = [...new Set((items || []).filter(Boolean))];
+  let bag = [];
+  let last = null;
+  const refill = () => {
+    bag = [...all];
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+    if (bag.length > 1 && bag[0] === last) [bag[0], bag[1]] = [bag[1], bag[0]];
+  };
+  return {
+    next(avoid = null) {
+      if (!all.length) return null;
+      if (!bag.length) refill();
+      let i = bag.findIndex((x) => x !== avoid && x !== last);
+      if (i < 0) i = bag.findIndex((x) => x !== avoid);
+      if (i < 0) i = 0;
+      const [pick] = bag.splice(i, 1);
+      last = pick;
+      return pick;
+    },
+    get size() { return all.length; },
+  };
 }
 
 /**
@@ -224,7 +273,9 @@ export const PROP_ITEMS = [
 ];
 
 /**
- * The animation that belongs to the game in focus (V42, Edley's ask:
+ * The animations that belong to the game in focus (V42, varied in
+ * V43 so the same one does not repeat: `clip` is the main one, `clips`
+ * the themed bag around it. Edley's ask:
  * on FC the main one is football, by itself, no triangle press). Every
  * clip and prop is still the 360sona project's own — `clip` is a stock
  * name for the saved model (offline), `prop` a carryable performed
@@ -234,18 +285,20 @@ export const PROP_ITEMS = [
  * cycle carries those.
  */
 const GAME_THEMES = [
-  { id: 'starwars', match: /star wars|jedi|skywalker/, clip: 'punch', prop: 'Luke Skywalker Blue Lightsaber' },
-  { id: 'halo', match: /\bhalo\b/, clip: 'punch', prop: 'Gravity Hammer' },
-  { id: 'football', match: /\bfc ?\d|fifa|efootball|pes \d|pro evolution|soccer|futebol|football manager|champions league/, clip: 'kick', prop: 'Spain Soccer Ball' },
-  { id: 'racing', match: /forza|gran turismo|\bf1 ?\d|formula|need for speed|nfs|dirt|wrc|assetto|racing|corrida|rocket league|mario kart|the crew|grid|project cars|beamng|euro truck|american truck/, clip: 'drive', prop: null },
-  { id: 'baseball', match: /mlb|baseball|beisebol/, clip: 'baseball_swing', prop: null },
-  { id: 'basketball', match: /nba|basketball|basquete/, clip: 'jump', prop: null },
-  { id: 'tennisgolf', match: /tennis|tenis|golf|golfe|pga/, clip: 'baseball_swing', prop: null },
-  { id: 'skate', match: /skate|tony hawk|skater/, clip: 'jump', prop: null },
-  { id: 'swim', match: /swim|natacao|surf/, clip: 'swim', prop: null },
-  { id: 'horror', match: /resident evil|silent hill|outlast|amnesia|dead space|alien|horror|terror|five nights|fnaf|phasmophobia/, clip: 'crawl', prop: null },
-  { id: 'fighting', match: /mortal kombat|street fighter|tekken|dragon ball|naruto|smash|fight|boxe|boxing|ufc|wwe/, clip: 'punch', prop: null },
-  { id: 'shooter', match: /call of duty|battlefield|counter|valorant|fortnite|apex|doom|wolfenstein|halo|destiny|overwatch|pubg|warzone|rainbow six|gta|grand theft|red dead|mafia|cyberpunk|fallout|far cry|assassin|god of war|elden|dark souls|witcher|skyrim|zelda|mario|sonic|minecraft|roblox|lego/, clip: 'punch', prop: null },
+  { id: 'starwars', match: /star wars|jedi|skywalker/, clip: 'punch', clips: ['punch', 'spin_left', 'jump', 'celebrate', 'raise_arms'], prop: 'Luke Skywalker Blue Lightsaber' },
+  { id: 'halo', match: /\bhalo\b/, clip: 'punch', clips: ['punch', 'jump', 'spin_right', 'celebrate', 'clap'], prop: 'Gravity Hammer' },
+  { id: 'football', match: /\bfc ?\d|fifa|efootball|pes \d|pro evolution|soccer|futebol|football manager|champions league|rocket league/, clip: 'kick', clips: ['kick', 'celebrate', 'clap', 'jump', 'raise_arms', 'hop_and_clap'], prop: 'Spain Soccer Ball' },
+  { id: 'racing', match: /forza|gran turismo|\bf1 ?\d|formula|need for speed|\bnfs\b|dirt rally|\bwrc\b|assetto|racing|corrida|mario kart|the crew|grid legends|project cars|beamng|euro truck|american truck/, clip: 'drive', clips: ['drive', 'celebrate', 'raise_arms', 'clap', 'jump'], prop: null },
+  { id: 'baseball', match: /mlb|baseball|beisebol/, clip: 'baseball_swing', clips: ['baseball_swing', 'jump', 'celebrate', 'clap'], prop: null },
+  { id: 'basketball', match: /nba|basketball|basquete/, clip: 'jump', clips: ['jump', 'celebrate', 'clap', 'spin_left', 'raise_arms'], prop: null },
+  { id: 'tennisgolf', match: /tennis|tenis|golf|golfe|\bpga\b/, clip: 'baseball_swing', clips: ['baseball_swing', 'clap', 'celebrate', 'looks_around'], prop: null },
+  { id: 'skate', match: /skate|tony hawk|skater/, clip: 'jump', clips: ['jump', 'spin_left', 'spin_right', 'celebrate'], prop: null },
+  { id: 'swim', match: /swim|natacao|surf/, clip: 'swim', clips: ['swim', 'jump', 'celebrate', 'clap'], prop: null },
+  { id: 'horror', match: /resident evil|silent hill|outlast|amnesia|dead space|alien isolation|horror|terror|five nights|fnaf|phasmophobia/, clip: 'shocked', clips: ['shocked', 'confused', 'look_down', 'crawl', 'looks_around'], prop: null },
+  { id: 'fighting', match: /mortal kombat|street fighter|tekken|dragon ball|naruto|smash|fight|boxe|boxing|\bufc\b|\bwwe\b/, clip: 'punch', clips: ['punch', 'jump', 'spin_left', 'slap', 'celebrate'], prop: null },
+  { id: 'platformer', match: /mario|sonic|minecraft|roblox|lego|crash|spyro|rayman|astro/, clip: 'jump', clips: ['jump', 'celebrate', 'dance', 'spin_right', 'clap', 'wave'], prop: null },
+  { id: 'adventure', match: /zelda|witcher|skyrim|elden|dark souls|god of war|assassin|horizon|ghost of|red dead|uncharted|tomb raider/, clip: 'punch', clips: ['punch', 'spin_left', 'looks_around', 'celebrate', 'raise_arms'], prop: null },
+  { id: 'shooter', match: /call of duty|battlefield|counter-strike|valorant|fortnite|apex|doom|wolfenstein|destiny|overwatch|pubg|warzone|rainbow six|gta|grand theft|mafia|cyberpunk|fallout|far cry/, clip: 'punch', clips: ['punch', 'jump', 'spin_right', 'celebrate', 'clap'], prop: null },
 ];
 
 /** The theme for a game name, or null. Accents and case do not matter. */
@@ -257,5 +310,5 @@ export function gameThemeFor(name) {
   if (!n) return null;
   const hit = GAME_THEMES.find((th) => th.match.test(n));
   if (!hit) return null;
-  return { id: hit.id, clip: hit.clip, prop: hit.prop ? PROP_ITEMS.find((p) => p.name === hit.prop) || null : null };
+  return { id: hit.id, clip: hit.clip, clips: hit.clips || [hit.clip], prop: hit.prop ? PROP_ITEMS.find((p) => p.name === hit.prop) || null : null };
 }

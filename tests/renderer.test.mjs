@@ -892,10 +892,10 @@ test('V33 game news translated, quick menu never open frozen', async () => {
   assert.ok(!steam.looksLocalised('New update is now live for the game', 'pt'));
   const steamJs = await readFile(new URL('../main/steamstore.js', import.meta.url), 'utf8');
   assert.match(steamJs, /translate\.googleapis\.com\/translate_a\/single\?client=gtx&sl=auto&tl=/);
-  assert.match(steamJs, /if \(!joined \|\| !joined\.includes\('@@@'\)\) return null;/);
+  assert.match(steamJs, /joined\.split\('@@@ITEM@@@'\)/);
   const steamRs = await readFile(new URL('../src-tauri/src/steamstore.rs', import.meta.url), 'utf8');
   assert.match(steamRs, /"brazilian" => Some\("pt"\)/);
-  assert.match(steamRs, /translate_news\(&format!\("\{title\}\\n@@@\\n\{summary\}"\), target\)/);
+  assert.match(steamRs, /translate_news\(&joined_text, target\)/);
   // Pad forwarding: sequenced, applied at once in the helper (never queued
   // behind suspend/focus), a late "off" cannot kill an open menu's pad.
   const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
@@ -1130,7 +1130,7 @@ test('V42: the avatar main animation matches the game in focus', async () => {
   assert.equal(gameThemeFor('Forza Horizon 5').clip, 'drive');
   assert.equal(gameThemeFor('STAR WARS Jedi: Survivor').prop.name, 'Luke Skywalker Blue Lightsaber');
   assert.equal(gameThemeFor('Mortal Kombat 1').clip, 'punch');
-  assert.equal(gameThemeFor('Resident Evil 4').clip, 'crawl');
+  assert.equal(gameThemeFor('Resident Evil 4').clip, 'shocked');
   assert.equal(gameThemeFor('Some Quiet Indie'), null);
   assert.equal(gameThemeFor(''), null);
   assert.equal(gameThemeFor(null), null);
@@ -1149,6 +1149,59 @@ test('V42: the avatar main animation matches the game in focus', async () => {
   assert.match(gamesRs, /freeze_menu = menu_open/);
   const schema = await readFile(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
   assert.match(schema, /freezeGameOnQuickMenu', 'Freeze the Game When the Quick Menu Opens'/);
+});
+
+test('V43: varied animations, stable size, news batches, big shop icons', async () => {
+  const clips = await import('../renderer/js/ui/sonaclips.js');
+  const { gameThemeFor, makeBag, resolveClip, IDLE_STOCK, EXPLORE_STOCK, STORE_STOCK } = clips;
+  // Shuffle bag: everything plays before anything repeats, and never
+  // the same clip twice in a row, across reshuffles too.
+  const bag = makeBag(['a', 'b', 'c', 'd', 'e']);
+  const seq = Array.from({ length: 200 }, () => bag.next());
+  for (let i = 1; i < seq.length; i++) assert.notEqual(seq[i], seq[i - 1]);
+  assert.deepEqual([...new Set(seq.slice(0, 5))].sort(), ['a', 'b', 'c', 'd', 'e']);
+  // Quiet-screen pools resolve to many distinct editor clips.
+  const editor25 = ['Hello there!', 'Applause', 'Hooray!', 'Yes!', 'Awww yeah!', 'Check me out!', 'Hahaha!', 'Grrrrrrrr!', '*Tear*', '*Yawn*', 'Whuh?', 'Shocked', 'Zzzzzzzzzz', 'Look around', 'Stretch', 'Bling check', '...', 'Just... standing around', "What's that down there?", 'Ahhh...', 'Boing!', 'Zing!', 'BAM!', 'Enter stage left', 'Exit stage right'];
+  for (const pool of [IDLE_STOCK, EXPLORE_STOCK, STORE_STOCK]) {
+    const distinct = new Set(pool.map((n) => resolveClip(n, editor25, 1)).filter(Boolean));
+    assert.ok(distinct.size >= 8, `pool too small: ${distinct.size}`);
+  }
+  // Every theme has a varied bag and resolves offline with only the
+  // editor clips — no theme is ever silent or a single repeat.
+  for (const name of ['EA SPORTS FC 26', 'Forza Horizon 5', 'Resident Evil 4', 'Minecraft', 'God of War', 'Call of Duty', 'STAR WARS Jedi: Survivor', 'Mortal Kombat 1']) {
+    const theme = gameThemeFor(name);
+    assert.ok(theme.clips.length >= 4, name);
+    for (const c of theme.clips) assert.ok(resolveClip(c, editor25, 1), `${name}:${c}`);
+  }
+  assert.equal(gameThemeFor('Minecraft').id, 'platformer');
+  assert.equal(gameThemeFor('God of War').id, 'adventure');
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // Size never changes: no jump zoom, prop stage scaled to match.
+  const offline = await read('renderer/js/ui/sonaoffline.js');
+  assert.doesNotMatch(offline, /JUMPY_CLIPS|zoomTarget = Math\.max/);
+  const host = await read('renderer/js/ui/sonahost.js');
+  assert.match(host, /transform:scale\(0\.62\)/);
+  assert.doesNotMatch(host, /propPerformance\(true\)/);
+  // News: sequential batches + real refresh, both backends.
+  const steamRs = await read('src-tauri/src/steamstore.rs');
+  assert.match(steamRs, /items\.chunks\(4\)/);
+  assert.match(steamRs, /refresh_lang\(l\)/);
+  const steamJs = await read('main/steamstore.js');
+  assert.match(steamJs, /i \+= 4/);
+  assert.match(steamJs, /l = refreshLang\(l\);\n  const top = await query/);
+  const explore = await read('renderer/js/ui/explore.js');
+  assert.match(explore, /force \? `\$\{lang\}!refresh` : lang/);
+  // Editor: live figure shows the clothes at once; icons are big.
+  const editor = await read('renderer/js/ui/sonaeditor.js');
+  assert.match(editor, /Dressing… the turning preview follows/);
+  const css = await read('renderer/css/avatar.css');
+  assert.match(css, /\.sona-ed-item img \{ width: 6\.4rem; height: 6\.4rem;/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.43.0'), /Mais animações, sem repetir/);
+  assert.match(releaseNotes('2.43.0'), /Mesmo tamanho, sempre/);
+  assert.match(releaseNotes('2.43.0'), /Roupa aparece na hora, maior na loja/);
+  assert.match(releaseNotes('2.43.0'), /Notícias dos jogos carregam de novo/);
 });
 
 test('V39: running apps stand in the quick menu, outside the saved order', async () => {

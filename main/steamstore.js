@@ -401,13 +401,21 @@ async function translateNews(text, target) {
   if (!clean) return '';
   if (looksLocalised(clean, target)) return clean;
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(clean)}`;
-  const v = await get(url, 30 * 60 * 1000).catch(() => null);
+  // One retry after a wait: the free endpoint rate-limits bursts
+  // with 429, and a single spaced retry usually lands (V43).
+  let v = await get(url, 30 * 60 * 1000).catch(() => null);
+  if (!v) {
+    await new Promise((r) => setTimeout(r, 1800));
+    v = await get(url, 30 * 60 * 1000).catch(() => null);
+  }
   const joined = ((v && v[0]) || []).map((seg) => (seg && seg[0]) || '').join('').trim();
   return joined || null;
 }
 
 /** Real news about games in general (ISteamNews, no key), newest first. */
 async function gameNews(l) {
+  // "Press to try again" is a real reload (V43), mirror of steamstore.rs.
+  l = refreshLang(l);
   const top = await query({ start: 0, count: 40, sort: 10 }, l);
   const candidates = newsCandidates(top.items);
   const perGame = await Promise.all(candidates.map(async (game) => {
@@ -436,16 +444,37 @@ async function gameNews(l) {
       seen.add(key);
       return true;
     })
-    .slice(0, 20);
+    .slice(0, 12);
   const target = NEWS_TARGETS[lang(l)];
   if (target) {
-    // Title and summary travel together under a marker: one request each.
-    items = (await Promise.all(items.map(async (n) => {
-      const joined = await translateNews(`${n.title}\n@@@\n${n.summary}`, target);
-      if (!joined || !joined.includes('@@@')) return null;
-      const [title, summary] = joined.split('@@@');
-      return { ...n, title: title.trim(), summary: summary.trim() };
-    }))).filter(Boolean);
+    // Small sequential batches, never all at once (V43): twenty
+    // simultaneous requests tripped the free endpoint's rate limit
+    // (429), every item dropped, and each retry re-fired the burst.
+    // Four items ride one request under numbered markers; a failed
+    // batch drops only its own items.
+    const translated = [];
+    for (let i = 0; i < items.length; i += 4) {
+      const batch = items.slice(i, i + 4);
+      const joined = await translateNews(batch.map((n) => `${n.title}\n@@@\n${n.summary}`).join('\n@@@ITEM@@@\n'), target);
+      const parts = joined ? joined.split('@@@ITEM@@@') : [];
+      if (parts.length === batch.length) {
+        batch.forEach((n, j) => {
+          const [title, summary] = parts[j].split('@@@');
+          if (title && summary !== undefined) translated.push({ ...n, title: title.trim(), summary: summary.trim() });
+        });
+      } else if (joined) {
+        // The batch markers did not survive: one item at a time,
+        // still sequential, rather than losing the batch.
+        for (const n of batch) {
+          const one = await translateNews(`${n.title}\n@@@\n${n.summary}`, target);
+          const [title, summary] = one ? one.split('@@@') : [];
+          if (title && summary !== undefined) translated.push({ ...n, title: title.trim(), summary: summary.trim() });
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    items = translated;
   }
   return { items };
 }

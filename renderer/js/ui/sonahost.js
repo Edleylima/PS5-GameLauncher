@@ -13,7 +13,7 @@
 import { state, api, setSetting, on } from '../state.js';
 import { h } from '../util.js';
 import { t } from '../i18n.js';
-import { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK, PROP_ITEMS, editorNameFor, FUN_STOCK, gameThemeFor } from './sonaclips.js';
+import { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK, PROP_ITEMS, editorNameFor, FUN_STOCK, gameThemeFor, makeBag } from './sonaclips.js';
 import { SonaFrame, isManifest, avatarShouldShow } from './sona.js';
 import { OfflineAvatar } from './sonaoffline.js';
 
@@ -203,6 +203,7 @@ export class SonaHost {
     this.context = type;
     this.gameName = gameName;
     if (!changed) return;
+    this.themeCount = 0;
     this.activity();
     this.sync();
     if (type === 'game' && this.reactionsOn()) this.scheduleIdle(1100);
@@ -226,11 +227,18 @@ export class SonaHost {
    * this runs while a game is open.
    */
   scheduleIdle(delay = null) {
+    if (this.kind !== 'home' || this.deep || !this.reactionsOn() || (!this.offline && !this.live)) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = 0;
+      return;
+    }
+    // A wait already counting is left alone (V43): sync() and moving
+    // between quiet screens used to restart the full 20-32s every
+    // time, so on Home/Steam/Epic he barely ever gestured at all.
+    if (delay === null && this.idleTimer) return;
     clearTimeout(this.idleTimer);
     this.idleTimer = 0;
-    if (this.kind !== 'home' || this.deep || !this.reactionsOn()) return;
-    if (!this.offline && !this.live) return;
-    const wait = delay !== null ? delay : this.context === 'game' ? 11000 + Math.random() * 6000 : 20000 + Math.random() * 12000;
+    const wait = delay !== null ? delay : this.context === 'game' ? 8000 + Math.random() * 6000 : 9000 + Math.random() * 7000;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = 0;
       if (!this.el.classList.contains('on') || this.deep || !this.reactionsOn()) return;
@@ -242,6 +250,25 @@ export class SonaHost {
       this.autoGesture();
       this.scheduleIdle();
     }, wait);
+  }
+
+  /**
+   * One themed gesture (V43): the game's main animation every other
+   * time, and in between a shuffle bag of the theme's other clips —
+   * football on FC without kick-kick-kick forever, and never the
+   * same clip twice in a row.
+   */
+  themedGesture(theme) {
+    this.themeCount = (this.themeCount || 0) + 1;
+    if (this.themeCount % 2 === 1 || !theme.clips || theme.clips.length < 2) {
+      this.gesture(theme.clip);
+      return;
+    }
+    if (!this.themeBags) this.themeBags = new Map();
+    if (!this.themeBags.has(theme.id)) {
+      this.themeBags.set(theme.id, makeBag(theme.clips.filter((c) => c !== theme.clip)));
+    }
+    this.gesture(this.themeBags.get(theme.id).next());
   }
 
   /** One automatic gesture for where he is standing. */
@@ -264,7 +291,7 @@ export class SonaHost {
         return;
       }
       if (theme) {
-        this.gesture(theme.clip);
+        this.themedGesture(theme);
         return;
       }
       // A game with no theme of its own: the fun cycle, by itself.
@@ -275,9 +302,11 @@ export class SonaHost {
     let pool = IDLE_STOCK;
     if (this.context === 'explore') pool = EXPLORE_STOCK;
     else if (this.context === 'store' || this.context === 'epicstore') pool = STORE_STOCK;
-    if (this.offline && this.propPerformance(true)) {
-      // A prop performing now and then, online only (above).
-    } else if (this.offline) this.offline.idleGesture(pool);
+    // No free prop performance on the quiet screens (V43): a Halo
+    // hammer or a lightsaber appearing on Home for no reason, bigger
+    // than the figure beside it, is what Edley reported. Props stay
+    // with their game (above) and with Y by hand.
+    if (this.offline) this.offline.idleGesture(pool);
     else if (this.live) this.live.play(editorNameFor(pool[Math.floor(Math.random() * pool.length)])).catch(() => {});
   }
 
@@ -431,7 +460,7 @@ export class SonaHost {
     const theme = this.theme();
     if (theme && theme.prop && this.yPresses % 3 === 0 && this.propPerformance(false, theme.prop)) return;
     if (theme && this.yPresses % 2 === 1) {
-      this.gesture(theme.clip);
+      this.themedGesture(theme);
       return;
     }
     if (!theme && this.yPresses % 5 === 0 && this.propPerformance()) return;
@@ -461,7 +490,11 @@ export class SonaHost {
     this.propBusy = true;
     const item = wantedItem || PROP_ITEMS[(this.propIdx = ((this.propIdx || 0) + 1) % PROP_ITEMS.length)];
     const wrap = h('div', { class: 'sona-prop-stage' });
-    wrap.style.cssText = 'position:absolute;inset:0;opacity:0;transition:opacity .35s ease';
+    // The live runtime frames the figure much closer than our offline
+    // camera does, so unscaled he suddenly stood huge for the prop
+    // and shrank back after (Edley's V42 report). Scale the whole
+    // stage down around his feet so he keeps the offline size.
+    wrap.style.cssText = 'position:absolute;inset:0;opacity:0;transition:opacity .35s ease;transform:scale(0.62);transform-origin:50% 88%';
     this.stage.append(wrap);
     const frame = new SonaFrame(wrap);
     this.propFrame = frame;
@@ -496,11 +529,13 @@ export class SonaHost {
         // performance lets his own carryable perform.
         if (!own || wantedItem) await frame.call('wear', { id: item.id });
         if (this.propFrame !== frame) return;
-        await frame.play('Prop');
-        if (this.propFrame !== frame) return;
+        // Reveal first, then play: playing first spent the start of
+        // the animation hidden behind the load (V43).
         const canvas = this.stage.querySelector('canvas');
         if (canvas) canvas.style.visibility = 'hidden';
         wrap.style.opacity = '1';
+        await frame.play('Prop');
+        if (this.propFrame !== frame) return;
         // Long enough for the prop's own animation to run to its end
         // instead of cutting in the middle (V42).
         this.propTimer = setTimeout(done, 9500);
@@ -509,7 +544,11 @@ export class SonaHost {
         // gesture takes the moment, nothing breaks on screen.
         if (this.propFrame === frame) {
           done();
-          if (this.offline) this.offline.interact();
+          // Fall back to the moment's own gesture, never a random
+          // one: no crawl or sit landing on FC (V43).
+          const theme = this.theme();
+          if (theme) this.themedGesture(theme);
+          else if (this.offline) this.offline.idleGesture(IDLE_STOCK);
         }
       }
     })();

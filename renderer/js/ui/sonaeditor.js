@@ -203,7 +203,7 @@ export function openAvatarEditor() {
   const spinBadge = h('div', {
     style: {
       position: 'absolute', left: '4.2rem', bottom: '6.2rem', display: 'none',
-      padding: '0.35rem 1.2rem', borderRadius: '999px', fontSize: '1.25rem',
+      padding: '0.6rem 1.6rem', borderRadius: '999px', fontSize: '1.6rem',
       color: 'rgba(255,255,255,0.9)', background: 'rgba(10,20,14,0.55)',
     },
   });
@@ -266,6 +266,7 @@ export function openAvatarEditor() {
   let itemIdx = 0;
   let footIdx = 1;
   let busy = false;
+  let pendingId = null; // piece being put on right now (V43)
   let closed = false;
   let loadSeq = 0;
   let pickTimer = null;
@@ -493,7 +494,7 @@ export function openAvatarEditor() {
         const btn = h(
           'button',
           {
-            class: `sona-ed-item${worn.has(it.id) ? ' worn' : ''}`,
+            class: `sona-ed-item${worn.has(it.id) ? ' worn' : ''}${pendingId === it.id ? ' pending' : ''}`,
             onclick: () => {
               zone = 'items';
               itemIdx = i;
@@ -741,6 +742,8 @@ export function openAvatarEditor() {
   async function wear(it) {
     if (busy) return;
     busy = true;
+    pendingId = it.id;
+    renderItems();
     try {
       const r = worn.has(it.id) ? await frame.call('remove', { id: it.id }) : await frame.call('wear', { id: it.id });
       await refreshFigure(r);
@@ -752,6 +755,8 @@ export function openAvatarEditor() {
       sfx.error();
     } finally {
       busy = false;
+      pendingId = null;
+      renderItems();
     }
   }
   async function setGender(g) {
@@ -894,7 +899,7 @@ export function openAvatarEditor() {
         while (!closed && spinWanted && (sig !== spinSig || spinEl.style.display === 'none')) {
           let url = spinCache.get(sig);
           if (!url) {
-            spinBadgeText(t(spinSig ? 'Updating the spin preview…' : 'Preparing the spin preview…'));
+            if (spinEl.style.display !== 'none' || !spinSig) spinBadgeText(t(spinSig ? 'Updating the spin preview…' : 'Preparing the spin preview…'));
             const r = await frame.call('glb', {}, 180000);
             const buf = r && r.glb;
             if (!buf || !buf.byteLength) throw new Error('no model');
@@ -929,9 +934,25 @@ export function openAvatarEditor() {
     return spinPromise;
   }
 
-  /** Dressing changed the look: swap the model, keep the angle. */
+  /**
+   * Dressing changed the look (V43): the live figure already wears
+   * the new piece the moment the wear call lands, so he takes the
+   * spot back at once and the clothes show in seconds. The turning
+   * model re-exports behind him and swaps back in when ready —
+   * before, the old model stood there for the whole 1-2 minute
+   * export and the new clothes only appeared at the end. Turned
+   * side-on or back-on, the old model keeps the angle instead and
+   * the badge says it is updating.
+   */
   function scheduleSpinRefresh() {
     if (!spinWanted) return;
+    if (((spinDeg % 360) + 360) % 360 === 0) {
+      spinEl.style.display = 'none';
+      stage.style.visibility = '';
+      spinBadgeText(t('Dressing… the turning preview follows'));
+    } else {
+      spinBadgeText(t('Updating the spin preview…'));
+    }
     clearTimeout(spinTimer);
     spinTimer = setTimeout(() => {
       if (!closed && spinWanted && lookSig() !== spinSig) ensureSpin();
@@ -1149,7 +1170,7 @@ export function openAvatarEditor() {
           if (itemIdx >= n - cols) zone = 'foot';
           else itemIdx = n - 1;
         } else itemIdx = next;
-        if (zone === 'items' && itemIdx >= n - 4) moreItems();
+        if (zone === 'items' && itemIdx >= n - 10) moreItems();
         sfx.move();
       }
       paintFocus();

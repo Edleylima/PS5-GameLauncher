@@ -485,7 +485,7 @@ export class ExploreHub {
     this.paint('gamenews');
     try {
       const lang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
-      const r = await api.storeGameNews(lang);
+      const r = await api.storeGameNews(force ? `${lang}!refresh` : lang);
       this.gameNewsItems = ((r && r.items) || []).filter((n) => n && n.title && n.game);
       this.gameNewsIndex = clamp(this.gameNewsIndex, 0, Math.max(0, this.gameNewsItems.length - 1));
       this.gameNewsItem = this.gameNewsItems[this.gameNewsIndex] || null;

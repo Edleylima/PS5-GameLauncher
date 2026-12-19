@@ -4,6 +4,25 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.43.0': {
+    from: '2.42.0',
+    sections: [
+      {
+        id: 'avatar', icon: 'user', title: 'Avatar',
+        items: [
+          ["More Animations, No Repeats", "He gestures much more often on Home, the Steam and Epic tiles and Apps, drawing from everything the avatar project offers instead of the same three or four. Nothing plays twice in a row, and on a game the main animation still matches the game — football on FC — with the theme's other animations in between, so it is not kick, kick, kick any more. Mario, Minecraft and friends celebrate and jump instead of punching, and a horror game scares him instead of making him crawl."],
+          ["Same Size, Always", "He no longer grows and shrinks: the camera stays put during jumps, and when a prop performs online — the football, the lightsaber — he keeps the exact size he stands at the rest of the time. Props also stopped appearing out of nowhere on Home; they belong to their game now, or to triangle by hand."],
+          ["Clothes Show at Once, Bigger in the Shop", "Trying a piece on now shows it on him in seconds instead of one or two minutes: he wears it live while the turning preview catches up behind. The clothing pictures in the editor list grew a lot, with bigger names, so you can actually see what each piece is on the TV."],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Game News Loads Again", "Game News said there was no news and trying again changed nothing: translating twenty headlines at once tripped the translation service's limit and every item was dropped. Now they translate in small batches, one after another, and pressing to try again really reloads instead of showing the same empty card."],
+        ],
+      },
+    ],
+  },
   '2.42.0': {
     from: '2.41.0',
     sections: [
