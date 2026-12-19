@@ -7180,7 +7180,13 @@ namespace PS5GameLauncher
             var h = new IntPtr(hwnd);
             bool ok;
             if (cmd == "close") ok = PostMessageErr(h, 0x0112 /* WM_SYSCOMMAND */, new IntPtr(0xF060) /* SC_CLOSE */, IntPtr.Zero);
-            else if (cmd == "minimize") ok = ShowWindow(h, 7 /* SW_SHOWMINNOACTIVE */);
+            else if (cmd == "minimize")
+            {
+                ok = ShowWindow(h, 7 /* SW_SHOWMINNOACTIVE */);
+                // A window that shrugs ShowWindow off (Steam's CEF window can)
+                // still answers its own system menu's Minimize (V50).
+                if (!IsIconic(h)) ok = PostMessageErr(h, 0x0112 /* WM_SYSCOMMAND */, new IntPtr(0xF020) /* SC_MINIMIZE */, IntPtr.Zero) || ok;
+            }
             else return false;
             if (ok) return true;
             return new Dictionary<string, object> { { "ok", false }, { "error", Marshal.GetLastWin32Error() } };

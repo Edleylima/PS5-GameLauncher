@@ -118,6 +118,7 @@ contextBridge.exposeInMainWorld('api', {
   discordTextChannels: invoke('discord:textChannels'),
   discordDirectChats: invoke('discord:directChats'),
   discordOpenChat: invoke('discord:openChat'),
+  discordRememberChannel: invoke('discord:rememberChannel'),
   discordCloseChat: invoke('discord:closeChat'),
   discordOpenInDiscord: invoke('discord:openInDiscord'),
   discordOpenApp: invoke('discord:openApp'),

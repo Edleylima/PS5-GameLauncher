@@ -632,7 +632,13 @@ fn news_candidates(items: &[Value]) -> Vec<Value> {
             continue;
         }
         out.push(it.clone());
-        if out.len() >= 12 {
+        // Thirty games, not twelve (V50): on a quiet day none of the
+        // top twelve sellers in the region had posted since yesterday,
+        // so the card showed only yesterday's news even though other
+        // big games had posted today. The final twelve are still
+        // picked by date, so translation cost is unchanged; the extra
+        // asks are cached 30 min. (Mirror of steamstore.js.)
+        if out.len() >= 30 {
             break;
         }
     }
@@ -793,7 +799,7 @@ pub async fn game_news(l: &str) -> Result<Value, String> {
     if refresh {
         clear_store_cache();
     }
-    let top = query(&json!({ "start": 0, "count": 40, "sort": 10 }), l).await?;
+    let top = query(&json!({ "start": 0, "count": 100, "sort": 10 }), l).await?;
     let candidates = news_candidates(top["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
     let mut tasks = Vec::new();
     for game in candidates {

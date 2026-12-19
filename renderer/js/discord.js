@@ -24,7 +24,7 @@ api.on('discord:message', (n) => {
   pushNotification({ title: n.title || 'Discord', body: n.body || '', image: n.icon || null, icon: 'chat', kind: 'discord', channelId: n.channelId });
 });
 
-/** Recent conversations (newest first) seen since Discord connected. */
+/** Recent conversations (newest first), kept between runs. */
 export function conversations() {
   return (party.state && party.state.conversations) || [];
 }
@@ -37,6 +37,11 @@ export async function loadDiscord() {
   }
   emit('discord');
   return party.state;
+}
+
+/** The social screen opened this conversation: it becomes the newest recent. */
+export function rememberDiscordChannel(data) {
+  if (api.discordRememberChannel) api.discordRememberChannel(data).catch(() => {});
 }
 
 export async function discordSetup(data) {

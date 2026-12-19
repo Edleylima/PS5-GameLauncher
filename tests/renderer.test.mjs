@@ -1825,7 +1825,7 @@ test('V46: native social list first, web only in the conversation, slower pointe
   assert.match(social, /conversations\(\)/);
   assert.match(social, /discordGuilds\(fresh\)/);
   assert.match(social, /discordTextChannels\(g\.id\)/);
-  assert.match(social, /discord\.com\/channels\/@me\//);
+  assert.match(social, /discord\.com\/channels\/\$\{c\.guildId \|\| '@me'\}\//);
   assert.match(social, /discord\.com\/channels\/\$\{guild\.id\}\//);
   assert.match(social, /function closeWeb\(\)/);
   assert.match(social, /view = 'list'/);
@@ -2062,4 +2062,88 @@ test('V49: update check every 90s, paused in game, quiet rate-limit backoff', as
   assert.match(schema, /Every 90 seconds while the launcher is open/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.49.0'), /Versão nova aparece sozinha/);
+});
+
+test('V50: channels he talks in appear in Recent Conversations', async () => {
+  const { readFile, mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // He wrote in a group and it never showed in recents: that list was
+  // fed by notifications alone, and his own message raises none. Now
+  // opening a channel here remembers it, new messages in a remembered
+  // channel keep it on top, recents persist between runs, and listing
+  // a server seeds them from his own last message in its channels —
+  // in both backends, with the IPC wired through.
+  const { DiscordBridge } = (await import('../main/discord.js')).default;
+  const dir = await mkdtemp(join(tmpdir(), 'discord-recents-'));
+  const file = join(dir, 'discord.json');
+  const bridge = new DiscordBridge({ file, send: () => {} });
+  bridge.rememberChannel({ channelId: '710000000000000002', guildId: '700000000000000001', guildName: 'Gurilha', name: '# geral', icon: 'https://cdn.example/icon.png' });
+  assert.equal(bridge.state.conversations.length, 1);
+  assert.equal(bridge.state.conversations[0].guildName, 'Gurilha');
+  // His own new message in that channel keeps it recent, unread cleared.
+  bridge.state.user = { id: '800000000000000001', name: 'Edley', avatar: null };
+  bridge.onEvent('MESSAGE_CREATE', {
+    channel_id: '710000000000000002',
+    message: { id: '1', author: { id: '800000000000000001', username: 'edley' }, content: 'fala pessoal', timestamp: new Date().toISOString() },
+  });
+  assert.equal(bridge.state.conversations[0].last, 'fala pessoal');
+  assert.equal(bridge.state.conversations[0].unread, 0);
+  // Seeding from older history never shuffles a newer recent.
+  bridge.rememberRecent({ channelId: '710000000000000002', guildId: '700000000000000001', name: '# geral', last: 'antiga', time: Date.now() - 86400000 }, { seed: true });
+  assert.equal(bridge.state.conversations[0].last, 'fala pessoal');
+  // Kept between runs.
+  bridge.saveCreds();
+  const again = new DiscordBridge({ file, send: () => {} });
+  assert.equal(again.state.conversations[0].name, '# geral');
+  assert.equal(again.state.conversations[0].guildId, '700000000000000001');
+  const rs = await read('src-tauri/src/discord.rs');
+  assert.match(rs, /fn remember_recent/);
+  assert.match(rs, /pub fn remember_channel/);
+  assert.match(rs, /fn subscribe_recents/);
+  assert.match(rs, /creds\["recents"\]/);
+  const social = await read('renderer/js/ui/social.js');
+  assert.match(social, /rememberDiscordChannel\(\{ channelId: c\.id, guildId: guild\.id/);
+  assert.match(social, /channels\/\$\{c\.guildId \|\| '@me'\}\/\$\{c\.channelId\}/);
+  assert.match(await read('renderer/js/bridge.js'), /discordRememberChannel: 'discord:rememberChannel'/);
+  assert.match(await read('src-tauri/src/ipc.rs'), /"discord:rememberChannel" => Ok\(discord::remember_channel/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.50.0'), /Novidades da V50/);
+  assert.match(releaseNotes('2.50.0'), /Os canais onde tu conversa aparecem nas recentes/);
+});
+
+test('V50: game news asks thirty big games so today shows up', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // The card only had news from yesterday backwards: it asked just the
+  // twelve best-selling games in the region, and on a quiet Saturday
+  // none of them had posted today (verified live against Steam with
+  // the BR pool). Both backends now take thirty candidates from the
+  // top hundred sellers and still pick the newest twelve by date.
+  const steamJs = await read('main/steamstore.js');
+  assert.match(steamJs, /if \(out\.length >= 30\) break;/);
+  assert.match(steamJs, /query\(\{ start: 0, count: 100, sort: 10 \}, l\)/);
+  const steamRs = await read('src-tauri/src/steamstore.rs');
+  assert.match(steamRs, /if out\.len\(\) >= 30 \{/);
+  assert.match(steamRs, /"count": 100, "sort": 10/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.50.0'), /Notícias dos jogos de hoje, não só de ontem/);
+});
+
+test('V50: Steam minimize keeps trying through a slow game launch', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // Steam stayed open in front of FC 26 (photo, 2026-12-19): two passes
+  // inside 2.5s were over before a slow launch brought its window back.
+  // Both backends now spread five passes over twenty seconds, bounded,
+  // and the helper falls back to the window's own SC_MINIMIZE when
+  // ShowWindow does not iconify it. Minimized, never closed.
+  assert.match(await read('main/steamdownloads.js'), /\[0, 2500, 3500, 6000, 8000\]/);
+  assert.match(await read('src-tauri/src/steamdownloads.rs'), /\[0, 2500, 3500, 6000, 8000\]/);
+  const helper = await read('main/native/syshelper.cs');
+  assert.match(helper, /SC_MINIMIZE/);
+  assert.match(helper, /if \(!IsIconic\(h\)\)/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.50.0'), /A Steam minimiza de verdade quando o jogo abre/);
 });

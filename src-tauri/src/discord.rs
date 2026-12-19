@@ -12,6 +12,15 @@
 //! recent messages and follow new ones. Discord's local RPC has no way to send
 //! messages, so replying opens the conversation in Discord itself.
 //!
+//! Recent conversations (V50): notifications alone never showed a server
+//! channel the user wrote in himself — his own message raises no
+//! notification. So recents are kept between runs and fed from every way a
+//! conversation is touched: a notification, opening the channel here (the
+//! social screen's web page or the native chat), a new message in a
+//! remembered channel (MESSAGE_CREATE, subscribed per recent), and the
+//! channel history Discord hands back when a server's channels or the
+//! direct chats are listed (his own last message there seeds the list).
+//!
 //! The app itself (V47): Friends and Messages can open Discord with the
 //! screen and close it on the way out (Settings › Social), so the native
 //! list fills with conversations and servers while nothing stays open
@@ -69,6 +78,8 @@ pub struct Discord {
     push_gen: AtomicU64,
     channel_subs: Mutex<Option<String>>,
     chat_channel: Mutex<Option<String>>,
+    /// Channels followed for MESSAGE_CREATE (the recents).
+    recent_subs: Mutex<HashSet<String>>,
     nonce: AtomicU64,
     voice_cache: Mutex<Option<(i64, Value)>>,
     dm_save_gen: AtomicU64,
@@ -111,7 +122,9 @@ impl Discord {
             "user": null,
             "voice": null,        // { mute, deaf, input, output }
             "messages": false,    // Discord allowed message notifications / reading
-            "conversations": [],  // recent conversations seen this session
+            // Recent conversations, newest first, kept between runs:
+            // { channelId, guildId, guildName, name, icon, last, time, unread }
+            "conversations": creds["recents"].as_array().map(|a| a.iter().filter(|c| c["channelId"].as_str().is_some_and(|id| !id.is_empty() && id.chars().all(|x| x.is_ascii_digit()))).take(12).map(|c| { let mut c = c.clone(); c["unread"] = json!(0); c }).collect::<Vec<_>>()).unwrap_or_default(),
             "channel": null,      // { id, name, guild }
             "members": [],        // [{ id, name, avatar, mute, deaf, speaking, volume, self }]
         });
@@ -129,6 +142,7 @@ impl Discord {
             push_gen: AtomicU64::new(0),
             channel_subs: Mutex::new(None),
             chat_channel: Mutex::new(None),
+            recent_subs: Mutex::new(HashSet::new()),
             nonce: AtomicU64::new(0),
             voice_cache: Mutex::new(None),
             dm_save_gen: AtomicU64::new(0),
@@ -250,6 +264,7 @@ pub async fn forget(app: &AppHandle) -> Value {
             ("voice", Value::Null),
             ("channel", Value::Null),
             ("members", json!([])),
+            ("conversations", json!([])),
             ("error", Value::Null),
         ] {
             s.insert(k.into(), v);
@@ -338,6 +353,7 @@ pub async fn close(app: &AppHandle) {
     }
     *d.channel_subs.lock().unwrap() = None;
     *d.chat_channel.lock().unwrap() = None;
+    d.recent_subs.lock().unwrap().clear();
     *d.voice_cache.lock().unwrap() = None;
 }
 
@@ -643,6 +659,9 @@ async fn after_auth(app: &AppHandle) {
         discord(&a).set(|s| {
             s.insert("messages".into(), json!(ok));
         });
+        if ok {
+            subscribe_recents(&a);
+        }
         push(&a);
     });
     if let Ok(v) = req(app, "GET_VOICE_SETTINGS", json!({})).await {
@@ -809,9 +828,37 @@ fn on_event(app: &AppHandle, evt: &str, data: Value) {
         }
         "NOTIFICATION_CREATE" => on_notification(app, &data),
         "MESSAGE_CREATE" => {
-            let current = d.chat_channel.lock().unwrap().clone();
-            if data["channel_id"].as_str().is_some() && data["channel_id"].as_str() == current.as_deref() && data["message"].is_object() {
-                send(app, "discord:chat", json!({ "channelId": data["channel_id"], "message": describe_message(app, &data["message"]) }));
+            if let (Some(channel_id), true) = (data["channel_id"].as_str().map(str::to_string), data["message"].is_object()) {
+                let message = describe_message(app, &data["message"]);
+                let current = d.chat_channel.lock().unwrap().clone();
+                if Some(channel_id.as_str()) == current.as_deref() {
+                    send(app, "discord:chat", json!({ "channelId": channel_id, "message": message.clone() }));
+                }
+                // A new message in a remembered channel — his own
+                // included, which is the one no notification ever
+                // reports — keeps it on top.
+                let known = d.public_state()["conversations"].as_array().and_then(|a| a.iter().find(|c| c["channelId"] == channel_id.as_str()).cloned());
+                if known.is_some() || message["self"] == true {
+                    let guild_id = known.as_ref().and_then(|k| k["guildId"].as_str().map(str::to_string)).or_else(|| data["guild_id"].as_str().map(str::to_string)).or_else(|| data["message"]["guild_id"].as_str().map(str::to_string));
+                    let last = if message["self"] == true || guild_id.is_none() {
+                        message["content"].as_str().unwrap_or("").to_string()
+                    } else {
+                        format!("{}: {}", message["author"].as_str().unwrap_or(""), message["content"].as_str().unwrap_or(""))
+                    };
+                    let mut entry = json!({
+                        "channelId": channel_id,
+                        "guildId": guild_id,
+                        "guildName": known.as_ref().map(|k| k["guildName"].clone()).unwrap_or(Value::Null),
+                        "name": known.as_ref().map(|k| k["name"].clone()).unwrap_or(Value::Null),
+                        "icon": known.as_ref().map(|k| k["icon"].clone()).unwrap_or(Value::Null),
+                        "last": last,
+                        "time": message["time"],
+                    });
+                    if message["self"] == true || Some(channel_id.as_str()) == current.as_deref() {
+                        entry["unread"] = json!(0);
+                    }
+                    remember_recent(app, entry, false);
+                }
             }
         }
         "SPEAKING_START" | "SPEAKING_STOP" => {
@@ -894,6 +941,118 @@ fn describe_message(app: &AppHandle, m: &Value) -> Value {
     })
 }
 
+/// One recent conversation, newest first, kept between runs. Fields the
+/// caller does not know (null) keep their previous value. `seed` is
+/// history Discord handed back (his own last message in a channel): it
+/// only lands when it is newer than what is already remembered, so
+/// listing a server never shuffles the list. Unread is the caller's
+/// call: absent keeps the count, a number replaces it.
+fn remember_recent(app: &AppHandle, entry: Value, seed: bool) {
+    let Some(channel_id) = entry["channelId"].as_str().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).map(str::to_string) else { return };
+    let d = discord(app);
+    let time = entry["time"].as_i64().unwrap_or_else(now_ms);
+    let mut next: Vec<Value> = Vec::new();
+    {
+        let mut state = d.state.lock().unwrap();
+        let list = state["conversations"].as_array().cloned().unwrap_or_default();
+        let prev = list.iter().find(|c| c["channelId"] == channel_id.as_str()).cloned();
+        if seed && prev.as_ref().and_then(|p| p["time"].as_i64()).is_some_and(|t| t >= time) {
+            return;
+        }
+        let pick = |v: &Value, prev: &Option<Value>, k: &str| -> Value {
+            if v.is_null() || v.as_str().is_some_and(|x| x.is_empty()) {
+                prev.as_ref().map(|p| p[k].clone()).unwrap_or(Value::Null)
+            } else {
+                v.clone()
+            }
+        };
+        let guild_id = entry["guildId"].as_str().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).map(|id| json!(id)).unwrap_or_else(|| prev.as_ref().map(|p| p["guildId"].clone()).unwrap_or(Value::Null));
+        let name = pick(&entry["name"], &prev, "name");
+        next.push(json!({
+            "channelId": channel_id,
+            "guildId": guild_id,
+            "guildName": pick(&entry["guildName"], &prev, "guildName"),
+            "name": if name.as_str().is_some_and(|n| !n.is_empty()) { name } else { json!("Discord") },
+            "icon": pick(&entry["icon"], &prev, "icon"),
+            "last": if entry.get("last").is_some_and(|l| !l.is_null()) { entry["last"].clone() } else { prev.as_ref().map(|p| p["last"].clone()).unwrap_or_else(|| json!("")) },
+            "time": time,
+            "unread": entry["unread"].as_i64().unwrap_or_else(|| prev.as_ref().and_then(|p| p["unread"].as_i64()).unwrap_or(0)),
+        }));
+        next.extend(list.into_iter().filter(|c| c["channelId"] != channel_id.as_str()));
+        next.sort_by_key(|c| std::cmp::Reverse(c["time"].as_i64().unwrap_or(0)));
+        next.truncate(12);
+        if let Value::Object(m) = &mut *state {
+            m.insert("conversations".into(), Value::Array(next.clone()));
+        }
+    }
+    {
+        let mut c = d.creds.lock().unwrap();
+        c["recents"] = Value::Array(next.into_iter().map(|mut c| { c["unread"] = json!(0); c }).collect());
+    }
+    let gen = d.dm_save_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let d = discord(&a);
+        if d.dm_save_gen.load(Ordering::SeqCst) == gen {
+            d.save_creds();
+        }
+    });
+    subscribe_recents(app);
+    push(app);
+}
+
+/// Follow new messages in every remembered channel (at most 12).
+fn subscribe_recents(app: &AppHandle) {
+    let d = discord(app);
+    if d.status() != "ready" {
+        return;
+    }
+    let list = d.public_state()["conversations"].as_array().cloned().unwrap_or_default();
+    for c in list {
+        let Some(id) = c["channelId"].as_str().map(str::to_string) else { continue };
+        if d.recent_subs.lock().unwrap().insert(id.clone()) {
+            send_req(app, "SUBSCRIBE", json!({ "channel_id": id }), "MESSAGE_CREATE");
+        }
+    }
+}
+
+/// A server's name/icon from the last guilds() listing, when known.
+fn guild_info(app: &AppHandle, guild_id: &str) -> (Value, Value) {
+    let cache = discord(app).voice_cache.lock().unwrap().clone();
+    if let Some((_, guilds)) = cache {
+        if let Some(g) = guilds.as_array().and_then(|a| a.iter().find(|g| g["id"].as_str() == Some(guild_id))) {
+            return (g["name"].clone(), g["icon"].clone());
+        }
+    }
+    (Value::Null, Value::Null)
+}
+
+/// The social screen opened this conversation (its web page): that is
+/// the user going there to read and write, so it becomes the newest
+/// recent — the fix for a group channel he wrote in never showing up.
+pub fn remember_channel(app: &AppHandle, data: &Value) -> Value {
+    let Some(channel_id) = data["channelId"].as_str().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())) else {
+        return discord(app).public_state();
+    };
+    let text = |v: &Value| v.as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| json!(t.chars().take(120).collect::<String>())).unwrap_or(Value::Null);
+    let icon = data["icon"].as_str().filter(|i| i.starts_with("https://")).map(|i| json!(i)).unwrap_or(Value::Null);
+    remember_recent(
+        app,
+        json!({
+            "channelId": channel_id,
+            "guildId": data["guildId"],
+            "guildName": text(&data["guildName"]),
+            "name": text(&data["name"]),
+            "icon": icon,
+            "time": now_ms(),
+            "unread": 0,
+        }),
+        false,
+    );
+    discord(app).public_state()
+}
+
 fn on_notification(app: &AppHandle, d: &Value) {
     let Some(channel_id) = d["channel_id"].as_str().map(str::to_string) else { return };
     let msg = d["message"].is_object().then(|| describe_message(app, &d["message"]));
@@ -901,19 +1060,30 @@ fn on_notification(app: &AppHandle, d: &Value) {
         return;
     }
     let pick = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let guild_id = pick(&d["guild_id"]).or_else(|| pick(&d["message"]["guild_id"]));
     let name = pick(&d["title"]).or_else(|| msg.as_ref().and_then(|m| pick(&m["author"]))).unwrap_or_else(|| "Discord".into());
     let icon = pick(&d["icon_url"]).map(Value::String).or_else(|| msg.as_ref().map(|m| m["avatar"].clone())).unwrap_or(Value::Null);
     let body = pick(&d["body"]).or_else(|| msg.as_ref().and_then(|m| pick(&m["content"]))).unwrap_or_default();
-    discord(app).set(|s| {
-        let list = s.get("conversations").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let prev_unread = list.iter().find(|c| c["channelId"] == channel_id.as_str()).and_then(|c| c["unread"].as_i64()).unwrap_or(0);
-        let mut next: Vec<Value> = vec![json!({ "channelId": channel_id, "name": name, "icon": icon, "last": body, "time": now_ms(), "unread": prev_unread + 1 })];
-        next.extend(list.into_iter().filter(|c| c["channelId"] != channel_id.as_str()));
-        next.truncate(12);
-        s.insert("conversations".into(), Value::Array(next));
-    });
-    push(app);
-    remember_dm(app, &channel_id, &name, icon.clone());
+    let prev_unread = discord(app).public_state()["conversations"].as_array().and_then(|a| a.iter().find(|c| c["channelId"] == channel_id.as_str()).and_then(|c| c["unread"].as_i64())).unwrap_or(0);
+    let (guild_name, guild_icon) = guild_id.as_deref().map(|g| guild_info(app, g)).unwrap_or((Value::Null, Value::Null));
+    remember_recent(
+        app,
+        json!({
+            "channelId": channel_id,
+            "guildId": guild_id,
+            "guildName": guild_name,
+            // A mention's title would overwrite the known "# channel" name.
+            "name": if guild_id.is_some() { discord(app).public_state()["conversations"].as_array().and_then(|a| a.iter().find(|c| c["channelId"] == channel_id.as_str()).map(|c| c["name"].clone())).unwrap_or_else(|| json!(name)) } else { json!(name) },
+            "icon": if icon.is_null() { guild_icon } else { icon.clone() },
+            "last": body,
+            "time": now_ms(),
+            "unread": prev_unread + 1,
+        }),
+        false,
+    );
+    if guild_id.is_none() {
+        remember_dm(app, &channel_id, &name, icon.clone());
+    }
     send(app, "discord:message", json!({ "channelId": channel_id, "title": name, "body": body, "icon": icon }));
 }
 
@@ -925,27 +1095,47 @@ pub async fn open_chat(app: &AppHandle, channel_id: &str) -> Result<Value, Strin
     let d = discord(app);
     let prev = d.chat_channel.lock().unwrap().replace(channel_id.to_string());
     if let Some(old) = prev.filter(|o| o != channel_id) {
-        send_req(app, "UNSUBSCRIBE", json!({ "channel_id": old }), "MESSAGE_CREATE");
+        // A remembered channel stays followed for recents.
+        let recent = d.public_state()["conversations"].as_array().is_some_and(|a| a.iter().any(|c| c["channelId"] == old.as_str()));
+        if !recent {
+            send_req(app, "UNSUBSCRIBE", json!({ "channel_id": old }), "MESSAGE_CREATE");
+        }
     }
     let ch = req(app, "GET_CHANNEL", json!({ "channel_id": channel_id })).await?;
     send_req(app, "SUBSCRIBE", json!({ "channel_id": channel_id }), "MESSAGE_CREATE");
-    let mut conv_name: Option<String> = None;
-    d.set(|s| {
-        if let Some(c) = s.get_mut("conversations").and_then(|v| v.as_array_mut()).and_then(|l| l.iter_mut().find(|c| c["channelId"] == channel_id)) {
-            c["unread"] = json!(0);
-            conv_name = c["name"].as_str().map(str::to_string);
-        }
-    });
-    push(app);
+    let conv_name = d.public_state()["conversations"].as_array().and_then(|a| a.iter().find(|c| c["channelId"] == channel_id).and_then(|c| c["name"].as_str().map(str::to_string)));
     let mut messages: Vec<Value> = ch["messages"].as_array().map(|a| a.iter().map(|m| describe_message(app, m)).collect()).unwrap_or_default();
     messages.sort_by_key(|m| m["time"].as_i64().unwrap_or(0));
+    let (guild_name, guild_icon) = ch["guild_id"].as_str().map(|g| guild_info(app, g)).unwrap_or((Value::Null, Value::Null));
+    remember_recent(
+        app,
+        json!({
+            "channelId": channel_id,
+            "guildId": ch.get("guild_id").cloned().unwrap_or(Value::Null),
+            "guildName": guild_name,
+            "name": match (ch["guild_id"].as_str(), ch["name"].as_str().filter(|n| !n.is_empty())) {
+                (Some(_), Some(n)) => json!(format!("# {n}")),
+                _ => conv_name.clone().map(Value::String).unwrap_or_else(|| ch["name"].clone()),
+            },
+            "icon": guild_icon,
+            "last": messages.last().map(|m| m["content"].clone()).unwrap_or(Value::Null),
+            "time": now_ms(),
+            "unread": 0,
+        }),
+        false,
+    );
     let name = ch["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).or(conv_name).unwrap_or_else(|| "Discord".into());
     Ok(json!({ "channelId": channel_id, "guildId": ch.get("guild_id").cloned().unwrap_or(Value::Null), "name": name, "messages": messages }))
 }
 
 pub fn close_chat(app: &AppHandle) {
     if let Some(id) = discord(app).chat_channel.lock().unwrap().take() {
-        send_req(app, "UNSUBSCRIBE", json!({ "channel_id": id }), "MESSAGE_CREATE");
+        // A remembered channel stays followed for recents; only a chat
+        // that is not one is unsubscribed.
+        let recent = discord(app).public_state()["conversations"].as_array().is_some_and(|a| a.iter().any(|c| c["channelId"] == id.as_str()));
+        if !recent {
+            send_req(app, "UNSUBSCRIBE", json!({ "channel_id": id }), "MESSAGE_CREATE");
+        }
     }
 }
 
@@ -1131,6 +1321,17 @@ pub async fn text_channels(app: &AppHandle, guild_id: &Value) -> Result<Value, S
             .or_else(|| ch.as_ref().and_then(|ch| ch["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string)))
             .unwrap_or_else(|| "Channel".into());
         let topic = ch.as_ref().and_then(|ch| ch["topic"].as_str()).unwrap_or("");
+        // The history Discord hands back with the channel: his own
+        // last message there seeds Recent Conversations, so a group he
+        // wrote in before this version shows up once its server is listed.
+        if let Some(mine) = ch.as_ref().and_then(|ch| ch["messages"].as_array()).and_then(|a| a.iter().map(|m| describe_message(app, m)).filter(|m| m["self"] == true).max_by_key(|m| m["time"].as_i64().unwrap_or(0))) {
+            let (guild_name, guild_icon) = guild_info(app, &id);
+            remember_recent(
+                app,
+                json!({ "channelId": c["id"], "guildId": id, "guildName": guild_name, "name": format!("# {name}"), "icon": guild_icon, "last": mine["content"], "time": mine["time"] }),
+                true,
+            );
+        }
         out.push((position, json!({ "id": c["id"], "name": name, "topic": topic, "announcement": c["type"] == 5, "position": position })));
     }
     out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -1198,6 +1399,9 @@ pub async fn direct_chats(app: &AppHandle) -> Result<Value, String> {
     }
     let st = d.public_state();
     for c in st["conversations"].as_array().cloned().unwrap_or_default() {
+        if !c["guildId"].is_null() {
+            continue; // a server channel, not a direct chat
+        }
         let id = crate::util::js_str(&c["channelId"]);
         if !seen.iter().any(|(k, _)| *k == id) {
             seen.push((id.clone(), json!({ "id": id, "name": c["name"], "icon": c["icon"], "maybe": true })));
@@ -1218,6 +1422,13 @@ pub async fn direct_chats(app: &AppHandle) -> Result<Value, String> {
         }
         if dm["maybe"] == true {
             remember_dm(app, &id, dm["name"].as_str().unwrap_or(""), dm["icon"].clone());
+        }
+        if let Some(latest) = ch["messages"].as_array().and_then(|a| a.iter().map(|m| describe_message(app, m)).max_by_key(|m| m["time"].as_i64().unwrap_or(0))) {
+            remember_recent(
+                app,
+                json!({ "channelId": id, "name": dm["name"], "icon": dm["icon"], "last": latest["content"], "time": latest["time"] }),
+                true,
+            );
         }
         let name = dm["name"]
             .as_str()

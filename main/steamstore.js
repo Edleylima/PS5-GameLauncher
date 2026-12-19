@@ -381,7 +381,12 @@ function newsCandidates(items) {
     const reviews = (it.review && it.review.count) || 0;
     if (reviews > 0 && reviews < 5000) continue;
     out.push(it);
-    if (out.length >= 12) break;
+    // Thirty games, not twelve (V50): on a quiet day none of the top
+    // twelve sellers in the region had posted since yesterday, so the
+    // card showed only yesterday's news even though other big games
+    // had posted today. The final twelve are still picked by date, so
+    // translation cost is unchanged; the extra asks are cached 30 min.
+    if (out.length >= 30) break;
   }
   return out;
 }
@@ -460,7 +465,7 @@ async function translateNews(text, target) {
 async function gameNews(l) {
   // "Press to try again" is a real reload (V43), mirror of steamstore.rs.
   l = refreshLang(l);
-  const top = await query({ start: 0, count: 40, sort: 10 }, l);
+  const top = await query({ start: 0, count: 100, sort: 10 }, l);
   const candidates = newsCandidates(top.items);
   const perGame = await Promise.all(candidates.map(async (game) => {
     const url = `https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${game.appid}&count=2&maxlength=900&feeds=steam_community_announcements&format=json`;

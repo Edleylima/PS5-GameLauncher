@@ -4,6 +4,24 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.50.0': {
+    from: '2.49.0',
+    sections: [
+      {
+        id: 'social', icon: 'friends', title: 'Friends and Messages',
+        items: [
+          ["The Channels You Talk In Show Up in Recents", "You wrote in a group and the conversation never appeared in Recent Conversations — only the servers were listed. That list was fed by notifications alone, and your own message raises no notification. Now a channel you open here to read and write becomes a recent, new messages in a remembered channel keep it on top (yours included), the list is kept between runs, and listing a server seeds it from your own last message in its channels. Recent rows for a server channel show the server's name and open that channel directly."],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Game News From Today, Not Just Yesterday", "The Game News card only had news from yesterday backwards: it asked just the twelve best-selling games in the region, and on a quiet day none of them had posted anything today. Now it asks thirty big games and picks the newest twelve, so news posted today shows up the same day."],
+          ["Steam Really Minimizes When a Game Opens", "Steam stayed open in front of the game instead of minimizing: the launcher only tried twice in the first moments, and a slow launch could bring Steam's window back after that. Now it keeps putting Steam away over the first twenty seconds of the game opening — minimized, never closed, so the game never goes down with it."],
+        ],
+      },
+    ],
+  },
   '2.49.0': {
     from: '2.48.0',
     sections: [

@@ -1637,20 +1637,23 @@ async fn follow_dialog(app: &AppHandle, before: HashSet<i64>, main_was_open: boo
 }
 
 /// A game just started: put Steam's windows away minimized — never closed,
-/// since closing Steam takes the game it launched down with it (V46). Two
-/// passes, so a Steam window that pops up as the game launches goes too;
-/// then nothing polls.
+/// since closing Steam takes the game it launched down with it (V46).
+/// Passes spread over the first twenty seconds: a slow launch (EA App, a
+/// mod manager) can bring Steam's window up, or restore it, long after the
+/// first pass, and two passes inside 2.5s left it standing in front of the
+/// game (V50). Bounded — after that nothing polls, and opening Steam by
+/// hand while playing is left alone.
 pub async fn minimize_steam(app: &AppHandle) {
     let sys = launcher(app).system.clone();
     if !sys.available() {
         return;
     }
-    for pass in 0..2 {
+    for wait in [0, 2500, 3500, 6000, 8000] {
+        if wait > 0 {
+            sleep(wait).await;
+        }
         for w in steam_windows(app).await {
             let _ = sys.request("windowCmd", json!({ "hwnd": w["hwnd"], "action": "minimize" }), 3000).await;
-        }
-        if pass == 0 {
-            sleep(2500).await;
         }
     }
 }

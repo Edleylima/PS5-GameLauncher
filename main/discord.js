@@ -11,6 +11,15 @@
 // recent messages and follow new ones. Discord's local RPC has no way to send
 // messages, so replying opens the conversation in Discord itself.
 //
+// Recent conversations (V50): notifications alone never showed a server
+// channel the user wrote in himself — his own message raises no
+// notification. So recents are kept between runs and fed from every way a
+// conversation is touched: a notification, opening the channel here (the
+// social screen's web page or the native chat), a new message in a
+// remembered channel (MESSAGE_CREATE, subscribed per recent), and the
+// channel history Discord hands back when a server's channels or the
+// direct chats are listed (his own last message there seeds the list).
+//
 // The app itself (V47): Friends and Messages can open Discord with the
 // screen and close it on the way out (Settings › Social), so the native
 // list fills with conversations and servers while nothing stays open
@@ -111,6 +120,7 @@ class DiscordBridge {
     // or connecting by hand in Settings — turns it back on.
     this.suppressRetry = false;
     this.channelSubs = null;
+    this.recentSubs = new Set(); // channels followed for MESSAGE_CREATE
     this.creds = this.loadCreds();
     this.state = {
       configured: !!(this.creds.clientId && this.creds.secret),
@@ -121,7 +131,12 @@ class DiscordBridge {
       user: null,
       voice: null, // { mute, deaf, input, output }
       messages: false, // Discord allowed message notifications / reading
-      conversations: [], // recent conversations seen this session: { channelId, name, icon, last, time, unread }
+      // Recent conversations, newest first, kept between runs:
+      // { channelId, guildId, guildName, name, icon, last, time, unread }
+      conversations: (Array.isArray(this.creds.recents) ? this.creds.recents : [])
+        .filter((c) => c && /^\d+$/.test(String(c.channelId || '')))
+        .slice(0, 12)
+        .map((c) => ({ ...c, unread: 0 })),
       channel: null, // { id, name, guild }
       members: [], // [{ id, name, avatar, mute, deaf, speaking, volume, self }]
     };
@@ -190,7 +205,7 @@ class DiscordBridge {
     this.close();
     this.creds = {};
     this.saveCreds();
-    Object.assign(this.state, { configured: false, clientId: '', authorized: false, user: null, voice: null, channel: null, members: [], error: null });
+    Object.assign(this.state, { configured: false, clientId: '', authorized: false, user: null, voice: null, channel: null, members: [], conversations: [], error: null });
     this.setStatus('setup');
     return this.publicState();
   }
@@ -311,6 +326,7 @@ class DiscordBridge {
     this.pending.clear();
     this.buf = Buffer.alloc(0);
     this.channelSubs = null;
+    this.recentSubs.clear();
   }
 
   /* -------------------------------------------------------------- */
@@ -484,6 +500,7 @@ class DiscordBridge {
     this.request('SUBSCRIBE', {}, { evt: 'NOTIFICATION_CREATE' })
       .then(() => {
         this.state.messages = true;
+        this.subscribeRecents();
         this.push();
       })
       .catch(() => {
@@ -605,9 +622,27 @@ class DiscordBridge {
       case 'NOTIFICATION_CREATE':
         this.onNotification(data);
         break;
-      case 'MESSAGE_CREATE':
-        if (data.channel_id === this.chatChannel && data.message) this.send('discord:chat', { channelId: data.channel_id, message: this.describeMessage(data.message) });
+      case 'MESSAGE_CREATE': {
+        if (!data.channel_id || !data.message) break;
+        const message = this.describeMessage(data.message);
+        if (data.channel_id === this.chatChannel) this.send('discord:chat', { channelId: data.channel_id, message });
+        // A new message in a remembered channel — his own included, which
+        // is the one no notification ever reports — keeps it on top.
+        const known = this.state.conversations.find((c) => c.channelId === data.channel_id);
+        if (known || message.self) {
+          this.rememberRecent({
+            channelId: data.channel_id,
+            guildId: (known && known.guildId) || data.guild_id || data.message.guild_id || null,
+            guildName: known && known.guildName,
+            name: known && known.name,
+            icon: known && known.icon,
+            last: message.self || !(known && known.guildId) ? message.content : `${message.author}: ${message.content}`,
+            time: message.time,
+            unread: message.self || data.channel_id === this.chatChannel ? 0 : undefined,
+          });
+        }
         break;
+      }
       case 'SPEAKING_START':
       case 'SPEAKING_STOP': {
         const m = this.state.members.find((x) => x.id === data.user_id);
@@ -647,19 +682,98 @@ class DiscordBridge {
     };
   }
 
+  /**
+   * One recent conversation, newest first, kept between runs. Fields the
+   * caller does not know keep their previous value. `seed` is history
+   * Discord handed back (his own last message in a channel): it only
+   * lands when it is newer than what is already remembered, so listing
+   * a server never shuffles the list. Unread is the caller's call:
+   * undefined keeps the count, a number replaces it.
+   */
+  rememberRecent(entry, { seed = false } = {}) {
+    const channelId = String((entry && entry.channelId) || '');
+    if (!/^\d+$/.test(channelId)) return;
+    const prev = this.state.conversations.find((c) => c.channelId === channelId);
+    const time = Number(entry.time) || Date.now();
+    if (seed && prev && prev.time >= time) return;
+    const guildId = entry.guildId && /^\d+$/.test(String(entry.guildId)) ? String(entry.guildId) : prev ? prev.guildId || null : null;
+    const next = {
+      channelId,
+      guildId,
+      guildName: entry.guildName || (prev && prev.guildName) || null,
+      name: entry.name || (prev && prev.name) || 'Discord',
+      icon: entry.icon || (prev && prev.icon) || null,
+      last: entry.last != null ? entry.last : (prev && prev.last) || '',
+      time,
+      unread: entry.unread != null ? entry.unread : prev ? prev.unread || 0 : 0,
+    };
+    this.state.conversations = [next, ...this.state.conversations.filter((c) => c.channelId !== channelId)]
+      .sort((a, b) => b.time - a.time)
+      .slice(0, 12);
+    this.creds.recents = this.state.conversations.map((c) => ({ ...c, unread: 0 }));
+    clearTimeout(this.recentSaveTimer);
+    this.recentSaveTimer = setTimeout(() => this.saveCreds(), 1000);
+    this.subscribeRecents();
+    this.push();
+  }
+
+  /** Follow new messages in every remembered channel (at most 12). */
+  subscribeRecents() {
+    if (this.state.status !== 'ready' || !this.sock) return;
+    for (const c of this.state.conversations) {
+      if (this.recentSubs.has(c.channelId)) continue;
+      this.recentSubs.add(c.channelId);
+      this.request('SUBSCRIBE', { channel_id: c.channelId }, { evt: 'MESSAGE_CREATE' }).catch(() => this.recentSubs.delete(c.channelId));
+    }
+  }
+
+  /** A server's name/icon from the last guilds() listing, when known. */
+  guildInfo(guildId) {
+    const g = this.voiceCache && this.voiceCache.guilds.find((x) => String(x.id) === String(guildId));
+    return g ? { guildName: g.name, icon: g.icon || null } : {};
+  }
+
+  /**
+   * The social screen opened this conversation (its web page): that is
+   * the user going there to read and write, so it becomes the newest
+   * recent — the fix for a group channel he wrote in never showing up.
+   */
+  rememberChannel(data = {}) {
+    const channelId = String(data.channelId || '');
+    if (!/^\d+$/.test(channelId)) return this.publicState();
+    this.rememberRecent({
+      channelId,
+      guildId: data.guildId || null,
+      guildName: typeof data.guildName === 'string' ? data.guildName.slice(0, 120) : null,
+      name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 120) : null,
+      icon: typeof data.icon === 'string' && /^https:\/\//.test(data.icon) ? data.icon : null,
+      time: Date.now(),
+      unread: 0,
+    });
+    return this.publicState();
+  }
+
   onNotification(d) {
     const channelId = d.channel_id;
     if (!channelId) return;
     const msg = d.message ? this.describeMessage(d.message) : null;
     if (msg && msg.self) return;
+    const guildId = d.guild_id || (d.message && d.message.guild_id) || null;
     const name = d.title || (msg && msg.author) || 'Discord';
     const icon = d.icon_url || (msg && msg.avatar) || null;
-    const list = this.state.conversations.filter((c) => c.channelId !== channelId);
     const prev = this.state.conversations.find((c) => c.channelId === channelId);
-    list.unshift({ channelId, name, icon, last: d.body || (msg && msg.content) || '', time: Date.now(), unread: (prev ? prev.unread : 0) + 1 });
-    this.state.conversations = list.slice(0, 12);
-    this.push();
-    this.rememberDm(channelId, name, icon);
+    this.rememberRecent({
+      channelId,
+      guildId,
+      // A mention's title would overwrite the known "# channel" name.
+      name: guildId && prev ? prev.name : name,
+      ...(guildId ? this.guildInfo(guildId) : {}),
+      icon,
+      last: d.body || (msg && msg.content) || '',
+      time: Date.now(),
+      unread: (prev ? prev.unread || 0 : 0) + 1,
+    });
+    if (!guildId) this.rememberDm(channelId, name, icon);
     this.send('discord:message', { channelId, title: name, body: d.body || (msg && msg.content) || '', icon });
   }
 
@@ -667,21 +781,30 @@ class DiscordBridge {
   async openChat(channelId) {
     const id = String(channelId || '');
     if (!/^\d+$/.test(id)) throw new Error('Unknown conversation');
-    if (this.chatChannel && this.chatChannel !== id) this.request('UNSUBSCRIBE', { channel_id: this.chatChannel }, { evt: 'MESSAGE_CREATE' }).catch(() => {});
+    if (this.chatChannel && this.chatChannel !== id && !this.state.conversations.some((c) => c.channelId === this.chatChannel))
+      this.request('UNSUBSCRIBE', { channel_id: this.chatChannel }, { evt: 'MESSAGE_CREATE' }).catch(() => {});
     this.chatChannel = id;
     const ch = await this.request('GET_CHANNEL', { channel_id: id });
     this.request('SUBSCRIBE', { channel_id: id }, { evt: 'MESSAGE_CREATE' }).catch(() => {});
     const conv = this.state.conversations.find((c) => c.channelId === id);
-    if (conv) {
-      conv.unread = 0;
-      this.push();
-    }
     const messages = (ch.messages || []).map((m) => this.describeMessage(m)).sort((a, b) => a.time - b.time);
+    this.rememberRecent({
+      channelId: id,
+      guildId: ch.guild_id || null,
+      ...(ch.guild_id ? this.guildInfo(ch.guild_id) : {}),
+      name: ch.guild_id && ch.name ? `# ${ch.name}` : (conv && conv.name) || ch.name || null,
+      last: messages.length ? messages[messages.length - 1].content : undefined,
+      time: Date.now(),
+      unread: 0,
+    });
     return { channelId: id, guildId: ch.guild_id || null, name: ch.name || (conv && conv.name) || 'Discord', messages };
   }
 
   closeChat() {
-    if (this.chatChannel) this.request('UNSUBSCRIBE', { channel_id: this.chatChannel }, { evt: 'MESSAGE_CREATE' }).catch(() => {});
+    // A remembered channel stays followed for recents; only a chat that
+    // is not one is unsubscribed.
+    if (this.chatChannel && !this.state.conversations.some((c) => c.channelId === this.chatChannel))
+      this.request('UNSUBSCRIBE', { channel_id: this.chatChannel }, { evt: 'MESSAGE_CREATE' }).catch(() => {});
     this.chatChannel = null;
   }
 
@@ -780,9 +903,19 @@ class DiscordBridge {
       try {
         ch = await this.request('GET_CHANNEL', { channel_id: c.id }, { timeout: 5000 });
       } catch {}
+      const name = c.name || (ch && ch.name) || 'Channel';
+      // The history Discord hands back with the channel: his own last
+      // message there seeds Recent Conversations, so a group he wrote
+      // in before this version shows up once its server is listed.
+      const mine = ((ch && ch.messages) || []).map((m) => this.describeMessage(m)).filter((m) => m.self).sort((a, b) => b.time - a.time)[0];
+      if (mine)
+        this.rememberRecent(
+          { channelId: c.id, guildId: id, ...this.guildInfo(id), name: `# ${name}`, last: mine.content, time: mine.time },
+          { seed: true }
+        );
       out.push({
         id: c.id,
-        name: c.name || (ch && ch.name) || 'Channel',
+        name,
         topic: (ch && ch.topic) || '',
         announcement: c.type === 5,
         position: ch && ch.position != null ? ch.position : out.length,
@@ -823,7 +956,7 @@ class DiscordBridge {
     if (this.state.status !== 'ready') throw new Error('Not connected to Discord');
     const seen = new Map();
     for (const d of this.creds.dms || []) seen.set(d.id, d);
-    for (const c of this.state.conversations) if (!seen.has(c.channelId)) seen.set(c.channelId, { id: c.channelId, name: c.name, icon: c.icon, maybe: true });
+    for (const c of this.state.conversations) if (!c.guildId && !seen.has(c.channelId)) seen.set(c.channelId, { id: c.channelId, name: c.name, icon: c.icon, maybe: true });
     if (this.state.channel && this.state.channel.dm && !seen.has(this.state.channel.id)) seen.set(this.state.channel.id, { id: this.state.channel.id, name: this.state.channel.name, icon: null });
     const out = [];
     for (const d of [...seen.values()].slice(0, 16)) {
@@ -835,6 +968,12 @@ class DiscordBridge {
       }
       if (!ch || (ch.type !== 1 && ch.type !== 3)) continue; // a server channel (a mention), not a direct chat
       if (d.maybe) this.rememberDm(d.id, d.name, d.icon);
+      const latest = (ch.messages || []).map((m) => this.describeMessage(m)).sort((a, b) => b.time - a.time)[0];
+      if (latest)
+        this.rememberRecent(
+          { channelId: d.id, name: d.name || ch.name || null, icon: d.icon || null, last: latest.content, time: latest.time },
+          { seed: true }
+        );
       out.push({ id: d.id, name: d.name || ch.name || 'Direct chat', icon: d.icon || null, group: ch.type === 3, members: this.voiceMembers(ch.voice_states) });
     }
     return out;

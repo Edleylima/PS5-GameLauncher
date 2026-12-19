@@ -1039,16 +1039,20 @@ class SteamDownloads {
 
   /**
    * A game just started: put Steam's windows away minimized — never closed,
-   * since closing Steam takes the game it launched down with it (V46). Two
-   * passes, so a Steam window that pops up as the game launches goes too.
+   * since closing Steam takes the game it launched down with it (V46).
+   * Passes spread over the first twenty seconds: a slow launch (EA App, a
+   * mod manager) can bring Steam's window up, or restore it, long after the
+   * first pass, and two passes inside 2.5s left it standing in front of the
+   * game (V50). Bounded — after that nothing polls, and opening Steam by
+   * hand while playing is left alone.
    */
   async minimizeSteam() {
     if (!this.system.available()) return;
-    for (let pass = 0; pass < 2; pass++) {
+    for (const wait of [0, 2500, 3500, 6000, 8000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
       for (const w of await this.steamWindows()) {
         await this.system.request('windowCmd', { hwnd: w.hwnd, action: 'minimize' }, 3000).catch(() => {});
       }
-      if (!pass) await new Promise((r) => setTimeout(r, 2500));
     }
   }
 

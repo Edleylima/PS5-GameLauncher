@@ -2067,6 +2067,7 @@ function start() {
   ipcMain.handle('discord:textChannels', (_e, guildId) => discord.textChannels(guildId));
   ipcMain.handle('discord:directChats', () => discord.directChats());
   ipcMain.handle('discord:openChat', (_e, id) => discord.openChat(id));
+  ipcMain.handle('discord:rememberChannel', (_e, data) => discord.rememberChannel(data || {}));
   ipcMain.handle('discord:closeChat', () => discord.closeChat());
   ipcMain.handle('discord:openInDiscord', (_e, id, guild) => discord.openInDiscord(id, guild));
   // Friends and Messages opens/closes the Discord app with the screen

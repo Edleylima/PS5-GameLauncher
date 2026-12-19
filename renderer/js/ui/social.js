@@ -37,7 +37,7 @@ import { mountOverlay, FocusList } from './overlay.js';
 import { renderHints } from './glyphs.js';
 import { WebPointer } from './webpointer.js';
 import { steam, loadFriends, friendsList, presenceText } from '../steamfriends.js';
-import { party, loadDiscord, conversations, discordGuilds, discordTextChannels } from '../discord.js';
+import { party, loadDiscord, conversations, discordGuilds, discordTextChannels, rememberDiscordChannel } from '../discord.js';
 import { t } from '../i18n.js';
 
 const PAGES = {
@@ -263,10 +263,14 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
         out.push(
           row({
             img: c.icon,
+            ic: c.guildId && !c.icon ? 'chat' : null,
             name: c.name,
-            sub: `${c.last ? `${c.last} · ` : ''}${timeAgo(c.time)}`,
+            sub: [c.guildName, c.last, timeAgo(c.time)].filter(Boolean).join(' · '),
             badge: c.unread ? String(c.unread) : '',
-            run: () => openWeb('discord', `https://discord.com/channels/@me/${c.channelId}`, c.name),
+            run: () => {
+              rememberDiscordChannel(c);
+              openWeb('discord', `https://discord.com/channels/${c.guildId || '@me'}/${c.channelId}`, c.name);
+            },
           })
         );
       }
@@ -301,7 +305,13 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
             ic: 'chat',
             name: `# ${c.name}`,
             sub: c.topic || '',
-            run: () => openWeb('discord', `https://discord.com/channels/${guild.id}/${c.id}`, `# ${c.name}`),
+            run: () => {
+              // Going there to read and write makes it a recent
+              // conversation — his own messages raise no notification,
+              // so without this the channel never showed up there.
+              rememberDiscordChannel({ channelId: c.id, guildId: guild.id, guildName: guild.name, name: `# ${c.name}`, icon: guild.icon || null });
+              openWeb('discord', `https://discord.com/channels/${guild.id}/${c.id}`, `# ${c.name}`);
+            },
           })
         );
       }

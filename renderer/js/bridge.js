@@ -198,6 +198,7 @@
     discordTextChannels: 'discord:textChannels',
     discordDirectChats: 'discord:directChats',
     discordOpenChat: 'discord:openChat',
+    discordRememberChannel: 'discord:rememberChannel',
     discordCloseChat: 'discord:closeChat',
     discordOpenInDiscord: 'discord:openInDiscord',
     discordOpenApp: 'discord:openApp',
