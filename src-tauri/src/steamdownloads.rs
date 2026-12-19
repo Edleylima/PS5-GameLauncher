@@ -1636,6 +1636,25 @@ async fn follow_dialog(app: &AppHandle, before: HashSet<i64>, main_was_open: boo
     games::downloads_focus(app);
 }
 
+/// A game just started: put Steam's windows away minimized — never closed,
+/// since closing Steam takes the game it launched down with it (V46). Two
+/// passes, so a Steam window that pops up as the game launches goes too;
+/// then nothing polls.
+pub async fn minimize_steam(app: &AppHandle) {
+    let sys = launcher(app).system.clone();
+    if !sys.available() {
+        return;
+    }
+    for pass in 0..2 {
+        for w in steam_windows(app).await {
+            let _ = sys.request("windowCmd", json!({ "hwnd": w["hwnd"], "action": "minimize" }), 3000).await;
+        }
+        if pass == 0 {
+            sleep(2500).await;
+        }
+    }
+}
+
 /// Steam's main window (a steamwebhelper window titled "Steam"), or None.
 async fn steam_window(app: &AppHandle) -> Option<Value> {
     let list = launcher(app).system.request("appWindows", json!({ "name": "steamwebhelper", "title": "Steam" }), 3000).await.ok()?;

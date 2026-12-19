@@ -4,7 +4,7 @@
 //! launcher's in-game sleep, what happens when a game ends, and quitting.
 
 use crate::util::{now_ms, send, truthy};
-use crate::{controller, emulators, launcher, library, monitor, overlay, performance, setting, winapi};
+use crate::{controller, emulators, launcher, library, monitor, overlay, performance, setting, steamdownloads, winapi};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -32,6 +32,9 @@ pub struct GamesState {
     launch_watch_id: Mutex<Option<String>>,
     launch_ended_at: AtomicI64,
     cover_on: AtomicBool,
+    /// Game ids running at the last monitor change, so a game that just
+    /// started (not one already running) can minimize Steam (V46).
+    prev_running_games: Mutex<std::collections::HashSet<String>>,
     dl_cover: AtomicBool,
     /// In-game sleep (setSleep).
     asleep: AtomicBool,
@@ -625,6 +628,25 @@ pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
 /// Monitor hook: the running list changed.
 pub fn on_change(app: &AppHandle, list: Value) {
     send(app, "game:running", list.clone());
+    // A game just started: Steam goes minimized, never closed — closing it
+    // would take the game it launched down too (V46). Apps never trigger it.
+    {
+        let now: std::collections::HashSet<String> = list
+            .as_array()
+            .map(|a| a.iter().filter(|r| r["app"] != true).filter_map(|r| r["id"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let started = {
+            let l = launcher(app);
+            let mut prev = l.games.prev_running_games.lock().unwrap();
+            let started = now.iter().any(|id| !prev.contains(id));
+            *prev = now;
+            started
+        };
+        if started && setting(app, "minimizeSteamOnGameStart") != false {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { steamdownloads::minimize_steam(&app).await });
+        }
+    }
     performance::reconcile(app);
     schedule_pause(app);
     update_sleep(app);

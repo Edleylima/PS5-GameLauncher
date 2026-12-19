@@ -19,10 +19,13 @@ export class WebPointer {
    *   getWeb: the <webview> now (it can be replaced); onWake: the stick was
    *   pushed while the pointer was away (show it, the caller's focus moves to it)
    */
-  constructor(box, { getWeb, onWake }) {
+  constructor(box, { getWeb, onWake, speed = 0.45 }) {
     this.box = box;
     this.getWeb = getWeb;
     this.onWake = onWake;
+    // Page widths a second at full tilt. The old fixed 1.05 crossed the
+    // whole page in about a second and was hard to aim with on the TV.
+    this.speed = speed;
     this.el = h('div', { class: 'wp-cursor' });
     box.append(this.el);
     this.x = null;
@@ -98,9 +101,10 @@ export class WebPointer {
         if (!covered) {
           if (!this.on) this.onWake();
           if (this.on) {
-            // Slow near the middle for aiming, about the page's width a second at full tilt.
-            const k = Math.pow(Math.min(1, (mag - DEAD) / (1 - DEAD)), 1.8);
-            const speed = k * this.box.clientWidth * 1.05;
+            // Slow near the middle for aiming, this.speed page widths a
+            // second at full tilt (Settings › Social for the chat pages).
+            const k = Math.pow(Math.min(1, (mag - DEAD) / (1 - DEAD)), 2);
+            const speed = k * this.box.clientWidth * this.speed;
             const w = this.box.clientWidth;
             const hgt = this.box.clientHeight;
             this.x = clamp(this.x + (x / mag) * speed * dt, 0, w - 1);

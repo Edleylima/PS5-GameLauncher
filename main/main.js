@@ -115,6 +115,8 @@ const DEFAULT_SETTINGS = {
   appearance: 'ps5',
   interfaceMode: 'ps5', // 'ps5' | 'xbox' — the whole interface skin (V44)
   socialStartTab: 'discord', // Friends and Messages opens on this tab (V45)
+  socialPointerSpeed: 'normal', // pointer speed in the chat web page: slow | normal | fast (V46)
+  minimizeSteamOnGameStart: true, // Steam minimizes when a game starts, never closes (V46)
   xboxEffect: 'waves', // Xbox background effect: waves | ribbons | ripple | off
   xboxAccent: '#107c10', // Xbox accent colour
   // With a design: also colour the focus ring, its glint and the menus (the
@@ -504,11 +506,19 @@ function start() {
   }
 
   let performance = null; // created with the downloads, below
+  let downloads = null; // Steam downloads, created below
+  let prevRunningGames = new Set();
   const monitor = new GameMonitor({
     library,
     system,
     onChange: (list) => {
       send('game:running', list);
+      // A game just started: Steam goes minimized, never closed — closing
+      // it would take the game it launched down too (V46).
+      const nowGames = new Set((list || []).filter((r) => !r.app).map((r) => r.id));
+      const started = [...nowGames].some((id) => !prevRunningGames.has(id));
+      prevRunningGames = nowGames;
+      if (started && settings.data.minimizeSteamOnGameStart !== false) downloads?.minimizeSteam().catch(() => {});
       performance?.reconcile();
       schedulePause();
       updateSleep();
@@ -546,7 +556,7 @@ function start() {
   // Steam downloads: games needing an update, and update progress (main/steamdownloads.js).
   // While Steam is asked to update a game it shows its window: the launcher stays in front of it.
   let dlCover = false;
-  const downloads = new SteamDownloads({
+  downloads = new SteamDownloads({
     library,
     system,
     monitor,

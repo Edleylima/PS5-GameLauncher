@@ -1812,3 +1812,60 @@ test('V45: social screen both modes, fetch on open, dressing never exports', asy
   assert.match(releaseNotes('2.45.0'), /Novidades da V45/);
   assert.match(releaseNotes('2.45.0'), /Vestir não trava mais a animação/);
 });
+
+test('V46: native social list first, web only in the conversation, slower pointer', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const social = await read('../renderer/js/ui/social.js');
+  // Native list first (friends/presence, conversations, servers/channels),
+  // easy on the pad; the web page opens only for the chosen conversation
+  // and is destroyed on the way back.
+  assert.match(social, /friendsList\(\)/);
+  assert.match(social, /presenceText\(f\)/);
+  assert.match(social, /conversations\(\)/);
+  assert.match(social, /discordGuilds\(fresh\)/);
+  assert.match(social, /discordTextChannels\(g\.id\)/);
+  assert.match(social, /discord\.com\/channels\/@me\//);
+  assert.match(social, /discord\.com\/channels\/\$\{guild\.id\}\//);
+  assert.match(social, /function closeWeb\(\)/);
+  assert.match(social, /view = 'list'/);
+  // Pointer speed: slower than the old fixed 1.05 widths a second, with a
+  // setting organized in Settings › Social and defaults in both backends.
+  assert.match(social, /POINTER_SPEEDS = \{ slow: 0\.28, normal: 0\.45, fast: 0\.75 \}/);
+  assert.match(social, /socialPointerSpeed/);
+  const pointer = await read('../renderer/js/ui/webpointer.js');
+  assert.doesNotMatch(pointer, /clientWidth \* 1\.05/);
+  assert.match(pointer, /this\.speed/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /key: 'socialPointerSpeed'/);
+  assert.match(schema, /Pointer Speed in Conversations/);
+  assert.match(await read('../src-tauri/src/default_settings.json'), /"socialPointerSpeed": "normal"/);
+  assert.match(await read('../main/main.js'), /socialPointerSpeed: 'normal'/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Pointer Speed in Conversations'], 'Velocidade do ponteiro nas conversas');
+  assert.equal(pt['Open Discord on the Web'], 'Abrir o Discord na web');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.46.0'), /Novidades da V46/);
+  assert.match(releaseNotes('2.46.0'), /Um ponteiro que dá pra mirar/);
+  assert.match(releaseNotes('2.46.0'), /A Steam minimiza quando o jogo abre/);
+  assert.match(releaseNotes('2.46.0'), /O Mod Manager aparece nos Apps rodando/);
+  // Steam minimizes (never closes) when a game starts, with a setting in
+  // Games › Game Launch and defaults in both backends.
+  assert.match(schema, /onOff\('minimizeSteamOnGameStart'/);
+  assert.match(await read('../src-tauri/src/default_settings.json'), /"minimizeSteamOnGameStart": true/);
+  assert.match(await read('../main/main.js'), /minimizeSteamOnGameStart: true/);
+  assert.match(await read('../src-tauri/src/steamdownloads.rs'), /pub async fn minimize_steam/);
+  assert.match(await read('../src-tauri/src/steamdownloads.rs'), /"action": "minimize"/);
+  assert.match(await read('../main/steamdownloads.js'), /async minimizeSteam\(\)/);
+  assert.equal(pt['Minimize Steam When a Game Starts'], 'Minimizar a Steam quando um jogo abre');
+  // A tool a .bat shortcut starts (FIFA Mod Manager) is indexed from the
+  // batch text in both backends; store/taskkill lines claim nothing.
+  const { batStartedExes } = (await import('../main/gamemonitor.js')).default;
+  assert.deepEqual(
+    batStartedExes('@echo off\r\nstart "" "C:\\Steam\\steam.exe" -silent\r\ncd /d "D:\\Mods"\r\nstart "" "FIFA Mod Manager.exe"\r\ntaskkill /IM steam.exe /F\r\n', 'C:\\Atalhos'),
+    ['fifa mod manager']
+  );
+  assert.deepEqual(batStartedExes('taskkill /IM steam.exe /F\n', 'C:\\Atalhos'), []);
+  assert.match(await read('../src-tauri/src/monitor.rs'), /fn bat_started_exes/);
+  assert.match(await read('../src-tauri/src/monitor.rs'), /bat_started_programs_are_indexed/);
+});

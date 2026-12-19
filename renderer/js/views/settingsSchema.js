@@ -1641,6 +1641,7 @@ export function buildSchema(router) {
             },
             onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
             onOff('closeUnusedStoresOnLaunch', 'Close Unused Stores When a Game Starts', 'After a game starts, close the other store apps to free memory and processor. The game’s own store stays open. Known Steam and Epic downloads are protected; downloads inside Ubisoft Connect or the EA App cannot be detected, so leave this off while they are downloading. Local shortcuts keep Steam and the EA App open, because a shortcut may depend on them.'),
+            onOff('minimizeSteamOnGameStart', 'Minimize Steam When a Game Starts', 'When a game starts, Steam’s window is minimized instead of staying in front. Steam keeps running hidden, so the game never closes with it.'),
             onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
             { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
           ],
@@ -1791,10 +1792,21 @@ export function buildSchema(router) {
               type: 'choice',
               key: 'socialStartTab',
               label: 'Friends and Messages Opens On',
-              desc: 'The Friends and Messages screen shows Discord Web and Steam Chat on the web, inside the launcher. Sign in once in each and the session stays saved on this PC; leaving the screen closes the page for good, so no Steam or Discord app stays open behind and nothing runs in the background. While the screen is open the page weighs like a browser tab; with a game running it does not exist at all.',
+              desc: 'Friends and Messages opens on the launcher’s own list — Steam friends, Discord conversations and servers, easy on the pad. Choosing a conversation opens that conversation’s web page inside the launcher, where reading and writing by text works; sign in once and the session stays saved on this PC. Going back closes the page for good, so no Steam or Discord app stays open behind and nothing runs in the background. While a conversation page is open it weighs like a browser tab; with a game running it does not exist at all.',
               options: [
                 { value: 'discord', label: 'Discord' },
                 { value: 'steam', label: 'Steam' },
+              ],
+            },
+            {
+              type: 'choice',
+              key: 'socialPointerSpeed',
+              label: 'Pointer Speed in Conversations',
+              desc: 'How fast the right stick moves the pointer in a conversation’s web page. It was too fast to aim with on the TV, so every choice here is slower than before.',
+              options: [
+                { value: 'slow', label: 'Slow' },
+                { value: 'normal', label: 'Normal' },
+                { value: 'fast', label: 'Fast' },
               ],
             },
             {
@@ -1817,7 +1829,7 @@ export function buildSchema(router) {
                 pushNotification({ title: (await clearSocialSession('steam')) ? 'Signed out of Steam Web' : 'Couldn’t sign out of Steam Web' });
               },
             },
-            { type: 'note', label: 'In the screen: the right stick moves the pointer, cross clicks, a text field gets the keyboard, square sends the message, and L1/R1 switch between Steam and Discord.' },
+            { type: 'note', label: 'In the screen: up and down walk the list, cross opens a conversation, L1/R1 switch between Steam and Discord. In a conversation the right stick moves the pointer, cross clicks, a text field gets the keyboard, square sends the message, and back closes the page.' },
           ],
         },
         { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },

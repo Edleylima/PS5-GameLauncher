@@ -51,6 +51,75 @@ function isAppEntry(g) {
   return /\.(bat|cmd)$/i.test(target);
 }
 
+// Store clients and shell helpers a batch file may start or name: never
+// counted as the shortcut's own program (closing the shortcut must not
+// close Steam, and "Fechar Lojas" naming steam.exe is not that app running).
+const BAT_SKIP_EXE = new Set(['steam', 'steamwebhelper', 'epicgameslauncher', 'epicwebhelper', 'ubisoftconnect', 'upc', 'uplaywebcore', 'eadesktop', 'ealauncher', 'cmd', 'conhost', 'taskkill', 'timeout', 'explorer', 'powershell', 'pwsh', 'wscript', 'cscript', 'rundll32']);
+
+/** Split a batch line into tokens, keeping quoted runs together. */
+function batTokens(line) {
+  const out = [];
+  let cur = '';
+  let quoted = false;
+  for (const c of line) {
+    if (c === '"') quoted = !quoted;
+    else if (/\s/.test(c) && !quoted) {
+      if (cur) out.push(cur);
+      cur = '';
+    } else cur += c;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * The programs a .bat/.cmd starts: `start` lines and direct invocations
+ * only — never taskkill/echo/set lines, so a "close the stores" batch
+ * claims nothing. Full paths stay paths; a bare name stays a stem. This is
+ * how a tool opened by a shortcut (the FIFA Mod Manager behind "Abrir FC 26
+ * com Mod") is seen running, shows in Running Apps and can be closed there.
+ */
+function batStartedExes(text, batDir) {
+  const out = [];
+  let cwd = batDir;
+  for (const raw of String(text || '').split(/\r?\n/).slice(0, 400)) {
+    const line = raw.trim().replace(/^@+/, '').trim();
+    const lower = line.toLowerCase();
+    if (!line || lower.startsWith('rem ') || lower.startsWith('::')) continue;
+    const tokens = batTokens(line);
+    if (!tokens.length) continue;
+    const head = tokens[0].toLowerCase();
+    if (head === 'cd' || head === 'chdir') {
+      const d = tokens.slice(1).find((t) => !t.startsWith('/'));
+      if (d) cwd = d.includes(':') || d.startsWith('\\') ? d : path.join(cwd, d);
+      continue;
+    }
+    let prog = null;
+    if (head === 'start') {
+      const rest = tokens.slice(1);
+      while (rest.length && rest[0].startsWith('/')) {
+        const takesArg = rest[0].toLowerCase() === '/d';
+        rest.shift();
+        if (takesArg && rest.length) rest.shift();
+      }
+      // A quoted title comes before the program; it never ends in .exe.
+      prog = rest[0] && !/\.exe$/i.test(rest[0]) && rest[1] && /\.exe$/i.test(rest[1]) ? rest[1] : rest[0] || null;
+    } else if (!['echo', 'set', 'if', 'for', 'taskkill', 'timeout', 'pause', 'exit', 'goto', 'call', 'title', 'cls', 'color', 'mode', 'net', 'reg', 'sc', 'ping'].includes(head)) {
+      prog = tokens[0];
+    }
+    if (!prog || !/\.exe$/i.test(prog)) continue;
+    const name = prog.split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
+    if (BAT_SKIP_EXE.has(name)) continue;
+    let resolved;
+    if (prog.includes('\\') || prog.includes('/')) {
+      const p = prog.replace(/\//g, '\\');
+      resolved = path.normalize(p.includes(':') || p.startsWith('\\') ? p : path.join(cwd, p)).toLowerCase();
+    } else resolved = name;
+    if (!out.includes(resolved)) out.push(resolved);
+  }
+  return out;
+}
+
 class GameMonitor {
   /**
    * @param {object} o
@@ -167,16 +236,27 @@ class GameMonitor {
     // start through a small launcher exe in the same folder).
     const dir = g.installDir || (exe ? path.dirname(exe) : null);
     const alt = (g.altDirs || []).map((d) => path.normalize(d).toLowerCase() + path.sep);
-    const sig = `${exe}|${dir}|${alt.join('|')}`;
+    const bat = g.launch && /\.(bat|cmd)$/i.test(g.launch.target || '') ? g.launch.target : null;
+    const sig = `${exe}|${dir}|${alt.join('|')}|${bat || ''}`;
     const cached = this.index.get(g.id);
     if (cached && cached.sig === sig) return cached;
     const { names, antiCheat } = dir ? await this.scanDir(dir) : { names: new Set(), antiCheat: true };
     if (exe && /\.exe$/i.test(exe)) names.add(path.basename(exe, path.extname(exe)).toLowerCase());
+    // A .bat/.cmd launcher: the programs it starts are what runs.
+    let exes = [];
+    if (bat) {
+      try {
+        const text = await fsp.readFile(bat, 'utf8');
+        exes = batStartedExes(text.slice(0, 256 * 1024), path.dirname(bat));
+        for (const e of exes) names.add(e.split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase());
+      } catch {}
+    }
     const entry = {
       names,
       dir: dir ? path.normalize(dir).toLowerCase() + path.sep : null,
       alt,
       exe: exe ? path.normalize(exe).toLowerCase() : null,
+      exes,
       sig,
       antiCheat,
     };
@@ -188,7 +268,9 @@ class GameMonitor {
     if (!imagePath) return false;
     if (entry.exe && imagePath === entry.exe) return true;
     if (entry.dir && imagePath.startsWith(entry.dir)) return true;
-    return (entry.alt || []).some((d) => imagePath.startsWith(d));
+    if ((entry.alt || []).some((d) => imagePath.startsWith(d))) return true;
+    // Batch-started programs: exact path, or the bare stem the batch named.
+    return (entry.exes || []).some((e) => e === imagePath || (!e.includes('\\') && imagePath.split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase() === e));
   }
 
   async pathOf(pid) {
@@ -205,6 +287,10 @@ class GameMonitor {
   /** Pick one game for a process that several library entries could be. */
   async resolve(pid, ids) {
     if (ids.length === 1) return ids[0];
+    // A game process a batch shortcut also names belongs to the game, never
+    // to the Apps shortcut that started it.
+    const games = ids.filter((id) => !isAppEntry(this.library.find(id)));
+    if (games.length && games.length < ids.length) return this.resolve(pid, games);
     const firstSeen = this.pidSeen.get(pid) || Date.now();
     // 1. Started from the launcher shortly before the process appeared.
     let best = null;
@@ -360,4 +446,4 @@ class GameMonitor {
   }
 }
 
-module.exports = { GameMonitor, titleScore, isAppEntry };
+module.exports = { GameMonitor, titleScore, isAppEntry, batStartedExes };

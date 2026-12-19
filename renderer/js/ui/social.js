@@ -1,27 +1,34 @@
-// Friends and messages: one full-screen place for Steam and Discord text
-// chat, in both interface modes. Behind the screen is each service's own
-// web version (Discord Web, Steam Chat on the web) in an embedded page —
-// no Steam or Discord app stays open behind the launcher, and nothing
-// polls in the background. The page exists only while this screen is
-// open: switching tabs destroys it, and leaving the screen destroys it
-// too, so nothing is left running. Signing in happens once inside the
-// page; the session is kept in that page's own profile on this PC
-// (src-tauri/src/webview.rs, main/main.js guardWebviews), so the next
-// visit opens already signed in. Settings › Users and Accounts › Social
-// picks the tab it opens on and can sign either service out (the saved
-// session is erased).
+// Friends and messages, in both interface modes. The main screen is the
+// launcher's own, in the Game Base's dress (the quick menu's social panel):
+// Steam friends with their presence, Discord conversations and servers —
+// all easy on the pad, nothing heavy open. Choosing a conversation opens
+// that conversation's own web page (Discord Web, Steam Chat on the web) in
+// an embedded page, where reading and writing by text really works; going
+// back destroys the page, and leaving the screen destroys it too, so no
+// Steam or Discord app ever stays open behind and nothing polls. Signing
+// in happens once inside the page; the session is kept in that page's own
+// profile on this PC (src-tauri/src/webview.rs, main/main.js
+// guardWebviews). Settings › Users and Accounts › Social picks the tab it
+// opens on, the pointer speed in the web page, and can sign either
+// service out (the saved session is erased).
 //
-// The controller drives the page with the right-stick pointer
-// (ui/webpointer.js): cross clicks, a text field gets the on-screen
-// keyboard, and square sends Enter (the send key in both chats).
+// The native lists come from what the launcher already knows: Steam
+// friends from the Web API key (Settings › Steam Friends) and Discord
+// conversations/servers from the local connection (Settings › Discord).
+// Without those, the screen still offers the service's web page directly,
+// which needs neither app nor key. The controller drives the web page
+// with the right-stick pointer (ui/webpointer.js): cross clicks, a text
+// field gets the on-screen keyboard, and square sends Enter.
 
-import { h } from '../util.js';
+import { h, timeAgo } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state } from '../state.js';
 import { sfx } from '../sound.js';
-import { mountOverlay } from './overlay.js';
+import { mountOverlay, FocusList } from './overlay.js';
 import { renderHints } from './glyphs.js';
 import { WebPointer } from './webpointer.js';
+import { steam, loadFriends, friendsList, presenceText } from '../steamfriends.js';
+import { party, loadDiscord, conversations, discordGuilds, discordTextChannels } from '../discord.js';
 import { t } from '../i18n.js';
 
 const PAGES = {
@@ -29,9 +36,14 @@ const PAGES = {
   discord: { partition: 'persist:discordchat', start: 'https://discord.com/app' },
 };
 
+// Pointer speed in the web page (Settings › Social). The old fixed speed
+// crossed the whole page in about a second and was hard to aim with on
+// the TV; even Fast is slower than that now.
+const POINTER_SPEEDS = { slow: 0.28, normal: 0.45, fast: 0.75 };
+
 let openCtl = null;
 
-function makePage(which) {
+function makePage(which, url) {
   const page = PAGES[which];
   const w = document.createElement('webview');
   w.className = 'social-webview';
@@ -39,7 +51,7 @@ function makePage(which) {
   // Sign-in pop-ups open in this same view.
   w.setAttribute('allowpopups', '');
   w.setAttribute('useragent', navigator.userAgent.replace(/ (?:Electron|ps5[\w-]*)\/\S+/gi, ''));
-  w.setAttribute('src', page.start);
+  w.setAttribute('src', url || page.start);
   return w;
 }
 
@@ -77,11 +89,9 @@ export async function clearSocialSession(which) {
 
 /**
  * Open the screen. tab: 'steam' | 'discord' (default: the Social setting).
- * openSettings is kept for the callers; the page signs in by itself, so
- * the screen no longer needs to send anyone to Settings.
+ * openSettings sends the setup rows to Settings (category 'users').
  */
 export function openSocial({ tab = null, openSettings = null } = {}) {
-  void openSettings;
   if (openCtl && !openCtl.closed) return openCtl;
 
   let current =
@@ -90,8 +100,14 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
       : state.settings && state.settings.socialStartTab === 'steam'
         ? 'steam'
         : 'discord';
+  let view = 'list'; // 'list' (native) | 'web' (one conversation's page)
+  let guild = null; // Discord: the server whose text channels are listed
   let web = null;
+  let webUrl = null;
   let veilTimer = 0;
+  let guilds = null; // Discord servers, once loaded
+  let channels = null; // the open server's text channels
+  let loadError = '';
 
   const tabBtn = (id, ic, label) =>
     h(
@@ -101,6 +117,8 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
       h('span', { text: label })
     );
   const tabs = { steam: tabBtn('steam', 'steam', 'Steam'), discord: tabBtn('discord', 'discord', 'Discord') };
+  const title = h('div', { class: 'social-title', text: t('Friends and Messages') });
+  const list = h('div', { class: 'social-list' });
   const veilText = h('div', { class: 'social-veil-text', text: t('Loading…') });
   const veil = h(
     'div',
@@ -109,19 +127,11 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     veilText,
     h('div', {
       class: 'social-veil-sub',
-      text: t('Sign in once and the session stays saved on this PC. Leaving this screen closes the page for good — nothing stays open behind.'),
+      text: t('Sign in once and the session stays saved on this PC. Going back closes the page for good — nothing stays open behind.'),
     })
   );
-  const box = h('div', { class: 'social-web loading' }, veil);
+  const box = h('div', { class: 'social-web loading', hidden: true }, veil);
   const hints = h('div', { class: 'social-hints' });
-  renderHints(hints, [
-    [['l1', 'r1'], 'Switch Tabs'],
-    ['rstick', 'Move'],
-    ['confirm', 'Click'],
-    ['x', 'Send'],
-    ['y', 'Refresh'],
-    ['back', 'Close'],
-  ]);
   const root = h(
     'div',
     { class: 'overlay social-overlay' },
@@ -132,21 +142,256 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
         'div',
         { class: 'social-head' },
         h('span', { class: 'social-head-ic', html: icon('friends') }),
-        h('div', { class: 'social-title', text: t('Friends and Messages') }),
+        title,
         h('div', { class: 'social-tabs' }, tabs.steam, tabs.discord)
       ),
+      list,
       box,
       hints
     )
   );
 
-  const pointer = new WebPointer(box, { getWeb: () => web, onWake: () => pointer.show() });
+  const speed = POINTER_SPEEDS[state.settings && state.settings.socialPointerSpeed] || POINTER_SPEEDS.normal;
+  const pointer = new WebPointer(box, { getWeb: () => web, onWake: () => pointer.show(), speed });
+  const nav = new FocusList([]);
+  let rows = []; // [{ el, run }] in focus order
 
-  function mount(which) {
-    // The old page is destroyed, not hidden: one page at a time, and
-    // none at all once the screen closes.
+  function renderHintsFor() {
+    renderHints(
+      hints,
+      view === 'web'
+        ? [
+            ['rstick', 'Move'],
+            ['confirm', 'Click'],
+            ['x', 'Send'],
+            ['y', 'Refresh'],
+            ['back', 'Back'],
+          ]
+        : [
+            [['l1', 'r1'], 'Switch Tabs'],
+            ['confirm', 'Select'],
+            ['y', 'Refresh'],
+            ['back', guild ? 'Back' : 'Close'],
+          ]
+    );
+  }
+
+  /* ------------------------- the native list ------------------------- */
+
+  function row({ img = null, ic = null, name, sub = '', badge = '', chip = '', dot = '', run }) {
+    const av = h('span', { class: `social-av${ic ? ' icon' : ''}` });
+    if (img) av.append(h('img', { src: img, alt: '' }));
+    else if (ic) av.innerHTML = icon(ic);
+    else av.textContent = (name || '?').charAt(0).toUpperCase();
+    const el = h(
+      'button',
+      { class: 'social-row fx', onclick: () => run && run() },
+      av,
+      dot ? h('span', { class: `social-dot ${dot}` }) : null,
+      h(
+        'span',
+        { class: 'social-row-text' },
+        h('b', { text: name }),
+        sub ? h('em', { text: sub }) : null
+      ),
+      chip ? h('span', { class: 'social-chip', text: chip }) : null,
+      badge ? h('span', { class: 'social-badge', text: badge }) : null,
+      h('span', { class: 'social-chev', html: icon('chevronRight') })
+    );
+    rows.push({ el, run });
+    return el;
+  }
+
+  const section = (label) => h('div', { class: 'social-section', text: label });
+  const note = (text) => h('div', { class: 'social-note', text });
+
+  function openWeb(which, url, name) {
+    view = 'web';
+    webUrl = url || PAGES[which].start;
+    title.textContent = name || t('Friends and Messages');
+    list.hidden = true;
+    box.hidden = false;
+    renderHintsFor();
+    mount(which, webUrl);
+    requestAnimationFrame(() => requestAnimationFrame(() => view === 'web' && pointer.show()));
+  }
+
+  function closeWeb() {
+    // The page is destroyed, not hidden: nothing stays open behind.
     if (web) web.remove();
-    const w = makePage(which);
+    web = null;
+    webUrl = null;
+    view = 'list';
+    title.textContent = guild ? guild.name : t('Friends and Messages');
+    box.hidden = true;
+    list.hidden = false;
+    renderHintsFor();
+    renderList();
+  }
+
+  function discordRows() {
+    const out = [
+      row({
+        ic: 'discord',
+        name: t('Open Discord on the Web'),
+        sub: t('Servers, groups and direct messages — read and write there'),
+        run: () => openWeb('discord', PAGES.discord.start, 'Discord'),
+      }),
+    ];
+    const st = party.state;
+    if (!st || st.status !== 'ready') {
+      out.push(
+        note(
+          t('The list of conversations and servers here needs Discord connected in Settings › Discord. The web page above works without it — nothing stays open behind.')
+        )
+      );
+      return out;
+    }
+    const convs = conversations();
+    if (convs.length) {
+      out.push(section(t('Recent Conversations')));
+      for (const c of convs) {
+        out.push(
+          row({
+            img: c.icon,
+            name: c.name,
+            sub: `${c.last ? `${c.last} · ` : ''}${timeAgo(c.time)}`,
+            badge: c.unread ? String(c.unread) : '',
+            run: () => openWeb('discord', `https://discord.com/channels/@me/${c.channelId}`, c.name),
+          })
+        );
+      }
+    }
+    out.push(section(t('Servers')));
+    if (loadError) out.push(note(loadError));
+    else if (!guilds) out.push(note(t('Loading your servers…')));
+    else if (!guilds.length) out.push(note(t('No servers yet.')));
+    else
+      for (const g of guilds) {
+        out.push(
+          row({
+            img: g.icon,
+            name: g.name,
+            sub: t('Text channels'),
+            run: () => openGuild(g),
+          })
+        );
+      }
+    return out;
+  }
+
+  function channelRows() {
+    const out = [];
+    if (loadError) out.push(note(loadError));
+    else if (!channels) out.push(note(t('Loading channels…')));
+    else if (!channels.length) out.push(note(t('This server has no text channels.')));
+    else
+      for (const c of channels) {
+        out.push(
+          row({
+            ic: 'chat',
+            name: `# ${c.name}`,
+            sub: c.topic || '',
+            run: () => openWeb('discord', `https://discord.com/channels/${guild.id}/${c.id}`, `# ${c.name}`),
+          })
+        );
+      }
+    return out;
+  }
+
+  function steamRows() {
+    const out = [
+      row({
+        ic: 'steam',
+        name: t('Open Steam Chat on the Web'),
+        sub: t('Your friends and conversations — read and write there'),
+        run: () => openWeb('steam', PAGES.steam.start, t('Steam Chat')),
+      }),
+    ];
+    const st = steam.state;
+    if (!st || !st.configured) {
+      out.push(
+        note(
+          t('The friends list here needs Steam Friends set up in Settings. The web chat above works without it — nothing stays open behind.')
+        )
+      );
+      return out;
+    }
+    if (!st.updated) {
+      out.push(note(st.status === 'error' ? t('Couldn’t load your friends. Press triangle to try again.') : t('Loading your friends…')));
+      return out;
+    }
+    const listF = friendsList();
+    if (!listF.length) {
+      out.push(note(t('No friends yet.')));
+      return out;
+    }
+    const online = listF.filter((f) => f.state !== 'offline');
+    const offline = listF.filter((f) => f.state === 'offline');
+    const friendRow = (f) =>
+      row({
+        img: f.avatar,
+        name: f.name,
+        sub: presenceText(f),
+        dot: f.state === 'offline' ? 'off' : f.state === 'away' || f.state === 'snooze' ? 'away' : 'on',
+        chip: f.game && f.lobby ? t('Joinable') : '',
+        // Steam Chat on the web has no per-friend address to open; the
+        // page opens on the chat list and the friend is one click there.
+        run: () => openWeb('steam', PAGES.steam.start, f.name),
+      });
+    if (online.length) out.push(section(t('Online: {n}', { n: online.length })), ...online.map(friendRow));
+    if (offline.length) out.push(section(t('Offline: {n}', { n: offline.length })), ...offline.map(friendRow));
+    return out;
+  }
+
+  function renderList() {
+    if (view !== 'list') return;
+    rows = [];
+    const els = current === 'discord' ? (guild ? channelRows() : discordRows()) : steamRows();
+    list.replaceChildren(...els);
+    nav.setItems(rows.map((r) => r.el), Math.min(nav.index < 0 ? 0 : nav.index, Math.max(0, rows.length - 1)));
+    nav.current?.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function openGuild(g) {
+    guild = g;
+    channels = null;
+    loadError = '';
+    title.textContent = g.name;
+    nav.setItems([]);
+    renderHintsFor();
+    renderList();
+    try {
+      channels = await discordTextChannels(g.id);
+    } catch (err) {
+      loadError = String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    }
+    if (guild === g) renderList();
+  }
+
+  async function loadData(fresh = false) {
+    if (current === 'discord') {
+      await loadDiscord();
+      const st = party.state;
+      if (st && st.status === 'ready' && !guild) {
+        try {
+          guilds = await discordGuilds(fresh);
+          loadError = '';
+        } catch (err) {
+          loadError = String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+        }
+      }
+    } else {
+      await loadFriends({ refresh: fresh });
+    }
+    renderList();
+  }
+
+  /* --------------------------- the web page -------------------------- */
+
+  function mount(which, url) {
+    if (web) web.remove();
+    const w = makePage(which, url);
     web = w;
     box.prepend(w);
     box.classList.add('loading');
@@ -170,24 +415,35 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
   }
 
   function setTab(id) {
-    if (id === current) return;
+    if (view === 'web') closeWeb();
+    if (id === current && !guild) return;
     current = id;
+    guild = null;
+    channels = null;
+    loadError = '';
+    title.textContent = t('Friends and Messages');
     sfx.tab();
     tabs.steam.classList.toggle('on', current === 'steam');
     tabs.discord.classList.toggle('on', current === 'discord');
-    mount(current);
+    nav.setItems([]);
+    renderHintsFor();
+    renderList();
+    loadData();
   }
 
   function refresh() {
-    if (!web) return;
     sfx.select();
-    box.classList.add('loading');
-    veilText.textContent = t('Loading…');
-    clearTimeout(veilTimer);
-    veilTimer = setTimeout(() => box.classList.remove('loading'), 15000);
-    try {
-      web.loadURL(PAGES[current].start).catch(() => {});
-    } catch {}
+    if (view === 'web') {
+      if (!web) return;
+      box.classList.add('loading');
+      veilText.textContent = t('Loading…');
+      clearTimeout(veilTimer);
+      veilTimer = setTimeout(() => box.classList.remove('loading'), 15000);
+      try {
+        web.loadURL(webUrl || PAGES[current].start).catch(() => {});
+      } catch {}
+    } else if (guild) openGuild(guild);
+    else loadData(true);
   }
 
   // Square: Enter in the page — how both chats send the message written
@@ -221,10 +477,42 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
   const ctl = mountOverlay(
     root,
     (action) => {
+      if (view === 'web') {
+        switch (action) {
+          case 'back':
+            sfx.back();
+            closeWeb();
+            break;
+          case 'confirm':
+            pointer.click();
+            break;
+          case 'x':
+            sendEnter();
+            break;
+          case 'y':
+            refresh();
+            break;
+          case 'up':
+          case 'down':
+            pointer.scroll(action === 'up' ? -1 : 1);
+            break;
+          default:
+            sfx.bump();
+        }
+        return true;
+      }
       switch (action) {
         case 'back':
           sfx.back();
-          finish();
+          if (guild) {
+            guild = null;
+            channels = null;
+            loadError = '';
+            title.textContent = t('Friends and Messages');
+            nav.setItems([]);
+            renderHintsFor();
+            renderList();
+          } else finish();
           break;
         case 'l1':
         case 'left':
@@ -234,18 +522,23 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
         case 'right':
           setTab('discord');
           break;
-        case 'confirm':
-          pointer.click();
-          break;
-        case 'x':
-          sendEnter();
-          break;
-        case 'y':
-          refresh();
-          break;
         case 'up':
         case 'down':
-          pointer.scroll(action === 'up' ? -1 : 1);
+          if (nav.move(action === 'up' ? -1 : 1)) {
+            sfx.move();
+            nav.current?.scrollIntoView({ block: 'nearest' });
+          } else sfx.bump();
+          break;
+        case 'confirm': {
+          const r = rows[nav.index];
+          if (r && r.run) {
+            sfx.select();
+            r.run();
+          } else sfx.bump();
+          break;
+        }
+        case 'y':
+          refresh();
           break;
         default:
           sfx.bump();
@@ -255,10 +548,12 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     { onClose: cleanup, dimApp: true }
   );
   openCtl = ctl;
+  void openSettings;
   sfx.open();
   tabs.steam.classList.toggle('on', current === 'steam');
   tabs.discord.classList.toggle('on', current === 'discord');
-  mount(current);
-  requestAnimationFrame(() => requestAnimationFrame(() => !finished && pointer.show()));
+  renderHintsFor();
+  renderList();
+  loadData();
   return ctl;
 }

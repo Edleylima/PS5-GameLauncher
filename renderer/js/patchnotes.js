@@ -4,6 +4,25 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.46.0': {
+    from: '2.45.0',
+    sections: [
+      {
+        id: 'social', icon: 'friends', title: 'Friends and Messages',
+        items: [
+          ["The Launcher’s Own List First", "Friends and Messages now opens on the launcher’s own social list, like the quick menu’s: Steam friends with who is online and playing, Discord conversations and servers with their text channels, all easy on the pad. Choosing a conversation opens that conversation’s web page inside the launcher to read and write; going back closes it for good, so nothing stays open behind. Without Discord connected or Steam Friends set up, the list still offers each service’s web page directly."],
+          ["A Pointer You Can Aim With", "The pointer in a conversation’s web page was too fast and hard to move on the TV. It is slower now, and Settings › Users and Accounts › Social has Pointer Speed in Conversations — Slow, Normal or Fast — so you can leave it the way you like."],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Steam Minimizes When the Game Starts", "When a game starts, Steam’s window now minimizes by itself instead of staying in front. Steam keeps running hidden, so the game never closes with it — no more closing Steam by hand and losing the game too. Settings › Games › Game Launch can turn it off."],
+          ["The Mod Manager Shows in Running Apps", "A tool opened by a shortcut batch file — like the FIFA Mod Manager behind your FC 26 mod shortcut — never appeared in Running Apps, so there was no way to close it from the quick menu. The launcher now reads which program the shortcut starts, so it shows there like DS4Windows and MSI Afterburner, with its Close row."],
+        ],
+      },
+    ],
+  },
   '2.45.0': {
     from: '2.44.0',
     sections: [

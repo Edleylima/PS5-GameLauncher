@@ -1037,6 +1037,21 @@ class SteamDownloads {
     if (this.hooks.focus) this.hooks.focus();
   }
 
+  /**
+   * A game just started: put Steam's windows away minimized — never closed,
+   * since closing Steam takes the game it launched down with it (V46). Two
+   * passes, so a Steam window that pops up as the game launches goes too.
+   */
+  async minimizeSteam() {
+    if (!this.system.available()) return;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const w of await this.steamWindows()) {
+        await this.system.request('windowCmd', { hwnd: w.hwnd, action: 'minimize' }, 3000).catch(() => {});
+      }
+      if (!pass) await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+
   /** Steam's main window (a steamwebhelper window titled "Steam"), or null. */
   async steamWindow() {
     try {

@@ -67,6 +67,11 @@ struct Entry {
     dir: Option<String>,
     alt: Vec<String>,
     exe: Option<String>,
+    /// Programs a .bat/.cmd launcher starts (full paths, or a bare stem when
+    /// the batch file names no folder): how a tool opened by a shortcut —
+    /// the FIFA Mod Manager behind "Abrir FC 26 com Mod" — is seen running
+    /// at all, so it shows in Running Apps and can be closed there.
+    exes: Vec<String>,
     sig: String,
     anti_cheat: bool,
     /// An Apps-tab tool (MSI Afterburner, DS4Windows…): tracked so its tile
@@ -198,6 +203,107 @@ pub fn is_app_entry(g: &Value) -> bool {
     target.ends_with(".bat") || target.ends_with(".cmd")
 }
 
+/// Store clients and shell helpers a batch file may start or name: never
+/// counted as the shortcut's own program (closing the shortcut must not
+/// close Steam, and "Fechar Lojas" naming steam.exe is not Steam running
+/// as that app).
+const BAT_SKIP_EXE: &[&str] = &[
+    "steam", "steamwebhelper", "epicgameslauncher", "epicwebhelper", "ubisoftconnect", "upc",
+    "uplaywebcore", "eadesktop", "ealauncher", "cmd", "conhost", "taskkill", "timeout",
+    "explorer", "powershell", "pwsh", "wscript", "cscript", "rundll32",
+];
+
+/// Split a batch line into tokens, keeping quoted runs together.
+fn bat_tokens(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// The programs a .bat/.cmd starts: `start` lines and direct invocations
+/// only — never taskkill/echo/set lines, so a "close the stores" batch
+/// claims nothing. Full paths stay paths; a bare name stays a stem.
+fn bat_started_exes(text: &str, bat_dir: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cwd = bat_dir.to_string();
+    for raw in text.lines().take(400) {
+        let line = raw.trim().trim_start_matches('@').trim();
+        let lower = line.to_lowercase();
+        if line.is_empty() || lower.starts_with("rem ") || lower.starts_with("::") {
+            continue;
+        }
+        let tokens = bat_tokens(line);
+        if tokens.is_empty() {
+            continue;
+        }
+        let head = tokens[0].to_lowercase();
+        if head == "cd" || head == "chdir" {
+            if let Some(d) = tokens.iter().skip(1).find(|t| !t.starts_with('/')) {
+                cwd = if d.contains(':') || d.starts_with('\\') { d.clone() } else { crate::util::join(&[&cwd, d]) };
+            }
+            continue;
+        }
+        // The program token: after `start` (skipping its switches and an
+        // optional quoted title), or the line's own first token.
+        let prog: Option<String> = if head == "start" {
+            let mut rest: Vec<&String> = tokens.iter().skip(1).collect();
+            while rest.first().is_some_and(|t| t.starts_with('/')) {
+                // /d takes a folder argument.
+                let takes_arg = rest[0].eq_ignore_ascii_case("/d");
+                rest.drain(..1);
+                if takes_arg && !rest.is_empty() {
+                    rest.drain(..1);
+                }
+            }
+            // A quoted title comes before the program when both are quoted
+            // in the raw line; the title never ends in .exe.
+            match rest.first() {
+                Some(t) if !t.to_lowercase().ends_with(".exe") && rest.get(1).is_some_and(|n| n.to_lowercase().ends_with(".exe")) => Some(rest[1].clone()),
+                Some(t) => Some((*t).clone()),
+                None => None,
+            }
+        } else if ["echo", "set", "if", "for", "taskkill", "timeout", "pause", "exit", "goto", "call", "title", "cls", "color", "mode", "net", "reg", "sc", "ping"].contains(&head.as_str()) {
+            None
+        } else {
+            Some(tokens[0].clone())
+        };
+        let Some(prog) = prog.filter(|p| p.to_lowercase().ends_with(".exe")) else { continue };
+        let name = stem(&prog).to_lowercase();
+        if BAT_SKIP_EXE.contains(&name.as_str()) {
+            continue;
+        }
+        let resolved = if prog.contains('\\') || prog.contains('/') {
+            let p = prog.replace('/', "\\");
+            if p.contains(':') || p.starts_with('\\') {
+                normalize(&p).to_lowercase()
+            } else {
+                normalize(&crate::util::join(&[&cwd, &p])).to_lowercase()
+            }
+        } else {
+            name
+        };
+        if !out.contains(&resolved) {
+            out.push(resolved);
+        }
+    }
+    out
+}
+
 fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
     let launch = &g["launch"];
     let exe = g["exe"]
@@ -210,7 +316,13 @@ fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
     let dir = g["installDir"].as_str().filter(|d| !d.is_empty()).map(str::to_string).or_else(|| exe.as_deref().map(dirname));
     let alt: Vec<String> = g["altDirs"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).map(with_sep).collect()).unwrap_or_default();
     let app = is_app_entry(g);
-    let sig = format!("{}|{}|{}|{}", exe.as_deref().unwrap_or("null"), dir.as_deref().unwrap_or("null"), alt.join("|"), app);
+    // A .bat/.cmd launcher: the programs it starts are what runs (the batch
+    // itself is gone in a second), so they are indexed from its text.
+    let bat = launch["target"].as_str().filter(|t| {
+        let l = t.to_lowercase();
+        l.ends_with(".bat") || l.ends_with(".cmd")
+    });
+    let sig = format!("{}|{}|{}|{}|{}", exe.as_deref().unwrap_or("null"), dir.as_deref().unwrap_or("null"), alt.join("|"), app, bat.unwrap_or(""));
     if let Some(c) = cached.filter(|c| c.sig == sig) {
         return c.clone();
     }
@@ -224,11 +336,24 @@ fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
             names.push(n);
         }
     }
+    let mut exes: Vec<String> = Vec::new();
+    if let Some(bat) = bat {
+        if let Ok(text) = fs::read_to_string(bat) {
+            exes = bat_started_exes(&text[..text.len().min(256 * 1024)], &dirname(bat));
+            for e in &exes {
+                let n = stem(e).to_lowercase();
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
+    }
     Entry {
         names,
         dir: dir.as_deref().map(with_sep),
         alt,
         exe: exe.as_deref().map(|e| normalize(e).to_lowercase()),
+        exes,
         sig,
         anti_cheat,
         app,
@@ -239,7 +364,12 @@ fn matches(entry: &Entry, image: &str) -> bool {
     if image.is_empty() {
         return false;
     }
-    entry.exe.as_deref() == Some(image) || entry.dir.as_deref().is_some_and(|d| image.starts_with(d)) || entry.alt.iter().any(|d| image.starts_with(d.as_str()))
+    entry.exe.as_deref() == Some(image)
+        || entry.dir.as_deref().is_some_and(|d| image.starts_with(d))
+        || entry.alt.iter().any(|d| image.starts_with(d.as_str()))
+        // Batch-started programs: exact path, or the bare stem the batch
+        // file named without a folder.
+        || entry.exes.iter().any(|e| e == image || (!e.contains('\\') && stem(image).to_lowercase() == *e))
 }
 
 // A bootstrapper can stay alive for the entire game (Longshot.exe, for
@@ -314,7 +444,7 @@ mod tests {
             names: vec!["longshot".into(), "longshot-game".into()],
             dir: Some("c:\\games\\version\\".into()),
             exe: Some(r"c:\games\version\longshot.exe".into()),
-            alt: vec![], sig: String::new(), anti_cheat: false, app: false,
+            alt: vec![], exes: vec![], sig: String::new(), anti_cheat: false, app: false,
         });
         st.running.push(("oot".into(), Running { pid: 10, since: 123 }));
         let procs = [(10, 1, "Longshot.exe".into()), (11, 10, "builder.exe".into()), (12, 11, "longshot-game.exe".into())];
@@ -332,6 +462,20 @@ mod tests {
     }
 
     #[test]
+    fn bat_started_programs_are_indexed() {
+        let bat = "@echo off\r\nstart \"\" \"C:\\Program Files (x86)\\Steam\\steam.exe\" -silent\r\nstart /min \"\" \"D:\\EA\\EADesktop.exe\"\r\ncd /d \"D:\\Mods\\FIFA Mod Manager\"\r\nstart \"\" \"FIFA Mod Manager.exe\"\r\ntaskkill /IM steam.exe /F\r\necho done\r\n";
+        // Stores named or started by the batch never count as its program.
+        assert_eq!(bat_started_exes(bat, "C:\\Atalhos"), vec!["fifa mod manager".to_string()]);
+        let bat2 = "start \"\" \"D:\\Tools\\FIFA Mod Manager\\FIFA Mod Manager.exe\" --launch\r\n\"D:\\Tools\\Helper Tool.exe\"\r\n";
+        assert_eq!(
+            bat_started_exes(bat2, "C:\\Atalhos"),
+            vec![r"d:\tools\fifa mod manager\fifa mod manager.exe".to_string(), r"d:\tools\helper tool.exe".to_string()]
+        );
+        // A close-the-stores batch claims nothing.
+        assert!(bat_started_exes("taskkill /IM steam.exe /F\ntaskkill /IM EpicGamesLauncher.exe /F\n", "C:\\Atalhos").is_empty());
+    }
+
+    #[test]
     fn apps_are_not_games() {
         assert!(is_app_entry(&json!({ "appTab": true, "source": "folder", "launch": { "target": "C:\\Tools\\DS4Windows.exe" } })));
         assert!(is_app_entry(&json!({ "category": "app" })));
@@ -341,7 +485,7 @@ mod tests {
         let m = GameMonitor::new(Hooks { on_change: Box::new(|_, _| {}), on_ended: Box::new(|_, _, _, _| {}) });
         {
             let mut st = m.state.lock().unwrap();
-            let entry = |app| Entry { names: vec![], dir: None, alt: vec![], exe: None, sig: String::new(), anti_cheat: false, app };
+            let entry = |app| Entry { names: vec![], dir: None, alt: vec![], exe: None, exes: vec![], sig: String::new(), anti_cheat: false, app };
             st.index.insert("ds4".into(), entry(true));
             st.index.insert("game".into(), entry(false));
             st.running.push(("game".into(), Running { pid: 1, since: 100 }));
@@ -453,6 +597,15 @@ async fn path_of(app: &AppHandle, pid: u32) -> String {
 async fn resolve(app: &AppHandle, pid: u32, ids: &[String]) -> Option<String> {
     if ids.len() == 1 {
         return Some(ids[0].clone());
+    }
+    // A game process a batch shortcut also names belongs to the game, never
+    // to the Apps shortcut that started it.
+    let games: Vec<String> = {
+        let st = monitor(app).state.lock().unwrap();
+        ids.iter().filter(|id| !st.index.get(*id).is_some_and(|e| e.app)).cloned().collect()
+    };
+    if !games.is_empty() && games.len() < ids.len() {
+        return Box::pin(resolve(app, pid, &games)).await;
     }
     let (first_seen, launches) = {
         let st = monitor(app).state.lock().unwrap();
