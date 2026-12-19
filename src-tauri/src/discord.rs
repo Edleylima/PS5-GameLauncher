@@ -11,6 +11,14 @@
 //! (DMs, mentions); with messages.read the launcher can load a channel's
 //! recent messages and follow new ones. Discord's local RPC has no way to send
 //! messages, so replying opens the conversation in Discord itself.
+//!
+//! The app itself (V47): Friends and Messages can open Discord with the
+//! screen and close it on the way out (Settings › Social), so the native
+//! list fills with conversations and servers while nothing stays open
+//! behind. Ownership is strict: the launcher only ever closes a Discord it
+//! opened itself, when none was running before. A Discord the user had
+//! already opened is never touched — not on leaving the screen, not when a
+//! game starts, not when the launcher quits.
 
 use crate::secure;
 use crate::util::{now_ms, send};
@@ -18,10 +26,12 @@ use crate::Launcher;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    os::windows::process::CommandExt,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         LazyLock, Mutex,
     },
     time::Duration,
@@ -62,6 +72,17 @@ pub struct Discord {
     nonce: AtomicU64,
     voice_cache: Mutex<Option<(i64, Value)>>,
     dm_save_gen: AtomicU64,
+    /// The Discord app this launcher opened for Friends and Messages (its
+    /// exe name), or None. Only this one is ever closed by the launcher.
+    owned_app: Mutex<Option<&'static str>>,
+    /// Open and close of the app, one at a time (enter, leave, game).
+    app_lock: tokio::sync::Mutex<()>,
+    app_connect_gen: AtomicU64,
+    /// After the launcher closes its own Discord, the pipe retry stays
+    /// off: nothing polls for a Discord that is meant to be closed (a
+    /// game is running, or the social screen is gone). Opening the
+    /// screen again — or connecting by hand in Settings — re-arms it.
+    suppress_retry: AtomicBool,
 }
 
 struct AuthError {
@@ -111,6 +132,10 @@ impl Discord {
             nonce: AtomicU64::new(0),
             voice_cache: Mutex::new(None),
             dm_save_gen: AtomicU64::new(0),
+            owned_app: Mutex::new(None),
+            app_lock: tokio::sync::Mutex::new(()),
+            app_connect_gen: AtomicU64::new(0),
+            suppress_retry: AtomicBool::new(false),
         }
     }
 
@@ -396,6 +421,9 @@ async fn on_message(app: &AppHandle, op: i32, msg: Value) {
 /// interactive: allowed to show Discord's "Authorize" prompt.
 pub async fn connect(app: &AppHandle, interactive: bool) -> Value {
     let d = discord(app);
+    if interactive {
+        d.suppress_retry.store(false, Ordering::SeqCst); // connecting by hand re-arms the retry
+    }
     if d.state.lock().unwrap()["configured"] != true {
         set_status(app, "setup", None);
         return d.public_state();
@@ -464,7 +492,7 @@ async fn connect_inner(app: &AppHandle, interactive: bool) {
 fn schedule_retry(app: &AppHandle) {
     let d = discord(app);
     let gen = d.retry_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    let ok = d.state.lock().unwrap()["configured"] == true && !d.creds.lock().unwrap()["access"].is_null();
+    let ok = !d.suppress_retry.load(Ordering::SeqCst) && d.state.lock().unwrap()["configured"] == true && !d.creds.lock().unwrap()["access"].is_null();
     if !ok {
         return;
     }
@@ -1224,6 +1252,215 @@ fn remember_dm(app: &AppHandle, id: &str, name: &str, icon: Value) {
     });
 }
 
+/* -------------------------------------------------------------- */
+/* The Discord app itself: open/close with Friends and Messages   */
+/* -------------------------------------------------------------- */
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Stable first, then the test builds; each installs under its own folder
+/// in %LOCALAPPDATA% with an Update.exe beside app-<version>\<exe>.
+const DISCORD_VARIANTS: [(&str, &str); 3] = [("Discord", "Discord.exe"), ("DiscordPTB", "DiscordPTB.exe"), ("DiscordCanary", "DiscordCanary.exe")];
+
+struct DiscordInstall {
+    exe: &'static str,
+    update_exe: Option<PathBuf>,
+    app_exe: Option<PathBuf>,
+}
+
+/// The installed Discord under %LOCALAPPDATA%, or None. The standard way
+/// in is Update.exe --processStart <exe> (it also applies pending
+/// updates); the newest app-<version> folder is the fallback when
+/// Update.exe is gone.
+fn find_discord_install() -> Option<DiscordInstall> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    for (dir_name, exe) in DISCORD_VARIANTS {
+        let dir = PathBuf::from(&base).join(dir_name);
+        let update_exe = dir.join("Update.exe");
+        if update_exe.exists() {
+            return Some(DiscordInstall { exe, update_exe: Some(update_exe), app_exe: None });
+        }
+        let mut apps: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("app-")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        apps.sort();
+        for app_dir in apps.into_iter().rev() {
+            let app_exe = app_dir.join(exe);
+            if app_exe.exists() {
+                return Some(DiscordInstall { exe, update_exe: None, app_exe: Some(app_exe) });
+            }
+        }
+    }
+    None
+}
+
+/// Image names (lowercase) at the start of a `tasklist /NH` line.
+fn running_images(stdout: &str) -> HashSet<String> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let first = line.split_whitespace().next()?;
+            first.to_ascii_lowercase().ends_with(".exe").then(|| first.to_ascii_lowercase())
+        })
+        .collect()
+}
+
+/// Running image names, or None when tasklist itself failed. Blocking:
+/// call through spawn_blocking.
+fn app_running_images() -> Option<HashSet<String>> {
+    Command::new("tasklist")
+        .arg("/NH")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| running_images(&String::from_utf8_lossy(&out.stdout)))
+}
+
+async fn running_images_now() -> Option<HashSet<String>> {
+    tauri::async_runtime::spawn_blocking(app_running_images).await.ok().flatten()
+}
+
+fn run_hidden(cmd: &str, args: &[&str]) -> bool {
+    Command::new(cmd)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Friends and Messages opened: bring Discord up with it, minimized to
+/// the tray so it never steals the TV. Only when it is installed and not
+/// already running — a Discord that was already open stays the user's,
+/// and this launcher will never close it. Without Discord installed
+/// this is a quiet no-op and the screen works on the web as before.
+pub async fn open_app(app: &AppHandle) -> Value {
+    let d = discord(app);
+    let _one = d.app_lock.lock().await;
+    d.suppress_retry.store(false, Ordering::SeqCst);
+    if d.owned_app.lock().unwrap().is_some() {
+        // Ours from before (a close that failed, or re-entering): keep
+        // it, and make sure the connection is on its way up.
+        schedule_app_connect(app);
+        return json!({ "installed": true, "running": true, "started": false, "owned": true });
+    }
+    let Some(install) = find_discord_install() else {
+        return json!({ "installed": false, "running": false, "started": false, "owned": false });
+    };
+    let Some(running) = running_images_now().await else {
+        // Can't tell whether Discord is already open: don't open a
+        // second claim on it. The web page still works.
+        return json!({ "installed": true, "running": false, "started": false, "owned": false });
+    };
+    if DISCORD_VARIANTS.iter().any(|(_, exe)| running.contains(&exe.to_ascii_lowercase())) {
+        return json!({ "installed": true, "running": true, "started": false, "owned": false });
+    }
+    let spawned = match (&install.update_exe, &install.app_exe) {
+        (Some(update), _) => Command::new(update)
+            .args(["--processStart", install.exe, "--process-start-args", "--start-minimized"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn(),
+        (None, Some(app_exe)) => Command::new(app_exe)
+            .arg("--start-minimized")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn(),
+        (None, None) => return json!({ "installed": false, "running": false, "started": false, "owned": false }),
+    };
+    if spawned.is_err() {
+        return json!({ "installed": true, "running": false, "started": false, "owned": false });
+    }
+    // None was running a moment ago and Discord is single-instance, so
+    // the instance coming up is the one we just asked for: ours to close.
+    *d.owned_app.lock().unwrap() = Some(install.exe);
+    schedule_app_connect(app);
+    json!({ "installed": true, "running": true, "started": true, "owned": true })
+}
+
+/// While our Discord is still coming up, knock on its pipe every couple
+/// of seconds (half a minute at most) so the native list fills by
+/// itself. Only with a saved authorization: the first-time setup and
+/// its Authorize prompt belong to Settings, never to a minimized app.
+/// Stops the moment it connects, needs authorization, or is closed.
+fn schedule_app_connect(app: &AppHandle) {
+    let d = discord(app);
+    let gen = d.app_connect_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let go = d.owned_app.lock().unwrap().is_some()
+        && d.status() != "ready"
+        && d.state.lock().unwrap()["configured"] == true
+        && !d.creds.lock().unwrap()["access"].is_null();
+    if !go {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for attempt in 0..15 {
+            tokio::time::sleep(Duration::from_millis(if attempt == 0 { 1200 } else { 2000 })).await;
+            let d = discord(&app);
+            if d.app_connect_gen.load(Ordering::SeqCst) != gen || d.owned_app.lock().unwrap().is_none() || d.status() == "ready" {
+                return;
+            }
+            connect(&app, false).await;
+            if discord(&app).status() != "offline" {
+                return;
+            }
+        }
+    });
+}
+
+/// Close the Discord this launcher opened — leaving Friends and
+/// Messages, a game starting, or the launcher quitting. A Discord the
+/// user opened themselves (owned_app is None) is never touched.
+/// Closing Discord's window only hides it in the tray, so after a
+/// graceful ask the process is forced down and checked gone; if it
+/// somehow survives, ownership is kept so the next trigger tries again.
+pub async fn close_owned_app(app: &AppHandle) -> Value {
+    let d = discord(app);
+    let _one = d.app_lock.lock().await;
+    let Some(exe) = *d.owned_app.lock().unwrap() else {
+        return json!({ "closed": false, "owned": false });
+    };
+    d.app_connect_gen.fetch_add(1, Ordering::SeqCst);
+    // Set before the kill: the pipe dropping must not re-arm the retry.
+    d.suppress_retry.store(true, Ordering::SeqCst);
+    d.retry_gen.fetch_add(1, Ordering::SeqCst);
+    let gone = |running: Option<HashSet<String>>| running.map(|r| !r.contains(&exe.to_ascii_lowercase()));
+    if gone(running_images_now().await) == Some(true) {
+        *d.owned_app.lock().unwrap() = None;
+        return json!({ "closed": true, "owned": false });
+    }
+    let _ = tauri::async_runtime::spawn_blocking(move || run_hidden("taskkill", &["/IM", exe])).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let mut still_gone = gone(running_images_now().await);
+    if still_gone != Some(true) {
+        let forced = tauri::async_runtime::spawn_blocking(move || run_hidden("taskkill", &["/F", "/T", "/IM", exe])).await.unwrap_or(false);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        still_gone = gone(running_images_now().await);
+        if still_gone.is_none() && forced {
+            still_gone = Some(true); // forced down; tasklist just can't confirm
+        }
+    }
+    if still_gone == Some(true) {
+        *d.owned_app.lock().unwrap() = None;
+    }
+    json!({ "closed": still_gone == Some(true), "owned": d.owned_app.lock().unwrap().is_some() })
+}
+
 /// Called once at startup: reconnect silently if we were authorized before.
 pub fn start(app: &AppHandle) {
     let d = discord(app);
@@ -1239,6 +1476,14 @@ pub fn start(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn running_images_reads_the_tasklist_snapshot() {
+        let images = super::running_images("Discord.exe                   1234 Console                    1    100,000 K\r\nnotdiscord.exe                  99 Console                    1      1,000 K\r\n");
+        assert!(images.contains("discord.exe"));
+        assert!(images.contains("notdiscord.exe"));
+        assert!(!super::running_images("INFO: No tasks are running\r\n").contains("discord.exe"));
+    }
+
     #[test]
     fn parses_discord_timestamps() {
         assert_eq!(super::parse_time("1970-01-01T00:00:00+00:00"), Some(0));

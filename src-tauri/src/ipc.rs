@@ -1126,6 +1126,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(Value::Null)
         }
         "discord:openInDiscord" => Ok(json!(discord::open_in_discord(&app, &arg_str(&args, 0), &arg(&args, 1)))),
+        // Friends and Messages opens/closes the Discord app with the
+        // screen (V47); closing only ever touches the one we opened.
+        "discord:openApp" => Ok(discord::open_app(&app).await),
+        "discord:closeApp" => Ok(discord::close_owned_app(&app).await),
 
         /* ---------------- Steam downloads and storage ---------------- */
         "downloads:state" => Ok(steamdownloads::public_state(&app)),

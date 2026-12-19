@@ -200,6 +200,8 @@
     discordOpenChat: 'discord:openChat',
     discordCloseChat: 'discord:closeChat',
     discordOpenInDiscord: 'discord:openInDiscord',
+    discordOpenApp: 'discord:openApp',
+    discordCloseApp: 'discord:closeApp',
 
     sysAvailable: 'sys:available',
     media: 'sys:media',
@@ -502,7 +504,10 @@
     };
     el.blur = () => {
       HTMLElement.prototype.blur.call(el);
-      webCall('focus', { id, on: false });
+      // Returned so a caller can wait until the launcher really holds the
+      // focus again before opening something of its own over the page
+      // (the keyboard, ui/webpointer.js).
+      return webCall('focus', { id, on: false });
     };
     webs.set(id, el);
     startFollowing();

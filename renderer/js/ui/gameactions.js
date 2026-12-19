@@ -251,8 +251,14 @@ export async function openApp(game) {
     if (isRunningEntry(game)) {
       // Bring its window forward if it has one; tray/background tools have
       // none, and that is fine — stay silent instead of "can't switch to
-      // the game window".
-      await api.continueGame(game.id).catch(() => null);
+      // the game window". But a return that really failed (the app has a
+      // window and it never came to the front) says so, instead of the
+      // press doing nothing at all on the TV.
+      const r = await api.continueGame(game.id).catch(() => null);
+      if (r && r.continued === false) {
+        sfx.error();
+        pushNotification({ error: true, title: t("Couldn't go back to {name}", { name: game.name }), icon: 'info', gameId: game.id });
+      }
       return;
     }
     const result = await api.launch(game.id);

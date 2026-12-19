@@ -154,10 +154,20 @@ export class WebPointer {
     if (!(await this.typeIfField())) this.release();
   }
 
-  /** The launcher takes the focus back from the page (the controller and keys are its own). */
+  /**
+   * The launcher takes the focus back from the page (the controller and keys
+   * are its own). Unconditional: the page can hold the window focus even
+   * after something of the launcher's took activeElement, and only blurring
+   * the page hands that focus back. Resolves once it has (the page is a
+   * WebView2 of its own, bridge.js), so a caller opening something of the
+   * launcher's over the page can wait for it.
+   */
   release() {
     const web = this.getWeb();
-    if (web && document.activeElement === web) web.blur();
+    if (!web) return;
+    try {
+      return Promise.resolve(web.blur()).catch(() => {});
+    } catch {}
   }
 
   /** The page's focused element, if it takes text: open the keyboard for it (true if it did). */
@@ -191,6 +201,14 @@ export class WebPointer {
     const anchor = { left, top, width: fw * zoom, height: fh * zoom, right: left + fw * zoom, bottom: top + fh * zoom };
     this.typing = true;
     try {
+      // Hand the window focus back to the launcher before the keyboard
+      // opens, and wait for it: the click focused the page (click()), and
+      // the keyboard's input taking activeElement while the page still
+      // held the window focus left the controller reading as unfocused
+      // (input.js) — the keyboard showed, but the pad did nothing in it
+      // until a mouse click gave the launcher its focus back. The field
+      // stays the page's own active element, so the text still lands in it.
+      await this.release();
       const { textDialog } = await import('./dialogs.js');
       const v = await textDialog({ title: field.label || t('Text'), value: field.password ? '' : field.value || '', secret: field.password, anchor });
       if (v === null || this.dead || !web.isConnected) return true;

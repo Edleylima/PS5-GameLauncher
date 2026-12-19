@@ -4,6 +4,26 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.47.0': {
+    from: '2.46.0',
+    sections: [
+      {
+        id: 'social', icon: 'friends', title: 'Friends and Messages',
+        items: [
+          ["Steam Friends Fill the List, No Steam Open Behind", "With the one-time Steam key saved in Settings › Users and Accounts › Steam Friends, your friends fill the Steam tab in Friends and Messages by themselves — who is online and what they play — fetched when the screen opens, with no Steam app open behind and nothing polling. Writing still opens the Steam chat on the web inside the launcher and closes when you leave it. Without the key, the tab now has a Set Up Steam Friends row that takes you straight to that setting."],
+          ["Discord Opens and Closes With the Screen", "With Discord installed on the PC, entering Friends and Messages now opens it minimized by itself, so your conversations and servers fill the list on their own; leaving the screen — or starting a game — closes it again, so nothing stays open behind and nothing weighs on the game. A Discord you opened yourself is never closed, only the one the launcher opened. Without Discord installed nothing changes: the web page works as before. Settings › Users and Accounts › Social can turn it off, and the list still needs Discord connected once in Settings › Discord."],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["The Keyboard Opens Ready to Type", "In Friends and Messages, opening the keyboard over a conversation left the pad dead until a mouse click woke it: the conversation page was still holding the window focus. Now the focus comes back to the launcher before the keyboard opens, so it opens already working on the pad, no mouse needed."],
+          ["Game News Never Goes Empty Again", "The Game News card came back blue and empty: the free translation service limits by internet address and can already be at its limit before the launcher asks, and every untranslated headline was being dropped. Now a limit starts a quiet cooldown instead of retrying into it, trying again keeps the translations already done, the last good news in your language is held, and if nothing can be translated the card shows the news as the developer wrote it, with a note saying so, instead of an empty blue card."],
+          ["Back to the App, For Real", "With an app open, going Home from the quick menu and then picking the app in Running Apps did nothing: the app took the focus behind the launcher's own full-screen window and never showed. Returning now retries and checks the app really is in front, and the launcher steps aside — minimized — so nothing of it covers the app. If it still can't, it says so instead of the press doing nothing."],
+        ],
+      },
+    ],
+  },
   '2.46.0': {
     from: '2.45.0',
     sections: [

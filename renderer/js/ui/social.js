@@ -12,6 +12,15 @@
 // opens on, the pointer speed in the web page, and can sign either
 // service out (the saved session is erased).
 //
+// The Discord app (V47, Settings › Social › Open and Close Discord With
+// the Social Screen, on by default): entering this screen opens Discord
+// minimized if it is installed and not running, so the native list fills
+// with conversations and servers by itself; leaving the screen — or a
+// game starting — closes it again. Only the Discord the launcher opened
+// is ever closed: one that was already open stays the user's (the
+// backends keep ownership, main/discord.js and src-tauri/src/discord.rs).
+// Without Discord installed nothing changes and the web page works.
+//
 // The native lists come from what the launcher already knows: Steam
 // friends from the Web API key (Settings › Steam Friends) and Discord
 // conversations/servers from the local connection (Settings › Discord).
@@ -22,7 +31,7 @@
 
 import { h, timeAgo } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state } from '../state.js';
+import { api, state, on } from '../state.js';
 import { sfx } from '../sound.js';
 import { mountOverlay, FocusList } from './overlay.js';
 import { renderHints } from './glyphs.js';
@@ -242,7 +251,7 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     if (!st || st.status !== 'ready') {
       out.push(
         note(
-          t('The list of conversations and servers here needs Discord connected in Settings › Discord. The web page above works without it — nothing stays open behind.')
+          t('The list of conversations and servers here needs Discord connected once in Settings › Discord. The web page above works without it — nothing stays open behind.')
         )
       );
       return out;
@@ -310,9 +319,25 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     ];
     const st = steam.state;
     if (!st || !st.configured) {
+      // One-time key setup, one press away: the row lands in
+      // Settings › Users and Accounts › Steam Friends. With the key
+      // saved, this list fills by itself when the screen opens —
+      // fetched then, no Steam app open behind, no polling.
+      if (openSettings)
+        out.push(
+          row({
+            ic: 'settings',
+            name: t('Set Up Steam Friends'),
+            sub: t('One-time key in Settings › Users and Accounts › Steam Friends'),
+            run: () => {
+              finish();
+              openSettings('Steam Friends');
+            },
+          })
+        );
       out.push(
         note(
-          t('The friends list here needs Steam Friends set up in Settings. The web chat above works without it — nothing stays open behind.')
+          t('The friends list here needs the one-time Steam key from Settings. The web chat above works without it — nothing stays open behind.')
         )
       );
       return out;
@@ -386,6 +411,22 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     }
     renderList();
   }
+
+  // Discord coming up behind the screen (opened with it, V47): when the
+  // connection lands, the list reloads by itself — conversations and
+  // servers fill in with no button pressed, and the web page stays
+  // usable meanwhile. Status changes just redraw the note. The listener
+  // lives only while this screen is open (cleanup removes it).
+  let lastDiscordStatus = party.state && party.state.status;
+  const offDiscord = on('discord', () => {
+    const status = party.state && party.state.status;
+    if (status === lastDiscordStatus) return;
+    const was = lastDiscordStatus;
+    lastDiscordStatus = status;
+    if (current !== 'discord' || view !== 'list' || guild) return;
+    if (status === 'ready' && was !== 'ready') loadData(true);
+    else renderList();
+  });
 
   /* --------------------------- the web page -------------------------- */
 
@@ -464,9 +505,14 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     if (finished) return;
     finished = true;
     clearTimeout(veilTimer);
+    offDiscord();
     pointer.destroy();
     if (web) web.remove();
     web = null;
+    // Leaving the screen closes the Discord the launcher opened with
+    // it. Unconditional (the setting only gates opening): the backend
+    // no-ops when Discord was already the user's own.
+    if (api.discordCloseApp) api.discordCloseApp().catch(() => {});
     if (openCtl === ctl) openCtl = null;
   };
   const finish = () => {
@@ -548,12 +594,18 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
     { onClose: cleanup, dimApp: true }
   );
   openCtl = ctl;
-  void openSettings;
   sfx.open();
   tabs.steam.classList.toggle('on', current === 'steam');
   tabs.discord.classList.toggle('on', current === 'discord');
   renderHintsFor();
   renderList();
   loadData();
+  // Discord opens with the screen (minimized, if installed and not
+  // already running) so the native list fills; the state listener above
+  // reloads it when the connection lands. No Discord installed, or the
+  // option off: nothing happens and the web page works as before.
+  if ((!state.settings || state.settings.discordWithSocialScreen !== false) && api.discordOpenApp) {
+    api.discordOpenApp().catch(() => {});
+  }
   return ctl;
 }

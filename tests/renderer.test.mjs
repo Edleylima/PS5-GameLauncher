@@ -1836,6 +1836,12 @@ test('V46: native social list first, web only in the conversation, slower pointe
   const pointer = await read('../renderer/js/ui/webpointer.js');
   assert.doesNotMatch(pointer, /clientWidth \* 1\.05/);
   assert.match(pointer, /this\.speed/);
+  // The keyboard over a conversation opens with the pad already working
+  // in it: the page's window focus is handed back to the launcher (and
+  // waited for) before the keyboard dialog opens, or the controller
+  // reads as unfocused there and only a mouse click revives it.
+  assert.match(pointer, /await this\.release\(\);\r?\n\s*const \{ textDialog \}/);
+  assert.match(await read('../renderer/js/bridge.js'), /return webCall\('focus', \{ id, on: false \}\)/);
   const schema = await read('../renderer/js/views/settingsSchema.js');
   assert.match(schema, /key: 'socialPointerSpeed'/);
   assert.match(schema, /Pointer Speed in Conversations/);
@@ -1849,6 +1855,20 @@ test('V46: native social list first, web only in the conversation, slower pointe
   assert.match(releaseNotes('2.46.0'), /Um ponteiro que dá pra mirar/);
   assert.match(releaseNotes('2.46.0'), /A Steam minimiza quando o jogo abre/);
   assert.match(releaseNotes('2.46.0'), /O Mod Manager aparece nos Apps rodando/);
+  assert.match(releaseNotes('2.47.0'), /Novidades da V47/);
+  assert.match(releaseNotes('2.47.0'), /O teclado abre pronto pra digitar/);
+  assert.match(releaseNotes('2.47.0'), /Notícias dos jogos nunca mais vazias/);
+  assert.doesNotMatch(releaseNotes('2.47.0'), /Avatar na seleção de perfil/);
+  // One start-up switch only: Avatar on Start-Up already gates the
+  // profile select (welcome) screen, so no second toggle exists.
+  assert.match(schema, /onOff\('avatarOnBoot', 'Avatar on Start-Up'/);
+  assert.doesNotMatch(schema, /avatarOnProfileSelect/);
+  assert.match(await read('../src-tauri/src/default_settings.json'), /"avatarOnBoot": true/);
+  assert.doesNotMatch(await read('../src-tauri/src/default_settings.json'), /avatarOnProfileSelect/);
+  assert.match(await read('../main/main.js'), /avatarOnBoot: true/);
+  assert.doesNotMatch(await read('../main/main.js'), /avatarOnProfileSelect/);
+  assert.match(await read('../renderer/js/ui/sona.js'), /\(welcome && onBoot\)\)/);
+  assert.equal(pt['Avatar on Start-Up'], 'Avatar na inicialização');
   // Steam minimizes (never closes) when a game starts, with a setting in
   // Games › Game Launch and defaults in both backends.
   assert.match(schema, /onOff\('minimizeSteamOnGameStart'/);
@@ -1868,4 +1888,139 @@ test('V46: native social list first, web only in the conversation, slower pointe
   assert.deepEqual(batStartedExes('taskkill /IM steam.exe /F\n', 'C:\\Atalhos'), []);
   assert.match(await read('../src-tauri/src/monitor.rs'), /fn bat_started_exes/);
   assert.match(await read('../src-tauri/src/monitor.rs'), /bat_started_programs_are_indexed/);
+});
+
+test('V47: Discord opens and closes with the social screen, only the one we opened', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Setting organized in Settings › Social, default on in both backends.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /onOff\('discordWithSocialScreen', 'Open and Close Discord With the Social Screen'/);
+  assert.match(await read('../src-tauri/src/default_settings.json'), /"discordWithSocialScreen": true/);
+  assert.match(await read('../main/main.js'), /discordWithSocialScreen: true/);
+  // Entering the screen opens it (gated by the setting); leaving closes
+  // it unconditionally — the backend no-ops for the user's own Discord.
+  const social = await read('../renderer/js/ui/social.js');
+  assert.match(social, /state\.settings\.discordWithSocialScreen !== false\) && api\.discordOpenApp/);
+  assert.match(social, /api\.discordCloseApp\(\)\.catch/);
+  // The list reloads by itself when the connection lands.
+  assert.match(social, /on\('discord', \(\) => \{/);
+  assert.match(social, /status === 'ready' && was !== 'ready'\) loadData\(true\)/);
+  assert.match(social, /offDiscord\(\);/);
+  // Both bridges carry the two calls.
+  assert.match(await read('../renderer/js/bridge.js'), /discordOpenApp: 'discord:openApp'/);
+  assert.match(await read('../renderer/js/bridge.js'), /discordCloseApp: 'discord:closeApp'/);
+  assert.match(await read('../main/preload.js'), /discordOpenApp: invoke\('discord:openApp'\)/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /"discord:openApp" => Ok\(discord::open_app\(&app\)\.await\)/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /"discord:closeApp" => Ok\(discord::close_owned_app\(&app\)\.await\)/);
+  // Electron backend: standard install detection, minimized start,
+  // strict ownership (already running = never ours, never closed),
+  // forced down past the tray, retry suppressed after our close.
+  const mainDiscord = await read('../main/discord.js');
+  assert.match(mainDiscord, /'--processStart', install\.exe, '--process-start-args', '--start-minimized'/);
+  assert.match(mainDiscord, /DISCORD_VARIANTS\.some\(\(v\) => running\.has\(v\.exe\.toLowerCase\(\)\)\)/);
+  assert.match(mainDiscord, /this\.ownedApp = install\.exe;/);
+  assert.match(mainDiscord, /const exe = this\.ownedApp;\r?\n\s*if \(!exe\) return \{ closed: false, owned: false \};/);
+  assert.match(mainDiscord, /runHidden\('taskkill', \['\/F', '\/T', '\/IM', exe\]\)/);
+  assert.match(mainDiscord, /if \(this\.suppressRetry \|\| !this\.state\.configured/);
+  assert.match(mainDiscord, /scheduleAppConnect\(attempt \+ 1\)/);
+  // A game starting closes ours in both backends, beside Steam minimizing.
+  assert.match(await read('../main/main.js'), /if \(started\) discord\.closeOwnedApp\(\)/);
+  assert.match(await read('../src-tauri/src/games.rs'), /discord::close_owned_app\(&app\)\.await/);
+  // Rust backend mirrors it.
+  const rustDiscord = await read('../src-tauri/src/discord.rs');
+  assert.match(rustDiscord, /"--processStart", install\.exe, "--process-start-args", "--start-minimized"/);
+  assert.match(rustDiscord, /owned_app: Mutex<Option<&'static str>>/);
+  assert.match(rustDiscord, /run_hidden\("taskkill", &\["\/F", "\/T", "\/IM", exe\]\)/);
+  assert.match(rustDiscord, /suppress_retry/);
+  assert.match(rustDiscord, /fn find_discord_install\(\)/);
+  // Pure helpers: tasklist parsing never mistakes a lookalike, and the
+  // install lookup finds Update.exe / the newest app folder, or nothing.
+  const { findDiscordInstall, runningImages } = (await import('../main/discord.js')).default;
+  const images = runningImages('Discord.exe  1234 Console\r\nnotdiscord.exe  99 Console\r\n');
+  assert.equal(images.has('discord.exe'), true);
+  assert.equal(runningImages('INFO: No tasks are running\r\n').has('discord.exe'), false);
+  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const base = await mkdtemp(`${tmpdir()}/discord-install-`);
+  assert.equal(findDiscordInstall(base), null);
+  await mkdir(`${base}/Discord/app-1.0.9000`, { recursive: true });
+  await mkdir(`${base}/Discord/app-1.0.9010`, { recursive: true });
+  await writeFile(`${base}/Discord/app-1.0.9000/Discord.exe`, '');
+  await writeFile(`${base}/Discord/app-1.0.9010/Discord.exe`, '');
+  assert.match(findDiscordInstall(base).appExe, /app-1\.0\.9010/);
+  await writeFile(`${base}/Discord/Update.exe`, '');
+  assert.match(findDiscordInstall(base).updateExe, /Update\.exe$/);
+  // Portuguese text and the V47 notes carry the item.
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Open and Close Discord With the Social Screen'], 'Abrir e fechar o Discord com a tela social');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.47.0'), /O Discord abre e fecha com a tela/);
+  // Steam side of the same screen: with the one-time key saved the list
+  // fills on open (fetched then, no Steam open behind, no polling);
+  // without it the tab offers a row straight to the key setting, and
+  // the setup note says all of that in Portuguese.
+  assert.match(social, /Set Up Steam Friends/);
+  assert.match(social, /openSettings\('Steam Friends'\)/);
+  assert.doesNotMatch(social, /void openSettings/);
+  assert.match(schema, /One-time setup so your Steam friends fill the list/);
+  assert.equal(pt['Set Up Steam Friends'], 'Configurar amigos da Steam');
+  assert.match(releaseNotes('2.47.0'), /Amigos da Steam preenchem a lista, sem Steam aberta atrás/);
+});
+
+test('game news survives a translation rate limit instead of going empty', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // The free translation endpoint rate-limits by IP (429), possibly before
+  // the launcher asks once (shared/CGNAT address). Both backends: a 429
+  // starts a cooldown with no quick retry, a failed batch keeps its items
+  // flagged untranslated, the last good set is held, and a refresh never
+  // drops cached translations.
+  const steamJs = await read('main/steamstore.js');
+  assert.match(steamJs, /err\.status === 429/);
+  assert.match(steamJs, /translateBlockedUntil = Date\.now\(\) \+ TRANSLATE_COOLDOWN_MS/);
+  assert.match(steamJs, /untranslated: true/);
+  assert.match(steamJs, /lastGoodNews = \{ lang: lang\(l\), items: out \}/);
+  assert.match(steamJs, /!k\.startsWith\(TRANSLATE_PREFIX\)/);
+  assert.doesNotMatch(steamJs, /items = translated;/);
+  const steamRs = await read('src-tauri/src/steamstore.rs');
+  assert.match(steamRs, /TRANSLATE_BLOCKED_UNTIL/);
+  assert.match(steamRs, /item\["untranslated"\] = json!\(true\)/);
+  assert.match(steamRs, /LAST_GOOD_NEWS/);
+  assert.match(steamRs, /retain\(\|k, _\| k\.starts_with\("https:\/\/translate\.googleapis\.com\/"\)\)/);
+  assert.doesNotMatch(steamRs, /items = translated;/);
+  // The card never blanks on an empty answer, retries untranslated news
+  // on the next visit, and the dialog says when news is untranslated.
+  const explore = await read('renderer/js/ui/explore.js');
+  assert.match(explore, /if \(fresh\.length\) this\.gameNewsItems = fresh;/);
+  assert.match(explore, /fresh\.some\(\(n\) => n\.untranslated\)\) this\.gameNewsAt = 0;/);
+  assert.match(explore, /Translation is unavailable right now/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.match(pt['Translation is unavailable right now, so this news is shown as the publisher wrote it.'], /tradução não está disponível/);
+});
+
+test('V47: returning to a running app verifies the front and steps aside', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // Going Home from the quick menu and then picking the app in Running
+  // Apps did nothing: one blind focus try, never verified, and the
+  // launcher's full-screen window stayed in front. Both backends now
+  // retry, verify the app is really foreground, try its folders'
+  // windows, and minimize the launcher out of the way.
+  const gamesRs = await read('src-tauri/src/games.rs');
+  assert.match(gamesRs, /fn step_aside_for_app/);
+  assert.match(gamesRs, /winapi::window_pid\(fg\) == r\.pid/);
+  assert.match(gamesRs, /step_aside_for_app\(app\);\s*\n\s*return json!\(\{ "continued": true \}\)/);
+  const mainJs = await read('main/main.js');
+  assert.match(mainJs, /const stepAside = \(\) =>/);
+  assert.match(mainJs, /fg\.pid === r\.pid/);
+  assert.match(mainJs, /win\.setAlwaysOnTop\(false\)/);
+  // A return that really fails says so in Portuguese instead of the
+  // press doing nothing; tray tools stay silent when they open.
+  const actions = await read('renderer/js/ui/gameactions.js');
+  assert.match(actions, /Couldn't go back to \{name\}/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt["Couldn't go back to {name}"], 'Não foi possível voltar para {name}');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.47.0'), /Voltar pro app, de verdade/);
 });

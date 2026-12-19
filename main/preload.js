@@ -120,6 +120,8 @@ contextBridge.exposeInMainWorld('api', {
   discordOpenChat: invoke('discord:openChat'),
   discordCloseChat: invoke('discord:closeChat'),
   discordOpenInDiscord: invoke('discord:openInDiscord'),
+  discordOpenApp: invoke('discord:openApp'),
+  discordCloseApp: invoke('discord:closeApp'),
 
   sysAvailable: invoke('sys:available'),
   media: invoke('sys:media'),

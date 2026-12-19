@@ -10,11 +10,24 @@
 // (DMs, mentions); with messages.read the launcher can load a channel's
 // recent messages and follow new ones. Discord's local RPC has no way to send
 // messages, so replying opens the conversation in Discord itself.
+//
+// The app itself (V47): Friends and Messages can open Discord with the
+// screen and close it on the way out (Settings › Social), so the native
+// list fills with conversations and servers while nothing stays open
+// behind. Ownership is strict: the launcher only ever closes a Discord it
+// opened itself, when none was running before. A Discord the user had
+// already opened is never touched — not on leaving the screen, not when a
+// game starts, not when the launcher quits.
 
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
-const { safeStorage, shell } = require('electron');
+const { execFile, spawn } = require('child_process');
+let safeStorage = null;
+let shell = null;
+try {
+  ({ safeStorage, shell } = require('electron'));
+} catch {} // plain Node (tests): only credential sealing and openInDiscord need Electron
 
 const OP = { HANDSHAKE: 0, FRAME: 1, CLOSE: 2, PING: 3, PONG: 4 };
 const SCOPES = ['rpc', 'rpc.voice.read', 'rpc.voice.write', 'rpc.notifications.read', 'messages.read'];
@@ -25,6 +38,59 @@ const TOKEN_URL = 'https://discord.com/api/oauth2/token';
 let nonceSeq = 0;
 const nonce = () => `${Date.now().toString(36)}-${++nonceSeq}`;
 
+/* The Discord app's own lifecycle (open with Friends and Messages) ------- */
+
+// Stable first, then the test builds; each installs under its own folder
+// in %LOCALAPPDATA% with an Update.exe beside app-<version>\<exe>.
+const DISCORD_VARIANTS = [
+  { dir: 'Discord', exe: 'Discord.exe' },
+  { dir: 'DiscordPTB', exe: 'DiscordPTB.exe' },
+  { dir: 'DiscordCanary', exe: 'DiscordCanary.exe' },
+];
+
+const runHidden = (cmd, args) =>
+  new Promise((resolve) => {
+    execFile(cmd, args, { windowsHide: true }, (err, stdout) => resolve({ ok: !err, stdout: String(stdout || '') }));
+  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Image names (lowercase) at the start of a `tasklist /NH` line. */
+function runningImages(stdout) {
+  const out = new Set();
+  for (const line of String(stdout || '').toLowerCase().split(/\r?\n/)) {
+    const m = /^\s*(\S+\.exe)(?:\s|$)/.exec(line);
+    if (m) out.add(m[1]);
+  }
+  return out;
+}
+
+/**
+ * The installed Discord under %LOCALAPPDATA%, or null. The standard way in
+ * is Update.exe --processStart <exe> (it also applies pending updates);
+ * the newest app-<version> folder is the fallback when Update.exe is gone.
+ */
+function findDiscordInstall(base = process.env.LOCALAPPDATA || '') {
+  if (!base) return null;
+  for (const v of DISCORD_VARIANTS) {
+    const dir = path.join(base, v.dir);
+    const updateExe = path.join(dir, 'Update.exe');
+    if (fs.existsSync(updateExe)) return { ...v, updateExe, appExe: null };
+    let apps = [];
+    try {
+      apps = fs
+        .readdirSync(dir)
+        .filter((n) => /^app-/i.test(n))
+        .sort()
+        .reverse();
+    } catch {}
+    for (const app of apps) {
+      const appExe = path.join(dir, app, v.exe);
+      if (fs.existsSync(appExe)) return { ...v, updateExe: null, appExe };
+    }
+  }
+  return null;
+}
+
 class DiscordBridge {
   constructor({ file, send }) {
     this.file = file;
@@ -34,6 +100,16 @@ class DiscordBridge {
     this.pending = new Map();
     this.retryTimer = null;
     this.pushTimer = null;
+    // The Discord app this launcher opened for Friends and Messages (its
+    // exe name), or null. Only this one is ever closed by the launcher.
+    this.ownedApp = null;
+    this.appQueue = Promise.resolve(); // open/close of the app, one at a time
+    this.appConnectTimer = null;
+    // After the launcher closes its own Discord, the pipe retry stays off:
+    // nothing polls for a Discord that is meant to be closed (a game is
+    // running, or the social screen is gone). Opening the screen again —
+    // or connecting by hand in Settings — turns it back on.
+    this.suppressRetry = false;
     this.channelSubs = null;
     this.creds = this.loadCreds();
     this.state = {
@@ -75,7 +151,7 @@ class DiscordBridge {
 
   seal(text) {
     if (!text) return null;
-    if (safeStorage.isEncryptionAvailable()) return { enc: true, v: safeStorage.encryptString(text).toString('base64') };
+    if (safeStorage && safeStorage.isEncryptionAvailable()) return { enc: true, v: safeStorage.encryptString(text).toString('base64') };
     return { enc: false, v: Buffer.from(text, 'utf8').toString('base64') };
   }
 
@@ -83,7 +159,7 @@ class DiscordBridge {
     if (!box) return null;
     try {
       const raw = Buffer.from(box.v, 'base64');
-      return box.enc ? safeStorage.decryptString(raw) : raw.toString('utf8');
+      return box.enc ? safeStorage && safeStorage.decryptString(raw) : raw.toString('utf8');
     } catch {
       return null;
     }
@@ -243,6 +319,7 @@ class DiscordBridge {
 
   /** interactive: allowed to show Discord's "Authorize" prompt. */
   async connect({ interactive = false } = {}) {
+    if (interactive) this.suppressRetry = false; // connecting by hand re-arms the retry
     if (!this.state.configured) {
       this.setStatus('setup');
       return this.publicState();
@@ -304,7 +381,7 @@ class DiscordBridge {
 
   scheduleRetry() {
     clearTimeout(this.retryTimer);
-    if (!this.state.configured || !this.creds.access) return;
+    if (this.suppressRetry || !this.state.configured || !this.creds.access) return;
     this.retryTimer = setTimeout(() => this.connect({ interactive: false }), 15000);
   }
 
@@ -613,7 +690,7 @@ class DiscordBridge {
     const id = String(channelId || '');
     if (!/^\d+$/.test(id)) return false;
     const g = guildId && /^\d+$/.test(String(guildId)) ? String(guildId) : '@me';
-    shell.openExternal(`discord://-/channels/${g}/${id}`);
+    if (shell) shell.openExternal(`discord://-/channels/${g}/${id}`);
     return true;
   }
 
@@ -772,10 +849,128 @@ class DiscordBridge {
     this.dmSaveTimer = setTimeout(() => this.saveCreds(), 1000);
   }
 
+  /* -------------------------------------------------------------- */
+  /* The Discord app itself: open/close with Friends and Messages   */
+  /* -------------------------------------------------------------- */
+
+  /** Open and close of the app never race each other (enter, leave, game). */
+  enqueueApp(fn) {
+    const run = this.appQueue.then(fn, fn);
+    this.appQueue = run.catch(() => {});
+    return run;
+  }
+
+  /** Running image names, or null when tasklist itself failed. */
+  async appRunningImages() {
+    const { ok, stdout } = await runHidden('tasklist', ['/NH']);
+    return ok ? runningImages(stdout) : null;
+  }
+
+  /**
+   * Friends and Messages opened: bring Discord up with it, minimized to
+   * the tray so it never steals the TV. Only when it is installed and not
+   * already running — a Discord that was already open stays the user's,
+   * and this launcher will never close it. Without Discord installed
+   * this is a quiet no-op and the screen works on the web as before.
+   */
+  openApp() {
+    return this.enqueueApp(async () => {
+      this.suppressRetry = false;
+      if (this.ownedApp) {
+        // Ours from before (a close that failed, or re-entering): keep it,
+        // and make sure the connection is on its way up.
+        this.scheduleAppConnect();
+        return { installed: true, running: true, started: false, owned: true };
+      }
+      if (process.platform !== 'win32') return { installed: false, running: false, started: false, owned: false };
+      const install = findDiscordInstall();
+      if (!install) return { installed: false, running: false, started: false, owned: false };
+      const running = await this.appRunningImages();
+      // Can't tell whether Discord is already open: don't open a second
+      // claim on it. The web page still works.
+      if (!running) return { installed: true, running: false, started: false, owned: false };
+      if (DISCORD_VARIANTS.some((v) => running.has(v.exe.toLowerCase()))) {
+        return { installed: true, running: true, started: false, owned: false };
+      }
+      try {
+        const [file, args] = install.updateExe
+          ? [install.updateExe, ['--processStart', install.exe, '--process-start-args', '--start-minimized']]
+          : [install.appExe, ['--start-minimized']];
+        const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+        child.on('error', () => {
+          if (this.ownedApp === install.exe) this.ownedApp = null;
+        });
+        child.unref();
+      } catch {
+        return { installed: true, running: false, started: false, owned: false };
+      }
+      // None was running a moment ago and Discord is single-instance, so
+      // the instance coming up is the one we just asked for: ours to close.
+      this.ownedApp = install.exe;
+      this.scheduleAppConnect();
+      return { installed: true, running: true, started: true, owned: true };
+    });
+  }
+
+  /**
+   * While our Discord is still coming up, knock on its pipe every couple
+   * of seconds (half a minute at most) so the native list fills by
+   * itself. Only with a saved authorization: the first-time setup and
+   * its Authorize prompt belong to Settings, never to a minimized app.
+   * Stops the moment it connects, needs authorization, or is closed.
+   */
+  scheduleAppConnect(attempt = 0) {
+    clearTimeout(this.appConnectTimer);
+    if (!this.ownedApp || this.state.status === 'ready' || !this.state.configured || !this.creds.access) return;
+    this.appConnectTimer = setTimeout(async () => {
+      if (!this.ownedApp || this.state.status === 'ready') return;
+      await this.connect({ interactive: false }).catch(() => {});
+      if (this.state.status === 'offline' && attempt < 14) this.scheduleAppConnect(attempt + 1);
+    }, attempt === 0 ? 1200 : 2000);
+  }
+
+  /**
+   * Close the Discord this launcher opened — leaving Friends and
+   * Messages, a game starting, or the launcher quitting. A Discord the
+   * user opened themselves (ownedApp is null) is never touched.
+   * Closing Discord's window only hides it in the tray, so after a
+   * graceful ask the process is forced down and checked gone; if it
+   * somehow survives, ownership is kept so the next trigger tries again.
+   */
+  closeOwnedApp() {
+    return this.enqueueApp(async () => {
+      const exe = this.ownedApp;
+      if (!exe) return { closed: false, owned: false };
+      clearTimeout(this.appConnectTimer);
+      // Set before the kill: the pipe dropping must not re-arm the retry.
+      this.suppressRetry = true;
+      clearTimeout(this.retryTimer);
+      const gone = async () => {
+        const running = await this.appRunningImages();
+        return running ? !running.has(exe.toLowerCase()) : null;
+      };
+      if ((await gone()) === true) {
+        this.ownedApp = null;
+        return { closed: true, owned: false };
+      }
+      await runHidden('taskkill', ['/IM', exe]);
+      await sleep(1200);
+      let still = await gone();
+      if (still !== true) {
+        const { ok } = await runHidden('taskkill', ['/F', '/T', '/IM', exe]);
+        await sleep(400);
+        still = await gone();
+        if (still === null && ok) still = true; // forced down; tasklist just can't confirm
+      }
+      if (still === true) this.ownedApp = null;
+      return { closed: still === true, owned: !!this.ownedApp };
+    });
+  }
+
   /** Called once at startup: reconnect silently if we were authorized before. */
   start() {
     if (this.state.configured && this.creds.access) setTimeout(() => this.connect({ interactive: false }), 2500);
   }
 }
 
-module.exports = { DiscordBridge, REDIRECT_URI };
+module.exports = { DiscordBridge, REDIRECT_URI, DISCORD_VARIANTS, findDiscordInstall, runningImages };

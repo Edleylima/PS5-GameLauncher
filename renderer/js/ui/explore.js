@@ -487,13 +487,19 @@ export class ExploreHub {
     try {
       const lang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
       const r = await api.storeGameNews(force ? `${lang}!refresh` : lang);
-      this.gameNewsItems = ((r && r.items) || []).filter((n) => n && n.title && n.game);
+      const fresh = ((r && r.items) || []).filter((n) => n && n.title && n.game);
+      // An empty answer never wipes news already on the card (V46): a
+      // transient failure used to blank a working card for good.
+      if (fresh.length) this.gameNewsItems = fresh;
       this.gameNewsIndex = clamp(this.gameNewsIndex, 0, Math.max(0, this.gameNewsItems.length - 1));
       this.gameNewsItem = this.gameNewsItems[this.gameNewsIndex] || null;
       this.gameNewsFailed = !this.gameNewsItems.length;
-      if (this.gameNewsFailed) this.gameNewsAt = 0;
+      // Empty, or shown untranslated because the translation service
+      // limited us: retry on the next visit instead of sitting on it
+      // for half an hour (the backend's cooldown keeps that polite).
+      if (this.gameNewsFailed || (r && r.untranslated) || fresh.some((n) => n.untranslated)) this.gameNewsAt = 0;
     } catch {
-      this.gameNewsFailed = true;
+      this.gameNewsFailed = !this.gameNewsItems.length;
       this.gameNewsAt = 0;
     } finally {
       this.gameNewsLoading = false;
@@ -529,7 +535,9 @@ export class ExploreHub {
       .join('');
     infoDialog({
       title: n.title,
-      html: `<p><b>${escapeHtml(n.game)}</b>${date ? ` · ${escapeHtml(date)}` : ''}</p>${paras || `<p>${escapeHtml(t('No summary for this news.'))}</p>`}`,
+      // Shown as the publisher wrote it only when translation was
+      // unavailable (V46) — and the dialog says so, never silently.
+      html: `<p><b>${escapeHtml(n.game)}</b>${date ? ` · ${escapeHtml(date)}` : ''}</p>${n.untranslated ? `<p>${escapeHtml(t('Translation is unavailable right now, so this news is shown as the publisher wrote it.'))}</p>` : ''}${paras || `<p>${escapeHtml(t('No summary for this news.'))}</p>`}`,
     });
   }
 

@@ -45,6 +45,14 @@ pub fn trim_cache() {
     c.shrink_to_fit();
 }
 
+/// A refresh drops Steam's answers, never the translations: a translated
+/// headline does not change, and re-translating everything on every
+/// "try again" is exactly what kept the free endpoint's rate limit (429)
+/// alive and the Game News card empty (V46). Mirror of steamstore.js.
+fn clear_store_cache() {
+    CACHE.lock().unwrap().retain(|k, _| k.starts_with("https://translate.googleapis.com/"));
+}
+
 /// The store's region: Windows' (Settings › Time & language › Region), else the US.
 pub fn country() -> String {
     COUNTRY.clone()
@@ -250,7 +258,7 @@ fn slim_list(items: Option<&Vec<Value>>) -> Vec<Value> {
 /// A list: { start, count, sort, filters } as IStoreQueryService takes them.
 pub async fn query(q: &Value, l: &str) -> Result<Value, String> {
     if q["refresh"] == true {
-        trim_cache();
+        clear_store_cache();
     }
     let mut query = Map::new();
     query.insert("start".into(), json!(q["start"].as_u64().unwrap_or(0)));
@@ -289,7 +297,7 @@ pub async fn items(appids: &[String], l: &str) -> Result<Value, String> {
 pub async fn featured(l: &str) -> Result<Value, String> {
     let (l, refresh) = refresh_lang(l);
     if refresh {
-        trim_cache();
+        clear_store_cache();
     }
     let url = format!("https://store.steampowered.com/api/featured/?cc={}&l={}", country(), lang(l));
     let j = get(&url, TTL).await?;
@@ -341,7 +349,7 @@ fn title_match(term: &str, name: &str) -> i32 {
 pub async fn search(term: &str, l: &str) -> Result<Value, String> {
     let (l, refresh) = refresh_lang(l);
     if refresh {
-        trim_cache();
+        clear_store_cache();
     }
     let term = term.trim();
     if term.is_empty() {
@@ -360,7 +368,7 @@ pub async fn search(term: &str, l: &str) -> Result<Value, String> {
 pub async fn tags(l: &str) -> Result<Value, String> {
     let (l, refresh) = refresh_lang(l);
     if refresh {
-        trim_cache();
+        clear_store_cache();
     }
     let url = format!("https://api.steampowered.com/IStoreService/GetTagList/v1/?language={}", lang(l));
     let j = get(&url, Duration::from_secs(86_400)).await?;
@@ -508,7 +516,7 @@ fn movies_of(d: &Value) -> Vec<Value> {
 pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
     let (l, refresh) = refresh_lang(l);
     if refresh {
-        trim_cache();
+        clear_store_cache();
     }
     if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
         return Err("Not a Steam app id.".into());
@@ -675,7 +683,18 @@ fn clean_news_text(raw: &str) -> String {
 /// Steam language name -> translation target code. ISteamNews has no
 /// language parameter at all (announcements come back in whatever language
 /// the publisher posted, almost always English), so a non-English launcher
-/// translates the title and summary itself.
+/// translates the title and summary itself. That endpoint rate-limits by
+/// IP (429) — and a shared/CGNAT address can already be limited before
+/// the launcher asks once — so translation failure must never empty the
+/// card (V46): the last good translated set is held, and failing that
+/// the news is shown as the publisher wrote it, flagged `untranslated`
+/// so the page says so honestly and retries later. A permanently blue,
+/// empty card is worse than a headline in English. Mirror of
+/// steamstore.js.
+const TRANSLATE_TTL: Duration = Duration::from_secs(6 * 3600);
+const TRANSLATE_COOLDOWN: Duration = Duration::from_secs(600);
+static TRANSLATE_BLOCKED_UNTIL: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+static LAST_GOOD_NEWS: LazyLock<Mutex<Option<(String, Vec<Value>)>>> = LazyLock::new(|| Mutex::new(None));
 fn news_target(l: &str) -> Option<&'static str> {
     match lang(l).as_str() {
         "brazilian" => Some("pt"),
@@ -702,9 +721,9 @@ fn looks_localised(text: &str, target: &str) -> bool {
 }
 
 /// One text through the free, keyless translation endpoint the Translate
-/// web page itself uses (cached like every other store answer, so a card
-/// refresh inside half an hour costs nothing). None on any failure: the
-/// caller then drops the item rather than showing it in English.
+/// web page itself uses (cached six hours and kept across refreshes, so
+/// a card refresh usually costs nothing). None on any failure: the
+/// caller keeps the item flagged untranslated rather than dropping it.
 async fn translate_news(text: &str, target: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
@@ -713,36 +732,66 @@ async fn translate_news(text: &str, target: &str) -> Option<String> {
     if looks_localised(text, target) {
         return Some(text.to_string());
     }
-    // Title and summary travel together under a marker, so one request per
-    // news item covers both; the marker survives translation as-is.
+    // Title and summary travel together under a marker, so one request
+    // covers both; the marker survives translation as-is.
     let url = format!(
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&q={}",
         encode_uri_component(text)
     );
-    // One retry after a wait: the free endpoint rate-limits bursts
-    // with 429, and a single spaced retry usually lands (V43).
-    let mut v = get(&url, Duration::from_secs(1800)).await.ok();
-    if v.is_none() {
-        tokio::time::sleep(Duration::from_millis(1800)).await;
-        v = get(&url, Duration::from_secs(1800)).await.ok();
+    let parse = |v: &Value| -> Option<String> {
+        let joined: String = v[0].as_array()?.iter().filter_map(|seg| seg[0].as_str()).collect();
+        let joined = joined.trim().to_string();
+        (!joined.is_empty()).then_some(joined)
+    };
+    // A cached translation serves even inside the 429 cooldown; only a
+    // real network ask is held back.
+    if let Some((exp, v)) = CACHE.lock().unwrap().get(&url) {
+        if *exp > Instant::now() {
+            return parse(v);
+        }
     }
-    let v = v?;
-    let joined: String = v[0].as_array()?.iter().filter_map(|seg| seg[0].as_str()).collect();
-    let joined = joined.trim().to_string();
-    (!joined.is_empty()).then_some(joined)
+    if TRANSLATE_BLOCKED_UNTIL.lock().unwrap().is_some_and(|until| until > Instant::now()) {
+        return None;
+    }
+    let limited = |e: &String| e.ends_with(" 429");
+    let v = match get(&url, TRANSLATE_TTL).await {
+        Ok(v) => v,
+        Err(e) if limited(&e) => {
+            // No quick retry against a rate limit (V46): the old 1.8s
+            // retry just re-fired into the block, batch after batch,
+            // press after press. Go quiet and let the caller fall back.
+            *TRANSLATE_BLOCKED_UNTIL.lock().unwrap() = Some(Instant::now() + TRANSLATE_COOLDOWN);
+            return None;
+        }
+        Err(_) => {
+            // Any other failure (a blip, a timeout): one spaced retry.
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            match get(&url, TRANSLATE_TTL).await {
+                Ok(v) => v,
+                Err(e) => {
+                    if limited(&e) {
+                        *TRANSLATE_BLOCKED_UNTIL.lock().unwrap() = Some(Instant::now() + TRANSLATE_COOLDOWN);
+                    }
+                    return None;
+                }
+            }
+        }
+    };
+    parse(&v)
 }
 
 /// Real news about games in general (ISteamNews, no key): announcements for
 /// current top sellers, newest first. Cached; a dozen small requests at most,
 /// and only when Explore asks. On a non-English launcher the title and
 /// summary are translated (ISteamNews itself has no language parameter);
-/// an item that cannot be translated is dropped, never shown in English.
+/// an item that cannot be translated stays, flagged `untranslated`,
+/// rather than emptying the card.
 pub async fn game_news(l: &str) -> Result<Value, String> {
     // "Press to try again" is a real reload (V43): drop the cached
     // answers first instead of replaying the same empty result.
     let (l, refresh) = refresh_lang(l);
     if refresh {
-        trim_cache();
+        clear_store_cache();
     }
     let top = query(&json!({ "start": 0, "count": 40, "sort": 10 }), l).await?;
     let candidates = news_candidates(top["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
@@ -793,66 +842,110 @@ pub async fn game_news(l: &str) -> Result<Value, String> {
     });
     items.truncate(12);
     if let Some(target) = news_target(l) {
-        // Translate in small sequential batches, never all at once
-        // (V43): twenty simultaneous requests to the free endpoint
-        // tripped its rate limit (429), every item was dropped for
-        // failing to translate, and the card said "no news" while
-        // each retry re-fired the same burst and kept the block
-        // alive. Four items ride one request under numbered
-        // markers; batches run one after another with a breath
-        // between them. A batch that still fails drops only its
-        // own items, never the whole card.
-        let mut translated = Vec::new();
-        for batch in items.chunks(4) {
-            let joined_text = batch
+        if !items.is_empty() {
+            // Translate in small sequential batches, never all at once
+            // (V43): twenty simultaneous requests to the free endpoint
+            // tripped its rate limit (429), every item was dropped for
+            // failing to translate, and the card said "no news" while
+            // each retry re-fired the same burst and kept the block
+            // alive. Four items ride one request under markers,
+            // summaries excerpted to 600 chars so a batch stays a
+            // modest request. And since V46 a failed batch no longer
+            // drops its items: they stay in place, flagged
+            // untranslated, instead of emptying the card.
+            fn excerpt(summary: &str) -> String {
+                if summary.chars().count() <= 600 {
+                    return summary.to_string();
+                }
+                let cut: String = summary.chars().take(600).collect();
+                let cut = cut.rsplit_once(char::is_whitespace).map(|(head, _)| head).unwrap_or(&cut);
+                format!("{cut}…")
+            }
+            let mut out: Vec<Value> = items
                 .iter()
                 .map(|item| {
-                    format!(
-                        "{}\n@@@\n{}",
-                        item["title"].as_str().unwrap_or(""),
-                        item["summary"].as_str().unwrap_or("")
-                    )
+                    let mut item = item.clone();
+                    item["untranslated"] = json!(true);
+                    item
                 })
-                .collect::<Vec<_>>()
-                .join("\n@@@ITEM@@@\n");
-            if let Some(joined) = translate_news(&joined_text, target).await {
-                let parts: Vec<&str> = joined.split("@@@ITEM@@@").collect();
-                if parts.len() == batch.len() {
-                    for (item, part) in batch.iter().zip(parts) {
-                        if let Some((title, summary)) = part.split_once("@@@") {
-                            let mut item = item.clone();
-                            item["title"] = json!(title.trim());
-                            item["summary"] = json!(summary.trim());
-                            translated.push(item);
-                        }
-                    }
-                } else {
-                    // The batch markers did not survive: one item at
-                    // a time, still sequential, rather than losing
-                    // the batch.
-                    for item in batch {
-                        let text = format!(
+                .collect();
+            let mut translated_count = 0usize;
+            for (batch_start, batch) in items.chunks(4).enumerate().map(|(i, b)| (i * 4, b)) {
+                let joined_text = batch
+                    .iter()
+                    .map(|item| {
+                        format!(
                             "{}\n@@@\n{}",
                             item["title"].as_str().unwrap_or(""),
-                            item["summary"].as_str().unwrap_or("")
-                        );
-                        if let Some(one) = translate_news(&text, target).await {
-                            if let Some((title, summary)) = one.split_once("@@@") {
-                                let mut item = item.clone();
-                                item["title"] = json!(title.trim());
-                                item["summary"] = json!(summary.trim());
-                                translated.push(item);
+                            excerpt(item["summary"].as_str().unwrap_or(""))
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n@@@ITEM@@@\n");
+                if let Some(joined) = translate_news(&joined_text, target).await {
+                    let parts: Vec<&str> = joined.split("@@@ITEM@@@").collect();
+                    if parts.len() == batch.len() {
+                        for (j, part) in parts.iter().enumerate() {
+                            if let Some((title, summary)) = part.split_once("@@@") {
+                                if !title.trim().is_empty() {
+                                    let mut item = items[batch_start + j].clone();
+                                    item["title"] = json!(title.trim());
+                                    item["summary"] = json!(summary.trim());
+                                    out[batch_start + j] = item;
+                                    translated_count += 1;
+                                }
                             }
                         }
-                        tokio::time::sleep(Duration::from_millis(350)).await;
+                    } else {
+                        // The batch markers did not survive: one item at
+                        // a time, still sequential, rather than losing
+                        // the batch.
+                        for (j, item) in batch.iter().enumerate() {
+                            let text = format!(
+                                "{}\n@@@\n{}",
+                                item["title"].as_str().unwrap_or(""),
+                                excerpt(item["summary"].as_str().unwrap_or(""))
+                            );
+                            if let Some(one) = translate_news(&text, target).await {
+                                if let Some((title, summary)) = one.split_once("@@@") {
+                                    if !title.trim().is_empty() {
+                                        let mut item = items[batch_start + j].clone();
+                                        item["title"] = json!(title.trim());
+                                        item["summary"] = json!(summary.trim());
+                                        out[batch_start + j] = item;
+                                        translated_count += 1;
+                                    }
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(350)).await;
+                        }
+                    }
+                }
+                // None: endpoint limited/down. The items keep their
+                // original text (flagged); later batches still get
+                // their chance from cache, and translate_news itself
+                // refuses new network asks inside the cooldown, so
+                // this cannot turn into a burst.
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+            if translated_count >= items.len().div_ceil(2) {
+                *LAST_GOOD_NEWS.lock().unwrap() = Some((lang(l), out.clone()));
+            } else if translated_count == 0 {
+                // Nothing translated at all (limited IP, endpoint
+                // down): the last good set in the user's language
+                // beats a fresh set in English.
+                if let Some((good_lang, good)) = LAST_GOOD_NEWS.lock().unwrap().clone() {
+                    if good_lang == lang(l) {
+                        let untranslated = good.iter().any(|n| n["untranslated"] == true);
+                        return Ok(json!({ "items": good, "stale": true, "untranslated": untranslated }));
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(350)).await;
+            items = out;
         }
-        items = translated;
     }
-    Ok(json!({ "items": items }))
+    let untranslated = items.iter().any(|n| n["untranslated"] == true);
+    Ok(json!({ "items": items, "untranslated": untranslated }))
 }
 
 #[cfg(test)]

@@ -116,6 +116,8 @@ export function avatarShouldShow({ enabled, asleep, hidden, home, welcome, onBoo
   // screen (its own host, inside the stage) may show him then, and the
   // Home figure appears as Home itself builds in.
   const here = where === 'all' || ['explore', 'store', 'epicstore'].includes(context);
+  // Avatar on Start-Up is the one switch for the start screens,
+  // profile select (welcome) included; Home is untouched by it.
   return !!enabled && !asleep && !hidden && !!((home && here && !booting) || (welcome && onBoot));
 }
 

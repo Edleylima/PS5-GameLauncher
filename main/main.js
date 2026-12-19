@@ -116,6 +116,7 @@ const DEFAULT_SETTINGS = {
   interfaceMode: 'ps5', // 'ps5' | 'xbox' — the whole interface skin (V44)
   socialStartTab: 'discord', // Friends and Messages opens on this tab (V45)
   socialPointerSpeed: 'normal', // pointer speed in the chat web page: slow | normal | fast (V46)
+  discordWithSocialScreen: true, // Discord app opens/closes with Friends and Messages (V47)
   minimizeSteamOnGameStart: true, // Steam minimizes when a game starts, never closes (V46)
   xboxEffect: 'waves', // Xbox background effect: waves | ribbons | ripple | off
   xboxAccent: '#107c10', // Xbox accent colour
@@ -519,6 +520,12 @@ function start() {
       const started = [...nowGames].some((id) => !prevRunningGames.has(id));
       prevRunningGames = nowGames;
       if (started && settings.data.minimizeSteamOnGameStart !== false) downloads?.minimizeSteam().catch(() => {});
+      // A game just started: the Discord the launcher opened for Friends
+      // and Messages closes too, screen open or not, so nothing of it
+      // weighs on the game. A Discord the user opened themselves is
+      // never touched (discord.js keeps ownership). Unconditional: the
+      // setting only gates opening, never closing what we opened (V47).
+      if (started) discord.closeOwnedApp().catch(() => {});
       performance?.reconcile();
       schedulePause();
       updateSleep();
@@ -1069,6 +1076,9 @@ function start() {
     epicDownloads.stop();
     system.stop();
     discord.close();
+    // The Discord opened for Friends and Messages does not outlive the
+    // launcher either (only ours; the user's own is left alone).
+    discord.closeOwnedApp().catch(() => {});
     steamFriends.stop();
     achievements.stop();
     updater.stop();
@@ -1911,8 +1921,49 @@ function start() {
     const r = monitor.get(id);
     if (!r) return { continued: false };
     if (monitor.isApp(id)) {
-      const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
-      if (ok) return { continued: true };
+      // Going Home first and then picking the app in Running Apps used to
+      // do nothing: one blind focus try, never verified, and the launcher's
+      // own full-screen window stayed in front of the app. Like Back to
+      // Game: retry, verify the app really is the foreground window, try
+      // its folders' windows too, and once it is in front the launcher
+      // steps aside (always-on-top off, minimized) so nothing of ours
+      // covers it again. Mirrors games.rs continue_game.
+      if (pausedPid === r.pid) await resumeNow();
+      const stepAside = () => {
+        if (win && !win.isDestroyed()) {
+          win.setAlwaysOnTop(false);
+          if (win.isVisible() && !win.isMinimized()) win.minimize();
+        }
+      };
+      let sawWindow = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false)) sawWindow = true;
+        const fg = await system.foreground();
+        if (fg && fg.pid === r.pid && fg.w > 0) {
+          stepAside();
+          return { continued: true };
+        }
+        if (attempt === 2) {
+          const g = library.find(id);
+          const dirs = [g && g.installDir, ...((g && g.altDirs) || [])].filter(Boolean);
+          if (!dirs.length && g && g.exe) dirs.push(path.dirname(g.exe));
+          const wins = dirs.length ? await system.request('dirWindows', { dirs, includeMinimized: true }, 4000).catch(() => []) : [];
+          const sorted = (Array.isArray(wins) ? wins : []).filter((w) => w && w.hwnd).sort((a, b) => b.w * b.h - a.w * a.h);
+          for (const w of sorted.slice(0, 3)) {
+            if (await system.focusWindow(w.hwnd).catch(() => false)) {
+              stepAside();
+              return { continued: true };
+            }
+          }
+        }
+        await new Promise((res) => setTimeout(res, 300));
+      }
+      if (sawWindow) {
+        stepAside();
+        const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
+        const fg = await system.foreground();
+        return { continued: !!(ok && fg && fg.pid !== process.pid) };
+      }
       // Tray tools (DS4Windows, MSI Afterburner) have no visible window to
       // focus: starting them again shows their interface.
       const g = library.find(id);
@@ -2018,6 +2069,10 @@ function start() {
   ipcMain.handle('discord:openChat', (_e, id) => discord.openChat(id));
   ipcMain.handle('discord:closeChat', () => discord.closeChat());
   ipcMain.handle('discord:openInDiscord', (_e, id, guild) => discord.openInDiscord(id, guild));
+  // Friends and Messages opens/closes the Discord app with the screen
+  // (V47); closing only ever touches the one the launcher opened.
+  ipcMain.handle('discord:openApp', () => discord.openApp());
+  ipcMain.handle('discord:closeApp', () => discord.closeOwnedApp());
 
   ipcMain.handle('downloads:state', () => downloads.publicState());
   // Update a Steam game now (by library id or Steam app id).

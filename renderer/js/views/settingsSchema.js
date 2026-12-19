@@ -395,7 +395,7 @@ function steamFriendsItems() {
   items.push({
     type: 'note',
     label:
-      'One-time setup for the Friends list in Social: open the Steam API Key page, sign in with your Steam account, register a key (any domain name, for example localhost) and copy it here, or paste it from the clipboard. The launcher only reads which friends are online and what they play with it; it is stored encrypted on this PC. Messages, joining and profiles open in Steam.',
+      'One-time setup so your Steam friends fill the list in Friends and Messages: open the Steam API Key page below, sign in with your Steam account, register a key (any domain name, for example localhost), then paste it here with Paste Key from Clipboard or type it in the field above. The key is stored encrypted on this PC and only reads which friends are online and what they play — Steam itself never needs to stay open behind, and nothing is fetched while a game runs. Writing to a friend opens the Steam chat on the web inside the launcher and closes when you leave it. If the list comes back empty, set Friends List to Public in Steam › Profile › Edit Profile › Privacy Settings.',
   });
   return items.filter(Boolean);
 }
@@ -1765,7 +1765,7 @@ export function buildSchema(router) {
           items: () => [
             onOff('avatar3d', 'Avatar', 'Your avatar stands on Home and the welcome screen, beside your name. Off, it is gone from everywhere and nothing loads. The saved avatar shows even without internet; dressing it in the editor needs a connection.'),
             onOff('avatarReactions', 'Avatar Reactions', 'His animations run by themselves with the avatar project’s own clips: on a game the main one matches it — football on FC, driving on a racing game, the lightsaber on Star Wars — with the game’s prop online and the saved animation offline. He also celebrates downloads and achievements, looks at the Explore cards, and gets bored or falls asleep when left alone. Off, he just stands there; LT, RT, X and triangle still work.'),
-            onOff('avatarOnBoot', 'Avatar on Start-Up', 'Show the avatar on the start screens too, while the launcher opens. Off, he only appears on Home, so he does not flash up and vanish on the press-PS screen.'),
+            onOff('avatarOnBoot', 'Avatar on Start-Up', 'Show the avatar while the launcher opens, on the profile select screen too. Off, he only appears on Home, so that screen stays clean.'),
             {
               type: 'choice',
               key: 'avatarWhere',
@@ -1792,7 +1792,7 @@ export function buildSchema(router) {
               type: 'choice',
               key: 'socialStartTab',
               label: 'Friends and Messages Opens On',
-              desc: 'Friends and Messages opens on the launcher’s own list — Steam friends, Discord conversations and servers, easy on the pad. Choosing a conversation opens that conversation’s web page inside the launcher, where reading and writing by text works; sign in once and the session stays saved on this PC. Going back closes the page for good, so no Steam or Discord app stays open behind and nothing runs in the background. While a conversation page is open it weighs like a browser tab; with a game running it does not exist at all.',
+              desc: 'Friends and Messages opens on the launcher’s own list — Steam friends, Discord conversations and servers, easy on the pad. Choosing a conversation opens that conversation’s web page inside the launcher, where reading and writing by text works; sign in once and the session stays saved on this PC. Going back closes the page for good, and outside this screen no Steam or Discord app stays open behind and nothing runs in the background. While a conversation page is open it weighs like a browser tab; with a game running it does not exist at all.',
               options: [
                 { value: 'discord', label: 'Discord' },
                 { value: 'steam', label: 'Steam' },
@@ -1809,6 +1809,7 @@ export function buildSchema(router) {
                 { value: 'fast', label: 'Fast' },
               ],
             },
+            onOff('discordWithSocialScreen', 'Open and Close Discord With the Social Screen', 'Entering Friends and Messages opens Discord minimized, if it is installed and not already running, so the list of conversations and servers fills by itself; leaving the screen — or starting a game — closes it again, so nothing stays open behind and nothing weighs on the game. A Discord you opened yourself is never closed, only the one the launcher opened. Without Discord installed nothing changes: the web page works as before. The list itself still needs Discord connected once in Settings › Discord.'),
             {
               type: 'action',
               icon: 'close',

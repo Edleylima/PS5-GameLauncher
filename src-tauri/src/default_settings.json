@@ -62,6 +62,7 @@
   "interfaceMode": "ps5",
   "socialStartTab": "discord",
   "socialPointerSpeed": "normal",
+  "discordWithSocialScreen": true,
   "xboxEffect": "waves",
   "xboxAccent": "#107c10",
   "designFocus": false,

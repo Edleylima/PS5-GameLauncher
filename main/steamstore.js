@@ -45,9 +45,18 @@ const lang = (l) => (typeof l === 'string' && l && l.length < 24 && /^[a-z_]+$/.
 // cached answers are dropped first, so the reload really asks Steam again.
 // The suffix is stripped here and never reaches Steam. (Mirror of
 // steamstore.rs.)
+// A refresh drops Steam's answers, never the translations: a translated
+// headline does not change, and re-translating everything on every
+// "try again" is exactly what kept the free endpoint's rate limit (429)
+// alive and the Game News card empty (V46). (Mirror of steamstore.rs.)
+const TRANSLATE_PREFIX = 'https://translate.googleapis.com/';
+const clearStoreCache = () => {
+  for (const k of cache.keys()) if (!k.startsWith(TRANSLATE_PREFIX)) cache.delete(k);
+};
+
 const refreshLang = (l) => {
   const s = typeof l === 'string' && l.endsWith('!refresh') ? l.slice(0, -'!refresh'.length) : null;
-  if (s !== null) cache.clear();
+  if (s !== null) clearStoreCache();
   return s !== null ? s : l;
 };
 
@@ -55,7 +64,11 @@ async function get(url, ttl = TTL) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
   const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error(`Steam answered ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(`Steam answered ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   const value = await res.json();
   if (cache.size > 400) for (const [k, v] of cache) if (Date.now() - v.at >= ttl) cache.delete(k);
   cache.set(url, { at: Date.now(), value });
@@ -177,7 +190,7 @@ const slimList = (items) => (Array.isArray(items) ? items.map(slim).filter(Boole
 
 /** A list: { start, count, sort, filters } as IStoreQueryService takes them. */
 async function query(q = {}, l) {
-  if (q && q.refresh) cache.clear();
+  if (q && q.refresh) clearStoreCache();
   const filters = { ...(q.filters && typeof q.filters === 'object' ? q.filters : {}) };
   if (!filters.type_filters) filters.type_filters = { include_games: true };
   const input = {
@@ -386,10 +399,23 @@ function cleanNewsText(raw) {
 // ISteamNews has no language parameter (announcements come back in
 // whatever language the publisher posted, almost always English), so a
 // non-English launcher translates title and summary itself through the
-// free, keyless endpoint the Translate web page uses, cached like every
-// other store answer. An item that cannot be translated is dropped,
-// never shown in English.
+// free, keyless endpoint the Translate web page uses. That endpoint
+// rate-limits by IP (429) — and a shared/CGNAT address can already be
+// limited before the launcher asks once — so translation failure must
+// never empty the card (V46): the last good translated set is held, and
+// failing that the news is shown as the publisher wrote it, flagged
+// `untranslated` so the page says so honestly and retries later. A
+// permanently blue, empty card is worse than a headline in English.
 const NEWS_TARGETS = { brazilian: 'pt', german: 'de', french: 'fr', spanish: 'es', russian: 'ru', vietnamese: 'vi', schinese: 'zh-CN' };
+// Translations of a fixed headline do not go stale: keep them six hours,
+// across card refreshes (clearStoreCache never drops them).
+const TRANSLATE_TTL = 6 * 3600 * 1000;
+// After a 429 the endpoint stays limited for a while; asking again every
+// few seconds only keeps the block alive. Ten minutes of silence (cached
+// translations still serve), then the next card load tries for real.
+const TRANSLATE_COOLDOWN_MS = 10 * 60 * 1000;
+let translateBlockedUntil = 0;
+let lastGoodNews = null; // { lang, items } — last set that mostly translated
 function looksLocalised(text, target) {
   if (target !== 'pt') return false;
   const lower = ` ${String(text || '').toLowerCase()} `;
@@ -401,15 +427,33 @@ async function translateNews(text, target) {
   if (!clean) return '';
   if (looksLocalised(clean, target)) return clean;
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(clean)}`;
-  // One retry after a wait: the free endpoint rate-limits bursts
-  // with 429, and a single spaced retry usually lands (V43).
-  let v = await get(url, 30 * 60 * 1000).catch(() => null);
-  if (!v) {
-    await new Promise((r) => setTimeout(r, 1800));
-    v = await get(url, 30 * 60 * 1000).catch(() => null);
+  const parse = (v) => (((v && v[0]) || []).map((seg) => (seg && seg[0]) || '').join('').trim() || null);
+  // A cached translation serves even inside the 429 cooldown; only a
+  // real network ask is held back.
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < TRANSLATE_TTL) return parse(hit.value);
+  if (Date.now() < translateBlockedUntil) return null;
+  let v = null;
+  try {
+    v = await get(url, TRANSLATE_TTL);
+  } catch (err) {
+    if (err && err.status === 429) {
+      // No quick retry against a rate limit (V46): the old 1.8s retry
+      // just re-fired into the block, batch after batch, press after
+      // press. Go quiet and let the caller fall back honestly.
+      translateBlockedUntil = Date.now() + TRANSLATE_COOLDOWN_MS;
+      return null;
+    }
+    // Any other failure (a blip, a timeout): one spaced retry.
+    await new Promise((r) => setTimeout(r, 2500));
+    try {
+      v = await get(url, TRANSLATE_TTL);
+    } catch (err2) {
+      if (err2 && err2.status === 429) translateBlockedUntil = Date.now() + TRANSLATE_COOLDOWN_MS;
+      return null;
+    }
   }
-  const joined = ((v && v[0]) || []).map((seg) => (seg && seg[0]) || '').join('').trim();
-  return joined || null;
+  return parse(v);
 }
 
 /** Real news about games in general (ISteamNews, no key), newest first. */
@@ -446,37 +490,55 @@ async function gameNews(l) {
     })
     .slice(0, 12);
   const target = NEWS_TARGETS[lang(l)];
-  if (target) {
+  if (target && items.length) {
     // Small sequential batches, never all at once (V43): twenty
     // simultaneous requests tripped the free endpoint's rate limit
     // (429), every item dropped, and each retry re-fired the burst.
-    // Four items ride one request under numbered markers; a failed
-    // batch drops only its own items.
-    const translated = [];
+    // Four items ride one request under markers, summaries excerpted
+    // to 600 chars so a batch stays a modest request. And since V46 a
+    // failed batch no longer drops its items: they stay in place,
+    // flagged untranslated, instead of emptying the card.
+    const excerpt = (s) => (s.length > 600 ? `${s.slice(0, 600).replace(/\s+\S*$/, '')}…` : s);
+    const out = items.map((n) => ({ ...n, untranslated: true }));
+    let translatedCount = 0;
+    const apply = (idx, text) => {
+      const [title, summary] = text ? text.split('@@@') : [];
+      if (title && title.trim() && summary !== undefined) {
+        out[idx] = { ...items[idx], title: title.trim(), summary: summary.trim() };
+        translatedCount += 1;
+      }
+    };
     for (let i = 0; i < items.length; i += 4) {
       const batch = items.slice(i, i + 4);
-      const joined = await translateNews(batch.map((n) => `${n.title}\n@@@\n${n.summary}`).join('\n@@@ITEM@@@\n'), target);
+      const joined = await translateNews(batch.map((n) => `${n.title}\n@@@\n${excerpt(n.summary)}`).join('\n@@@ITEM@@@\n'), target);
       const parts = joined ? joined.split('@@@ITEM@@@') : [];
       if (parts.length === batch.length) {
-        batch.forEach((n, j) => {
-          const [title, summary] = parts[j].split('@@@');
-          if (title && summary !== undefined) translated.push({ ...n, title: title.trim(), summary: summary.trim() });
-        });
+        parts.forEach((part, j) => apply(i + j, part));
       } else if (joined) {
         // The batch markers did not survive: one item at a time,
         // still sequential, rather than losing the batch.
-        for (const n of batch) {
-          const one = await translateNews(`${n.title}\n@@@\n${n.summary}`, target);
-          const [title, summary] = one ? one.split('@@@') : [];
-          if (title && summary !== undefined) translated.push({ ...n, title: title.trim(), summary: summary.trim() });
+        for (let j = 0; j < batch.length; j += 1) {
+          const one = await translateNews(`${batch[j].title}\n@@@\n${excerpt(batch[j].summary)}`, target);
+          apply(i + j, one);
           await new Promise((r) => setTimeout(r, 350));
         }
       }
+      // joined === null: endpoint limited/down. The items keep their
+      // original text (flagged); later batches still get their chance
+      // from cache, and translateNews itself refuses new network asks
+      // inside the cooldown, so this cannot turn into a burst.
       await new Promise((r) => setTimeout(r, 350));
     }
-    items = translated;
+    if (translatedCount >= Math.ceil(items.length / 2)) {
+      lastGoodNews = { lang: lang(l), items: out };
+    } else if (translatedCount === 0 && lastGoodNews && lastGoodNews.lang === lang(l)) {
+      // Nothing translated at all (limited IP, endpoint down): the last
+      // good set in the user's language beats a fresh set in English.
+      return { items: lastGoodNews.items, stale: true, untranslated: lastGoodNews.items.some((n) => n.untranslated) };
+    }
+    items = out;
   }
-  return { items };
+  return { items, untranslated: items.some((n) => n.untranslated) };
 }
 
 module.exports = { query, items, featured, search, tags, app, htmlText, moviesOf, gameNews, newsCandidates, cleanNewsText, looksLocalised, NEWS_TARGETS };

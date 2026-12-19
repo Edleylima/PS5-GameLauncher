@@ -419,6 +419,10 @@ fn main() {
                 steamfriends::stop(app);
                 achievements::stop(app);
                 tauri::async_runtime::block_on(discord::close(app));
+                // The Discord opened for Friends and Messages does not
+                // outlive the launcher either (only ours; the user's
+                // own is left alone).
+                tauri::async_runtime::block_on(discord::close_owned_app(app));
                 let _ = l.settings.lock().unwrap().save();
                 let _ = l.library.lock().unwrap().save();
                 // Closing the helper's stdin makes it resume a paused game and exit.

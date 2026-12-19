@@ -4,7 +4,7 @@
 //! launcher's in-game sleep, what happens when a game ends, and quitting.
 
 use crate::util::{now_ms, send, truthy};
-use crate::{controller, emulators, launcher, library, monitor, overlay, performance, setting, steamdownloads, winapi};
+use crate::{controller, discord, emulators, launcher, library, monitor, overlay, performance, setting, steamdownloads, winapi};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -646,6 +646,16 @@ pub fn on_change(app: &AppHandle, list: Value) {
             let app = app.clone();
             tauri::async_runtime::spawn(async move { steamdownloads::minimize_steam(&app).await });
         }
+        // A game just started: the Discord the launcher opened for
+        // Friends and Messages closes too, screen open or not, so
+        // nothing of it weighs on the game. A Discord the user opened
+        // themselves is never touched (discord.rs keeps ownership).
+        // Unconditional: the setting only gates opening, never closing
+        // what we opened (V47).
+        if started {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { discord::close_owned_app(&app).await });
+        }
     }
     performance::reconcile(app);
     schedule_pause(app);
@@ -743,14 +753,71 @@ pub async fn menu_frame(app: &AppHandle, front: Option<i64>) -> Option<String> {
     v["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}"))
 }
 
+/// The launcher steps aside for a running app coming back to the front
+/// (Running Apps after going Home): any topmost cover comes off and the
+/// main window minimizes, so the app is never focused-but-covered by our
+/// own full-screen window. Only ever called once the app is verified in
+/// front (or known to have a window), never for a tray tool with none.
+fn step_aside_for_app(app: &AppHandle) {
+    set_cover(app, false);
+    // Not downloads_cover(false): that hands the focus back to the launcher.
+    launcher(app).games.dl_cover.store(false, Ordering::SeqCst);
+    let h = main_hwnd(app);
+    if h != 0 {
+        winapi::set_topmost(h, false);
+    }
+    if let Some(w) = main_window(app) {
+        if h == 0 || (winapi::is_visible(h) && !winapi::is_iconic(h)) {
+            let _ = w.minimize();
+        }
+    }
+}
+
 pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     let l = launcher(app);
     let Some(r) = l.monitor.get(id) else { return json!({ "continued": false }) };
     if l.monitor.is_app(id) {
         // Bring the tool forward only: never resume/hide/minimize around it.
-        let ok = l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v));
-        if ok {
-            return json!({ "continued": true });
+        // Going Home first and then picking the app in Running Apps used to
+        // do nothing on the TV: one blind focus try, never verified, and the
+        // launcher's own full-screen window stayed in front of the app (it
+        // can even be topmost, from a launch/download cover), so the app
+        // took the focus behind it and never showed. Like Back to Game:
+        // retry, verify the app really is the foreground window, try its
+        // folders' windows too (a child process can own the window), and
+        // once it is in front the launcher steps aside — topmost off and
+        // minimized — so nothing of ours can cover it again.
+        if paused_pid(app) == Some(r.pid) {
+            resume_now(app).await;
+        }
+        let mut saw_window = false;
+        for attempt in 0..8 {
+            if l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)) {
+                saw_window = true;
+            }
+            let fg = winapi::foreground_hwnd();
+            if fg != 0 && fg != main_hwnd(app) && fg != overlay::hwnd(app) && !winapi::is_iconic(fg) && winapi::window_pid(fg) == r.pid {
+                step_aside_for_app(app);
+                return json!({ "continued": true });
+            }
+            if attempt == 2 && focus_game_window_in_dirs(app, id).await {
+                step_aside_for_app(app);
+                return json!({ "continued": true });
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        if saw_window {
+            // The app has a window and took the focus at least once, but the
+            // launcher kept ending up in front of it: step aside first, then
+            // ask once more — with nothing of ours covering the screen, the
+            // app is what shows.
+            step_aside_for_app(app);
+            let ok = l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v));
+            let fg = winapi::foreground_hwnd();
+            if ok && fg != 0 && fg != main_hwnd(app) && !winapi::is_iconic(fg) {
+                return json!({ "continued": true });
+            }
+            return json!({ "continued": false });
         }
         // No visible window: the tool is sitting in the tray (DS4Windows,
         // MSI Afterburner). Starting it again is how those tools show their
