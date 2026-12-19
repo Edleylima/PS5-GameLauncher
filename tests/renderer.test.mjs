@@ -2024,3 +2024,25 @@ test('V47: returning to a running app verifies the front and steps aside', async
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.47.0'), /Voltar pro app, de verdade/);
 });
+
+test('V48: junction folders open as their real folder, AppData is a place', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  // C:\Arquivos de Programas is a localized Windows junction: listing
+  // through it is denied ("This folder can't be opened"). Both backends
+  // resolve a junction to its real folder, entries carry that real
+  // path, and the renderer opens it. AppData joins the places list so
+  // Discord (AppData\Local) can be reached and added.
+  const filesRs = await read('src-tauri/src/files.rs');
+  assert.match(filesRs, /fn canonical_dir/);
+  assert.match(filesRs, /real_path = canonical_dir/);
+  assert.match(filesRs, /label": "AppData"/);
+  const filesJs = await read('main/files.js');
+  assert.match(filesJs, /fsp\.realpath\(dir\)/);
+  assert.match(filesJs, /label: 'AppData'/);
+  const browser = await read('renderer/js/ui/filebrowser.js');
+  assert.match(browser, /e\.path \|\| join\(dir, e\.name\)/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.48.0'), /Arquivos de Programas abre agora/);
+  assert.match(releaseNotes('2.48.0'), /AppData na lista de lugares/);
+});

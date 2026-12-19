@@ -17,6 +17,12 @@ const MAX_ENTRIES = 3000;
  */
 async function list(dir, { exts = null, files = true } = {}) {
   dir = path.resolve(String(dir || ''));
+  // A junction/link opens as its real folder: Windows' localized
+  // junctions (C:\\Arquivos de Programas -> C:\\Program Files) deny
+  // listing through the junction itself.
+  try {
+    if ((await fsp.lstat(dir)).isSymbolicLink()) dir = await fsp.realpath(dir);
+  } catch {}
   let entries;
   try {
     entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -30,16 +36,20 @@ async function list(dir, { exts = null, files = true } = {}) {
     const lower = e.name.toLowerCase();
     if (HIDDEN.has(lower) || lower.startsWith('ntuser.dat') || lower.startsWith('~$')) continue;
     let isDir = e.isDirectory();
+    let realPath = null;
     if (e.isSymbolicLink()) {
       // Junctions and links: shown as what they point to, when that can be reached.
+      // A folder junction carries its real path (opening through the
+      // junction name itself can be denied).
       try {
         isDir = (await fsp.stat(path.join(dir, e.name))).isDirectory();
+        if (isDir) realPath = await fsp.realpath(path.join(dir, e.name)).catch(() => null);
       } catch {
         continue;
       }
     } else if (!isDir && !e.isFile()) continue;
     if (!isDir && (!files || (want && !want.has(path.extname(lower))))) continue;
-    picked.push({ name: e.name, dir: isDir });
+    picked.push(realPath ? { name: e.name, dir: isDir, path: realPath } : { name: e.name, dir: isDir });
   }
   const truncated = picked.length > MAX_ENTRIES;
   const shown = picked.slice(0, MAX_ENTRIES);
@@ -77,6 +87,11 @@ async function places(drives) {
       }
     })
     .filter((p) => p && fs.existsSync(p.path));
+  // AppData as a place of its own (Discord lives in AppData\\Local).
+  try {
+    const appData = path.dirname(app.getPath('appData'));
+    if (fs.existsSync(appData)) user.push({ path: appData, label: 'AppData', icon: 'folder', kind: 'folder' });
+  } catch {}
   const drv = (drives || []).map((d) => ({ path: d.root, label: d.label ? `${d.label.trim()} (${d.letter})` : d.letter, icon: 'storage', kind: 'drive', free: d.free, total: d.total }));
   return [...user, ...drv];
 }

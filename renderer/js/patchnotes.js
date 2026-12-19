@@ -4,6 +4,18 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.48.0': {
+    from: '2.47.0',
+    sections: [
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Program Files Opens Now", "In Add Games, the Arquivos de Programas folder on C: refused to open: it is a Windows junction, and listing through the junction itself is denied. The file browser now walks into the real folder behind a junction, so Program Files and folders like it open normally and the program inside can be added."],
+          ["AppData in the Places List", "AppData now has its own place in the file browser's list, beside Desktop and Documents, so programs that live there — Discord in AppData\\Local, for one — can be reached and added without typing a path."],
+        ],
+      },
+    ],
+  },
   '2.47.0': {
     from: '2.46.0',
     sections: [

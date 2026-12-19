@@ -232,7 +232,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       }
       const shown = sorted(entries);
       rowEls = shown.map((e, i) => {
-        const full = e.place ? e.place.path : join(dir, e.name);
+        const full = e.place ? e.place.path : e.path || join(dir, e.name);
         let iconHtml;
         if (e.place) iconHtml = icon(e.place.icon);
         else if (e.dir) iconHtml = icon('folder');

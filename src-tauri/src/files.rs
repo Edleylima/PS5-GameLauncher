@@ -91,8 +91,26 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// A folder's contents: folders first, then files (only those with one of
 /// `exts`, when given). Each with its size and change time.
+/// A junction/link's real folder, without the \\?\ prefix canonicalize
+/// adds. Windows' localized junctions (C:\\Arquivos de Programas ->
+/// C:\\Program Files) deny listing through the junction itself, so the
+/// browser has to walk into the real folder instead.
+fn canonical_dir(dir: &str) -> Option<String> {
+    let real = fs::canonicalize(dir).ok()?;
+    if !real.is_dir() {
+        return None;
+    }
+    let s = real.to_string_lossy().to_string();
+    Some(s.strip_prefix(r"\\?\UNC\").map(|r| format!(r"\\{r}")).or_else(|| s.strip_prefix(r"\\?\").map(str::to_string)).unwrap_or(s))
+}
+
 pub fn list(dir: &str, opts: &Value) -> Result<Value, String> {
     let dir = resolve(dir);
+    let dir = if fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        canonical_dir(&dir).unwrap_or(dir)
+    } else {
+        dir
+    };
     let rd = fs::read_dir(&dir).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             "This folder can’t be opened.".to_string()
@@ -102,7 +120,7 @@ pub fn list(dir: &str, opts: &Value) -> Result<Value, String> {
     })?;
     let want: Option<Vec<String>> = opts["exts"].as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(|e| format!(".{}", crate::util::js_str(e).trim_start_matches('.').to_lowercase())).collect());
     let files = opts["files"] != false;
-    let mut picked: Vec<(String, bool)> = Vec::new();
+    let mut picked: Vec<(String, bool, Option<String>)> = Vec::new();
     for e in rd.flatten() {
         let Ok(name) = e.file_name().into_string() else { continue };
         let lower = name.to_lowercase();
@@ -111,10 +129,19 @@ pub fn list(dir: &str, opts: &Value) -> Result<Value, String> {
         }
         let Ok(ft) = e.file_type() else { continue };
         let mut is_dir = ft.is_dir();
+        let mut real_path = None;
         if ft.is_symlink() {
             // Junctions and links: shown as what they point to, when that can be reached.
+            // A folder junction carries its real path: opening through the
+            // junction name itself can be denied (localized Windows
+            // junctions), the real folder opens fine.
             match fs::metadata(e.path()) {
-                Ok(m) => is_dir = m.is_dir(),
+                Ok(m) => {
+                    is_dir = m.is_dir();
+                    if is_dir {
+                        real_path = canonical_dir(&e.path().to_string_lossy());
+                    }
+                }
                 Err(_) => continue,
             }
         } else if !is_dir && !ft.is_file() {
@@ -123,14 +150,17 @@ pub fn list(dir: &str, opts: &Value) -> Result<Value, String> {
         if !is_dir && (!files || want.as_ref().is_some_and(|w| !w.contains(&extname(&lower)))) {
             continue;
         }
-        picked.push((name, is_dir));
+        picked.push((name, is_dir, real_path));
     }
     let truncated = picked.len() > MAX_ENTRIES;
     picked.truncate(MAX_ENTRIES);
     let mut entries: Vec<(String, bool, Value)> = picked
         .into_iter()
-        .map(|(name, is_dir)| {
+        .map(|(name, is_dir, real_path)| {
             let mut it = json!({ "name": name, "dir": is_dir });
+            if let Some(p) = real_path {
+                it["path"] = json!(p);
+            }
             if let Ok(m) = fs::metadata(Path::new(&dir).join(&name)) {
                 it["mtime"] = json!(mtime_ms(&m));
                 if !is_dir {
@@ -163,6 +193,15 @@ pub fn places(drives: &Value) -> Value {
             Path::new(&p).exists().then(|| json!({ "path": p, "label": label, "icon": icon, "kind": "folder" }))
         })
         .collect();
+    // AppData as a place of its own: programs like Discord live in
+    // AppData\\Local, and the hidden folder is otherwise unreachable
+    // from the places list (Edley asked for it by name).
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let appdata = format!(r"{profile}\AppData");
+        if Path::new(&appdata).exists() {
+            out.push(json!({ "path": appdata, "label": "AppData", "icon": "folder", "kind": "folder" }));
+        }
+    }
     for d in drives.as_array().into_iter().flatten() {
         let letter = crate::util::js_str(&d["letter"]);
         let label = d["label"].as_str().filter(|l| !l.is_empty()).map(|l| format!("{} ({letter})", l.trim())).unwrap_or(letter);
