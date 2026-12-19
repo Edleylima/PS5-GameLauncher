@@ -32,6 +32,7 @@ import { loadDiscord } from './discord.js';
 import { loadFriends } from './steamfriends.js';
 import { initDualsense } from './dualsense.js';
 import { setLanguage, t, language } from './i18n.js';
+import { initXboxChrome } from './ui/xboxmode.js';
 
 const viewsRoot = $('#views');
 
@@ -258,6 +259,7 @@ function applySettings() {
   applySoundPacks();
   updateAmbient();
   background.setMode(s.reduceMotion && s.background === 'animated' ? 'static' : s.background);
+  background.setXboxPalette(s.interfaceMode === 'xbox');
   heroBg.setMotion(s.reduceMotion ? 'off' : s.backgroundMotion || (s.heroMotion === false ? 'off' : 'slow'));
   syncThemeFx();
   updateClocks();
@@ -360,6 +362,14 @@ async function main() {
   initFocusWave();
 
   const home = new HomeView(router);
+  // Xbox Home chrome (profile + shortcut cards); CSS shows it only in
+  // Xbox mode on Home. Mouse clicks route the same as the pad zone.
+  initXboxChrome({
+    library: () => router.open('library', { tab: 'game' }),
+    store: () => router.open('store'),
+    news: () => { router.home(); home.activateXboxShortcut('news'); },
+    personalize: () => router.open('settings', { category: 'appearance' }),
+  });
   router.register(home);
   router.register(new LibraryView(router));
   router.register(new SettingsView(router));

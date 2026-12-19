@@ -7,6 +7,7 @@ const canvas = document.getElementById('bg-canvas');
 const ctx = canvas.getContext('2d', { alpha: false });
 
 let mode = 'animated';
+let xboxPalette = false;
 let visible = true;
 let raf = 0;
 let timer = 0;
@@ -40,9 +41,15 @@ function resize() {
   canvas.width = W;
   canvas.height = H;
   baseGrad = ctx.createLinearGradient(0, 0, W * 0.4, H);
-  baseGrad.addColorStop(0, '#070d2a');
-  baseGrad.addColorStop(0.55, '#050820');
-  baseGrad.addColorStop(1, '#0b0623');
+  if (xboxPalette) {
+    baseGrad.addColorStop(0, '#020402');
+    baseGrad.addColorStop(0.55, '#031007');
+    baseGrad.addColorStop(1, '#02140a');
+  } else {
+    baseGrad.addColorStop(0, '#070d2a');
+    baseGrad.addColorStop(0.55, '#050820');
+    baseGrad.addColorStop(1, '#0b0623');
+  }
   vigGrad = ctx.createRadialGradient(W * 0.5, H * 0.45, Math.min(W, H) * 0.2, W * 0.5, H * 0.5, Math.max(W, H) * 0.75);
   vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
   vigGrad.addColorStop(1, 'rgba(0,0,0,0.55)');
@@ -77,8 +84,14 @@ function drawFrame(now) {
     const y = (b.py + Math.cos(t * b.sy + b.ph * 1.3) * 0.15) * H;
     const r = b.r * maxWH;
     const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, b.c0);
-    rg.addColorStop(1, b.c1);
+    if (xboxPalette) {
+      const greens = ['rgba(16,124,16,0.42)', 'rgba(5,75,22,0.4)', 'rgba(155,240,11,0.16)', 'rgba(16,124,16,0.24)'];
+      rg.addColorStop(0, greens[blobs.indexOf(b) % greens.length]);
+      rg.addColorStop(1, 'rgba(16,124,16,0)');
+    } else {
+      rg.addColorStop(0, b.c0);
+      rg.addColorStop(1, b.c1);
+    }
     ctx.fillStyle = rg;
     ctx.fillRect(0, 0, W, H);
   }
@@ -91,7 +104,7 @@ function drawFrame(now) {
     const strokes = ribbonStrokes[band];
     for (let i = 0; i < 18; i++) {
       const k = i / 18;
-      ctx.strokeStyle = strokes[i];
+      ctx.strokeStyle = xboxPalette ? `rgba(155,240,11,${0.03 + (i / 18) * 0.045})` : strokes[i];
       ctx.beginPath();
       for (let x = 0; x <= W; x += 8) {
         const u = x / W;
@@ -107,7 +120,7 @@ function drawFrame(now) {
   }
 
   // Particles
-  ctx.fillStyle = 'rgb(200,220,255)';
+  ctx.fillStyle = xboxPalette ? 'rgb(184,255,122)' : 'rgb(200,220,255)';
   for (const p of particles) {
     const tw = 0.55 + Math.sin(t * 1.7 + p.tw) * 0.45;
     ctx.globalAlpha = p.a * tw;
@@ -178,6 +191,14 @@ export const background = {
   },
   setVisible(v) {
     visible = v;
+    kick();
+  },
+  // Xbox mode's green fields instead of the blue/violet ones.
+  setXboxPalette(on) {
+    const next = !!on;
+    if (next === xboxPalette) return;
+    xboxPalette = next;
+    resize();
     kick();
   },
 };

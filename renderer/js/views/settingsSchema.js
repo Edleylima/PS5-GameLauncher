@@ -1414,6 +1414,49 @@ export function buildSchema(router) {
           items: () => [
             {
               type: 'choice',
+              key: 'interfaceMode',
+              label: 'Interface',
+              icon: 'sparkle',
+              options: [
+                { value: 'ps5', label: 'PS5' },
+                { value: 'xbox', label: 'Xbox Series X|S' },
+              ],
+              desc: 'The whole launcher in the PS5 style or the Xbox Series X|S style — Home, the Guide, Settings, My Games and Apps, the stores, boot and sounds. Your games, library and settings stay the same, and each mode keeps its own design and effects. Switch whenever you like; it changes right away.',
+            },
+            ...(state.settings.interfaceMode === 'xbox'
+              ? [
+                  {
+                    type: 'choice',
+                    key: 'xboxEffect',
+                    label: 'Xbox Background Effect',
+                    icon: 'sparkle',
+                    options: [
+                      { value: 'waves', label: 'Waves' },
+                      { value: 'ribbons', label: 'Ribbons' },
+                      { value: 'ripple', label: 'Ripple' },
+                      { value: 'off', label: 'Off' },
+                    ],
+                    desc: 'The moving green light behind Xbox Home, like the dynamic backgrounds of the Xbox. It pauses while a game is running, so it costs nothing in game.',
+                  },
+                  {
+                    type: 'choice',
+                    key: 'xboxAccent',
+                    label: 'Xbox Accent Colour',
+                    icon: 'palette',
+                    options: [
+                      { value: '#107c10', label: 'Xbox Green' },
+                      { value: '#0f6cbd', label: 'Blue' },
+                      { value: '#8764b8', label: 'Purple' },
+                      { value: '#e81123', label: 'Red' },
+                      { value: '#ff8c00', label: 'Orange' },
+                      { value: '#038387', label: 'Teal' },
+                    ],
+                    desc: 'The colour of switches, the main button and highlights in Xbox mode.',
+                  },
+                ]
+              : []),
+            {
+              type: 'choice',
               key: 'appearance',
               label: 'Design',
               icon: 'sparkle',

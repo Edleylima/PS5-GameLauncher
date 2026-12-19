@@ -17,6 +17,7 @@ import { optionsMenu, confirmDialog, textDialog } from '../ui/dialogs.js';
 import { profiles, activeProfileId, useProfile, addProfile, updateProfile, removeProfile, pickProfileImage } from '../profiles.js';
 import { t } from '../i18n.js';
 import { powerOptions } from '../power.js';
+import { isXboxMode } from '../ui/xboxmode.js';
 
 const STEP = 35.2; // rem between avatar centres
 
@@ -352,12 +353,13 @@ class ColdBoot {
 
   /** The PS button line; an Xbox controller's own button when that's what's in use. */
   text() {
-    const xbox = getPromptStyle(state.settings.prompts) === 'xbox';
+    const xbox = isXboxMode() || getPromptStyle(state.settings.prompts) === 'xbox';
     this.prompt.textContent = t(xbox ? 'Press the Xbox button on your controller.' : 'Press the PS button on your controller.');
   }
 
   /** The PS5's button animation, ready to play (null without it). */
   async loadMovie() {
+    if (isXboxMode()) return null; // no PS5 button movie in Xbox mode
     try {
       const m = await fetch('media/ps5boot/manifest.json').then((r) => (r.ok ? r.json() : null));
       if (!m || !m.psButton) return null;
@@ -405,7 +407,7 @@ class Welcome {
       this.el = h(
         'div',
         { class: 'welcome' },
-        h('div', { class: 'ws-title', text: t('Welcome Back to PlayStation') }),
+        h('div', { class: 'ws-title', text: t(isXboxMode() ? 'Welcome back' : 'Welcome Back to PlayStation') }),
         (this.rowEl = h('div', { class: 'ws-row' })),
         (this.powerBtn = h('button', { class: 'ws-power fx', html: icon('power'), title: t('Power'), onclick: () => this.focusPower(true) && this.powerMenu() })),
         h('div', { class: 'ws-select', html: `<span data-glyph="confirm">${glyph('confirm')}</span><span>${t('Select')}</span>` })

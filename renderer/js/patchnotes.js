@@ -4,6 +4,36 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.44.0': {
+    // From 2.42.0, not 2.43.0: V43 never published (its build failed on a
+    // test), so its fixes ship here and its notes ride along below.
+    from: '2.42.0',
+    sections: [
+      {
+        id: 'xbox', icon: 'sparkle', title: 'Xbox Mode',
+        items: [
+          ["The Whole Launcher, Xbox Style", "Settings › Appearance › Interface now switches the whole launcher between PS5 and Xbox Series X|S, right away, whenever you like. Xbox Home has your profile and avatar at the top, the game's art full screen, the row of blocks filling the width with the focused one big, and the shortcut cards underneath: My Games and Apps, Store, News and Personalize Home. Down goes to the cards, down again to the game's buttons, and Y searches."],
+          ["Guide, Settings, Library and Stores", "The quick menu becomes the Xbox Guide sliding in from the left — LB and RB switch its tabs, and the game still freezes behind it exactly as before. Settings gets categories on the left and options on the right with green switches, the library becomes My Games and Apps with its menu on the left, and the Steam and Epic stores take the Xbox store look. Boot is black with a green glow, navigation sounds are short Xbox-style blips, and the avatar stands beside your profile with all his animations."],
+          ["Close an App From Running Apps", "The Running Apps screen in the quick menu now has a Close row under each app — DS4Windows, MSI Afterburner and friends — and Options on an app does the same. It asks first, then closes only that app. It works the same in PS5 mode and in the Xbox Guide, and nothing ever closes an app on its own."],
+          ["Each Mode Keeps Its Own Things", "Nothing is lost switching: your games, library and settings are the same in both, the PS5 design, themes and golden effects wait untouched in PS5 mode, and Xbox keeps its own background effect (Waves, Ribbons or Ripple) and accent colour in Appearance. It all pauses while a game runs, so it costs nothing in game."],
+        ],
+      },
+      {
+        id: 'avatar', icon: 'user', title: 'Avatar',
+        items: [
+          ["More Animations, No Repeats", "He gestures much more often on Home, the Steam and Epic tiles and Apps, drawing from everything the avatar project offers instead of the same three or four. Nothing plays twice in a row, and on a game the main animation still matches the game — football on FC — with the theme's other animations in between, so it is not kick, kick, kick any more. Mario, Minecraft and friends celebrate and jump instead of punching, and a horror game scares him instead of making him crawl."],
+          ["Same Size, Always", "He no longer grows and shrinks: the camera stays put during jumps, and when a prop performs online — the football, the lightsaber — he keeps the exact size he stands at the rest of the time. Props also stopped appearing out of nowhere on Home; they belong to their game now, or to triangle by hand."],
+          ["Clothes Show at Once, Bigger in the Shop", "Trying a piece on now shows it on him in seconds instead of one or two minutes: he wears it live while the turning preview catches up behind. The clothing pictures in the editor list grew a lot, with bigger names, so you can actually see what each piece is on the TV."],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Game News Loads Again", "Game News said there was no news and trying again changed nothing: translating twenty headlines at once tripped the translation service's limit and every item was dropped. Now they translate in small batches, one after another, and pressing to try again really reloads instead of showing the same empty card."],
+        ],
+      },
+    ],
+  },
   '2.43.0': {
     from: '2.42.0',
     sections: [

@@ -25,6 +25,7 @@ import { exploreBackground } from '../ps5media.js';
 import { designArt, designBannerOn, gameThemeArt, customBackgroundArt, backgroundFit } from '../appearance.js';
 import { batterySummary, batteryIcon, modelName, powerLabel, showControllerBattery } from '../dualsense.js';
 import { storeFeatured, heroOf } from './store.js';
+import { isXboxMode, focusXboxShortcut, XBOX_SHORTCUTS } from '../ui/xboxmode.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
 // scaled 1.585 to 168 px; 8 px between two tiles (itemMargin), and 16.8 px
@@ -35,7 +36,12 @@ const SMALL = 10.6;
 const GAP = 0.8;
 const SEL_GAP = 1.678;
 const ANCHOR = 17.4;
-const geom = () => ({ big: BIG, small: SMALL, gap: GAP, selGap: SEL_GAP, anchor: ANCHOR });
+// Xbox Home's row (V44): a 30.8rem focused block and 16rem blocks
+// filling the width from a 7.2rem anchor, as in the approved prototype.
+const geom = () =>
+  isXboxMode()
+    ? { big: 30.8, small: 16, gap: 0.8, selGap: 0.8, anchor: 7.2 }
+    : { big: BIG, small: SMALL, gap: GAP, selGap: SEL_GAP, anchor: ANCHOR };
 
 /**
  * A React Native Animated.spring from rest as a CSS easing: its step response
@@ -79,6 +85,7 @@ export class HomeView {
     this.items = [];
     this.sel = 0;
     this.zone = 'carousel';
+    this.xboxShortcut = 0;
     this.selByTab = { game: null, apps: null, media: null };
     this.tileEls = new Map();
     this.build();
@@ -99,7 +106,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) this.refresh(true);
+      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore', 'interfaceMode'].includes(k)) { this.refresh(true); this.layout(true); this.updateTitle(false); }
       else if (k === 'exploreBackground' || k === 'themeQuality' || k === 'customBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
       if (k === null || k === 'showControllerBattery') this.updateBattery();
@@ -449,7 +456,8 @@ export class HomeView {
         s = g.big / BIG;
       } else if (i > this.sel) x = g.anchor + g.big + g.selGap + (i - this.sel - 1) * (g.small + g.gap);
       else x = g.anchor - g.selGap - g.small - (this.sel - i - 1) * (g.small + g.gap);
-      el.style.transform = `translate3d(${x}rem,0,0) scale(${s})`;
+      const y = isXboxMode() ? g.big - (i === this.sel ? g.big : g.small) : 0;
+      el.style.transform = `translate3d(${x}rem,${y}rem,0) scale(${s})`;
       el.classList.toggle('sel', i === this.sel);
       el.classList.toggle('off', x < -g.small || x > 260);
       el.classList.toggle('before', i < this.sel);
@@ -479,7 +487,7 @@ export class HomeView {
           ? it.game.name
           : it.type === 'nowplaying'
             ? appName(sys.media && sys.media.app)
-            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', epicstore: 'Epic Games Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
+            : t({ library: isXboxMode() ? 'My Games and Apps' : 'Game Library', explore: 'Explore', store: 'Steam Store', epicstore: 'Epic Games Store', add: 'Add Games', 'media-empty': 'Media', 'apps-empty': 'Apps' }[it.type] || '');
     }
     if (animate) replayClass(this.titleEl, 'swap');
   }
@@ -614,6 +622,7 @@ export class HomeView {
     if (zone === 'actions' && index !== null) this.hub.actions.set(index);
     if (zone === 'cards' && index !== null) this.hub.cardNav.set(index);
     if (zone === 'widgets' && index !== null) this.hub.explore.set(index);
+    if (zone === 'xbox' && index !== null) this.xboxShortcut = index;
     if (changed && !fromMouse) sfx.move();
     this.restoreFocusVisual();
   }
@@ -632,11 +641,12 @@ export class HomeView {
     } else if (z === 'actions') this.hub.actions.refocus();
     else if (z === 'cards') this.hub.cardNav.refocus();
     else if (z === 'widgets' && this.hub.explore) this.hub.explore.refocus();
+    focusXboxShortcut(z === 'xbox' ? this.xboxShortcut || 0 : -1);
 
     this.syncHubDeep(z);
     this.el.classList.toggle('scrolled', z === 'cards');
     this.el.classList.toggle('explore-deep', z === 'widgets');
-    this.sona.setDeep(z === 'widgets' || z === 'cards');
+    this.sona.setDeep(z === 'widgets' || z === 'cards' || (isXboxMode() && z === 'actions'));
     this.syncTop();
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
@@ -856,6 +866,8 @@ export class HomeView {
         return this.handleCards(action);
       case 'widgets':
         return this.handleWidgets(action);
+      case 'xbox':
+        return this.handleXboxShortcuts(action);
     }
     return false;
   }
@@ -879,6 +891,7 @@ export class HomeView {
         break;
       case 'up':
         if (ex.move('up')) sfx.move();
+        else if (isXboxMode()) this.focusZone('xbox', this.xboxShortcut || 0);
         else this.focusZone('carousel');
         break;
       case 'back':
@@ -895,6 +908,54 @@ export class HomeView {
         return false;
     }
     return true;
+  }
+
+  /** Xbox Home's shortcut cards under the tiles. */
+  handleXboxShortcuts(action) {
+    switch (action) {
+      case 'left':
+      case 'right': {
+        const next = (this.xboxShortcut || 0) + (action === 'left' ? -1 : 1);
+        if (next < 0 || next >= XBOX_SHORTCUTS.length) sfx.bump();
+        else {
+          this.xboxShortcut = next;
+          sfx.move();
+          this.restoreFocusVisual();
+        }
+        break;
+      }
+      case 'up':
+      case 'back':
+        if (action === 'back') sfx.back();
+        this.focusZone('carousel');
+        break;
+      case 'down': {
+        const type = this.items[this.sel]?.type;
+        if (type === 'explore') this.focusZone('widgets');
+        else if (type === 'library' || type === 'store' || type === 'epicstore') sfx.bump();
+        else this.focusZone('actions', 0);
+        break;
+      }
+      case 'confirm':
+        this.activateXboxShortcut(XBOX_SHORTCUTS[this.xboxShortcut || 0]);
+        break;
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  activateXboxShortcut(id) {
+    sfx.select();
+    if (id === 'library') this.router.open('library', { tab: 'game' });
+    else if (id === 'store') this.router.open('store');
+    else if (id === 'news') {
+      const i = this.items.findIndex((it) => it.type === 'explore');
+      if (i >= 0) {
+        this.select(i, { sound: false });
+        this.focusZone('widgets');
+      } else this.router.open('store');
+    } else if (id === 'personalize') this.router.open('settings', { category: 'appearance' });
   }
 
   handleTop(action) {
@@ -919,6 +980,13 @@ export class HomeView {
         this.moveSel(1);
         break;
       case 'up': {
+        if (isXboxMode()) {
+          // Xbox: up lands on the top-centre icons (search first).
+          const target = this.searchBtn || this.topItems[0];
+          this.topNav.set(Math.max(0, this.topItems.indexOf(target)), { silent: true });
+          this.focusZone('top');
+          break;
+        }
         // Up lands on the current tab.
         const target = this.tabs.find((tab) => tab.dataset.tab === this.tab) || this.tabs[0];
         this.topNav.set(Math.max(0, this.topItems.indexOf(target)), { silent: true });
@@ -926,7 +994,8 @@ export class HomeView {
       }
         break;
       case 'down':
-        if (this.items[this.sel]?.type === 'explore') this.focusZone('widgets');
+        if (isXboxMode()) this.focusZone('xbox', this.xboxShortcut || 0);
+        else if (this.items[this.sel]?.type === 'explore') this.focusZone('widgets');
         else if (this.items[this.sel]?.type === 'library') this.enterLibrary('down');
         else if (this.items[this.sel]?.type === 'store') this.activateTile();
         else this.focusZone('actions', 0);
@@ -961,8 +1030,11 @@ export class HomeView {
         else sfx.bump();
         break;
       case 'up':
+        if (isXboxMode()) this.focusZone('xbox', this.xboxShortcut || 0);
+        else this.focusZone('carousel');
+        break;
       case 'back':
-        if (action === 'back') sfx.back();
+        sfx.back();
         this.focusZone('carousel');
         break;
       case 'down':
@@ -1044,6 +1116,7 @@ export class HomeView {
     this.syncTop();
     this.syncMediaWatch();
     if (!this.items.length) this.refresh(true);
+    this.layout(true);
     if (params.focusGame) this.focusGame(params.focusGame);
     this.previewSig = null;
     this.syncLibrary();

@@ -1,0 +1,480 @@
+/* Xbox Series X|S interface mode (V44). Every rule is scoped under
+   html[data-interface="xbox"], so PS5 mode is pixel-for-pixel untouched.
+   Same motor underneath: Home's carousel/hub, the quick menu (as the
+   Guide), Settings, Library and the Steam/Epic stores keep their logic,
+   focus zones and controller paths; this sheet only re-skins and
+   re-places them, plus the chrome in js/ui/xboxmode.js.
+   Palette from the research: brand green #107C10, lime #9BF00B, near
+   black surfaces, Segoe UI from Windows, white focus, slight rounding. */
+
+.xbox-chrome { display: none; }
+
+html[data-interface="xbox"] {
+  --xbox-green: #107c10;
+  --xbox-lime: #9bf00b;
+  --xbox-accent: #107c10;
+  --accent: 16 124 16;
+  --fill: 16 124 16;
+  --blue: #107c10;
+  --blue-2: #0b5c0b;
+  --green: #9bf00b;
+  --panel: rgba(24, 24, 24, 0.88);
+  --panel-solid: #1b1b1b;
+  --menu: #161616;
+  --menu-a: #242424;
+  --menu-b: #1b1b1b;
+  --menu-c: #101010;
+  --mat: 8 10 8;
+  --widget: #1d1d1d;
+  --ring: 0 0 0 0.3rem #fff, 0 0.8rem 2.8rem rgba(0, 0, 0, 0.55);
+  --ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --ease-out: cubic-bezier(0.16, 0.84, 0.3, 1);
+}
+html[data-interface="xbox"] body,
+html[data-interface="xbox"] button,
+html[data-interface="xbox"] input {
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+html[data-interface="xbox"] .fx.focused { box-shadow: var(--ring); }
+
+/* Dynamic background equivalents (Waves / Ribbons / Ripple): slow GPU
+   gradients over the hero art, paused with a game running (body.asleep)
+   and stilled by Reduce Motion. The PS5 golden particles / PS5 effect
+   stay in PS5 mode; here the green waves take their place. */
+html[data-interface="xbox"] #hero-bg::after {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  opacity: 0.5;
+  background:
+    radial-gradient(60% 34% at 18% 108%, rgba(16, 124, 16, 0.55), transparent 70%),
+    radial-gradient(46% 28% at 84% 112%, rgba(155, 240, 11, 0.28), transparent 70%),
+    radial-gradient(38% 22% at 55% 116%, rgba(5, 75, 22, 0.6), transparent 70%);
+  animation: xboxWaves 18s ease-in-out infinite alternate;
+}
+html[data-interface="xbox"][data-xbox-effect="ribbons"] #hero-bg::after {
+  background:
+    linear-gradient(112deg, transparent 42%, rgba(16, 124, 16, 0.4) 50%, transparent 58%),
+    linear-gradient(98deg, transparent 58%, rgba(155, 240, 11, 0.22) 66%, transparent 74%),
+    radial-gradient(60% 34% at 18% 108%, rgba(16, 124, 16, 0.5), transparent 70%);
+  animation-duration: 24s;
+}
+html[data-interface="xbox"][data-xbox-effect="ripple"] #hero-bg::after {
+  background:
+    radial-gradient(circle at 50% 118%, transparent 34%, rgba(155, 240, 11, 0.2) 36%, transparent 42%),
+    radial-gradient(circle at 50% 118%, transparent 52%, rgba(16, 124, 16, 0.34) 55%, transparent 62%),
+    radial-gradient(60% 34% at 18% 108%, rgba(16, 124, 16, 0.5), transparent 70%);
+  animation-duration: 14s;
+}
+html[data-interface="xbox"][data-xbox-effect="off"] #hero-bg::after { display: none; }
+@keyframes xboxWaves {
+  from { transform: translate3d(-2.5%, 1.2%, 0) scale(1.02); }
+  to { transform: translate3d(2.5%, -1.2%, 0) scale(1.06); }
+}
+html[data-interface="xbox"] body.asleep #hero-bg::after,
+html[data-interface="xbox"] body.reduce-motion #hero-bg::after { animation: none; }
+
+/* ------------------------------------------------------------------ */
+/* Home                                                                */
+/* ------------------------------------------------------------------ */
+
+/* Profile + local stats at the top left; the 360sona avatar host is
+   repositioned beside it below. */
+html[data-interface="xbox"] body:not(.booting):has(.home-view.active) .xbox-chrome {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+html[data-interface="xbox"] .xbox-profile {
+  position: absolute;
+  top: 3.4rem;
+  left: 6.4rem;
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.75);
+}
+html[data-interface="xbox"] .xbox-avatar-pic {
+  width: 5.2rem;
+  height: 5.2rem;
+  font-size: 2.6rem;
+  box-shadow: 0 0 0 0.2rem rgba(255, 255, 255, 0.85);
+}
+html[data-interface="xbox"] .xbox-profile-text { display: flex; flex-direction: column; line-height: 1.15; }
+html[data-interface="xbox"] .xbox-profile-name { font-size: 2.1rem; font-weight: 600; }
+html[data-interface="xbox"] .xbox-profile-stats { font-size: 1.5rem; color: rgba(255, 255, 255, 0.92); }
+
+/* The avatar stands beside the profile (top area), same animations,
+   scaled down from its big Home box; name/hint pills stay off here. */
+html[data-interface="xbox"] .home-view .sona-host {
+  right: auto;
+  left: 20rem;
+  top: -3rem;
+  transform: scale(0.32);
+  transform-origin: top left;
+  z-index: 4;
+}
+html[data-interface="xbox"] .home-view .sona-host .sona-name,
+html[data-interface="xbox"] .home-view .sona-host .sona-hint { display: none; }
+html[data-interface="xbox"] .home-view.explore-deep .sona-host,
+html[data-interface="xbox"] .home-view.hub-deep .sona-host,
+html[data-interface="xbox"] .home-view.scrolled .sona-host {
+  transform: scale(0.32) translateX(10rem);
+  opacity: 0;
+}
+
+/* Top bar: no Games/Apps/Media text tabs (LB/RB still switch them);
+   search/settings/profile become the top-centre icon row, clock right. */
+html[data-interface="xbox"] .home-view .topbar { padding: 0 6.4rem; height: 11rem; }
+html[data-interface="xbox"] .home-view .tb-tabs { display: none; }
+html[data-interface="xbox"] .home-view .tb-right {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 3.4rem;
+}
+html[data-interface="xbox"] .home-view .tb-icon { width: 4.6rem; height: 4.6rem; font-size: 2.7rem; border-radius: 0.6rem; }
+html[data-interface="xbox"] .home-view .tb-icon.focused {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  box-shadow: 0 0 0 0.25rem #fff;
+  transform: scale(1.08);
+}
+html[data-interface="xbox"] .home-view .tb-avatar { width: 3.8rem; height: 3.8rem; font-size: 3.8rem; }
+html[data-interface="xbox"] .home-view .tb-clock { display: none; }
+html[data-interface="xbox"] .xbox-clock {
+  position: absolute;
+  top: 3.8rem;
+  right: 6.4rem;
+  font-size: 2rem;
+  font-weight: 600;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.8);
+}
+html[data-interface="xbox"] .home-view .tb-battery { font-size: 1.8rem; }
+html[data-interface="xbox"] .home-banner { display: none; }
+
+/* Tile row along the bottom, filling the width (geometry in home.js:
+   big 30.8rem, small 16rem, gap 0.8rem, anchor 7.2rem). */
+html[data-interface="xbox"] .home-view .carousel {
+  top: auto;
+  bottom: 23rem;
+  height: 30.8rem;
+}
+html[data-interface="xbox"] .home-view .tile { top: 0; }
+html[data-interface="xbox"] .home-view .tile-inner {
+  border-radius: 0.5rem;
+  background: #1b1b1b;
+  box-shadow: 0 0.6rem 2.2rem rgba(0, 0, 0, 0.55);
+}
+html[data-interface="xbox"] .home-view .tile.sel .tile-inner { box-shadow: 0 0 0 0.3rem #fff, 0 1rem 3.4rem rgba(0, 0, 0, 0.65); }
+html[data-interface="xbox"] .home-view .tile.focused .tile-inner { box-shadow: 0 0 0 0.34rem #fff, 0 1rem 3.4rem rgba(0, 0, 0, 0.65); }
+/* The focused game's name inside its big tile, as on the Xbox Home. */
+html[data-interface="xbox"] .home-view .tile-title {
+  left: 8.8rem;
+  top: auto;
+  bottom: 24.2rem;
+  right: auto;
+  max-width: 27.6rem;
+  font-size: 1.9rem;
+  font-weight: 600;
+  z-index: 3;
+  pointer-events: none;
+}
+html[data-interface="xbox"] .home-view .tile-title .badge { display: none; }
+html[data-interface="xbox"] .home-view .tile-title .tt-name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-shadow: 0 0.2rem 0.6rem rgba(0, 0, 0, 0.95);
+}
+/* Hub text/actions wait below the fold: Down reaches the shortcuts
+   first, then the game's actions/cards as before, without the PS5
+   page-rise. */
+html[data-interface="xbox"] .home-view .home-scroller { transition: transform 0.25s var(--ease-out); }
+html[data-interface="xbox"] .home-view.hub-deep .home-scroller { transform: none; }
+html[data-interface="xbox"] .home-view.scrolled .home-scroller { transform: translateY(-58rem); }
+html[data-interface="xbox"] .home-view .hub-main { top: 30rem; left: 7.2rem; }
+html[data-interface="xbox"] .home-view:not(.hub-deep) .hub-main { opacity: 0; pointer-events: none; }
+html[data-interface="xbox"] .home-view:not(.explore-deep) .explore { opacity: 0; pointer-events: none; }
+html[data-interface="xbox"] .home-view:not(.hub-deep) .hub-logo-wrap,
+html[data-interface="xbox"] .home-view:not(.hub-deep) .hub-desc,
+html[data-interface="xbox"] .home-view:not(.hub-deep) .hub-stats { opacity: 0; pointer-events: none; }
+html[data-interface="xbox"] .hub-btn { border-radius: 0.5rem; background: rgba(24, 24, 24, 0.82); }
+html[data-interface="xbox"] .hub-btn.primary { background: var(--xbox-accent); }
+html[data-interface="xbox"] .hub-btn.focused { background: #fff; color: #111; }
+html[data-interface="xbox"] .hub-card { border-radius: 0.6rem; background: rgba(24, 24, 24, 0.88); }
+
+/* Shortcut cards under the tiles, filling the same width. */
+html[data-interface="xbox"] .xbox-shortcuts {
+  position: absolute;
+  left: 7.2rem;
+  right: 5.8rem;
+  bottom: 5.8rem;
+  display: flex;
+  gap: 0.8rem;
+  pointer-events: auto;
+}
+html[data-interface="xbox"] .xbox-shortcut {
+  position: relative;
+  flex: none;
+  width: 30.8rem;
+  height: 16.4rem;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  text-align: left;
+  color: #fff;
+  background: rgba(24, 24, 24, 0.72);
+  box-shadow: 0 0.6rem 2.2rem rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(0.6rem);
+  transition: box-shadow 0.18s, transform 0.18s var(--ease-out);
+}
+html[data-interface="xbox"] .xbox-shortcut.wide { flex: 1; width: auto; }
+html[data-interface="xbox"] .xbox-shortcut.green {
+  background: linear-gradient(135deg, rgba(16, 124, 16, 0.92), rgba(9, 74, 9, 0.92));
+}
+html[data-interface="xbox"] .xbox-shortcut.focused { box-shadow: 0 0 0 0.3rem #fff, 0 1rem 3rem rgba(0, 0, 0, 0.6); transform: scale(1.015); }
+html[data-interface="xbox"] .xbox-shortcut .xs-sub {
+  position: absolute; left: 1.8rem; top: 1.6rem;
+  font-size: 1.4rem; color: rgba(255, 255, 255, 0.85);
+}
+html[data-interface="xbox"] .xbox-shortcut .xs-icon { position: absolute; left: 1.8rem; bottom: 4.4rem; font-size: 3rem; display: grid; place-items: center; }
+html[data-interface="xbox"] .xbox-shortcut .xs-icon svg { width: 3rem; height: 3rem; }
+html[data-interface="xbox"] .xbox-shortcut .xs-label {
+  position: absolute; left: 1.8rem; bottom: 1.4rem;
+  font-size: 1.7rem; font-weight: 600;
+  text-shadow: 0 0.2rem 0.6rem rgba(0, 0, 0, 0.9);
+}
+html[data-interface="xbox"] .xbox-search-hint {
+  position: absolute; right: 6.4rem; bottom: 2.6rem;
+  display: flex; align-items: center; gap: 0.8rem;
+  font-size: 1.6rem; font-weight: 600;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.85);
+}
+html[data-interface="xbox"] .xbox-y {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2.4rem; height: 2.4rem; border: 0.18rem solid #fff; border-radius: 50%;
+  font-size: 1.3rem;
+}
+/* Deep zones (cards/widgets) hide the Home chrome, as the Xbox Home
+   scrolls its rows away. */
+html[data-interface="xbox"] body:has(.home-view.scrolled) .xbox-shortcuts,
+html[data-interface="xbox"] body:has(.home-view.explore-deep) .xbox-shortcuts,
+html[data-interface="xbox"] body:has(.home-view.hub-deep) .xbox-shortcuts { opacity: 0; pointer-events: none; }
+
+/* ------------------------------------------------------------------ */
+/* Guide (the quick menu as the Xbox Guide)                            */
+/* ------------------------------------------------------------------ */
+html[data-interface="xbox"] .qm-shade { background: rgba(0, 0, 0, 0.42); }
+html[data-interface="xbox"] .qm-art { display: none; }
+html[data-interface="xbox"] .qm::before {
+  z-index: 1;
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 64rem;
+  background: rgba(22, 22, 22, 0.94);
+  box-shadow: 1.2rem 0 4rem rgba(0, 0, 0, 0.55);
+  transform: translateX(-100%);
+  transition: transform 0.24s var(--ease-out);
+}
+html[data-interface="xbox"] .qm.open::before { transform: none; }
+html[data-interface="xbox"] .qm.closing::before { transform: translateX(-100%); }
+html[data-interface="xbox"] .qm-top { top: 3.2rem; right: 6.4rem; left: auto; z-index: 2; }
+html[data-interface="xbox"] .qm-cards, html[data-interface="xbox"] .qm-bar, html[data-interface="xbox"] .qm-panel-host, html[data-interface="xbox"] .qm-hints { z-index: 2; }
+html[data-interface="xbox"] .qm-clock { font-size: 2rem; font-weight: 600; }
+/* Icon tabs across the top of the panel (LB/RB switch them). */
+html[data-interface="xbox"] .qm-bar {
+  left: 0; right: auto; top: 7.6rem; bottom: auto;
+  width: 64rem; height: 7rem;
+  overflow: hidden;
+  background: none;
+  transform: translateX(-100%);
+  transition: transform 0.24s var(--ease-out);
+}
+html[data-interface="xbox"] .qm.open .qm-bar { transform: none; }
+html[data-interface="xbox"] .qm.closing .qm-bar { transform: translateX(-100%); }
+html[data-interface="xbox"] .qm-bar-row {
+  bottom: auto; top: 0; left: 4rem;
+  gap: 1.2rem;
+  transition: transform 0.24s var(--ease-out);
+}
+html[data-interface="xbox"] .qm-btn { width: 5.2rem; height: 5.2rem; border-radius: 0.5rem; font-size: 2.6rem; }
+html[data-interface="xbox"] .qm-btn.focused { background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.25rem #fff; transform: none; }
+html[data-interface="xbox"] .qm-btn.active { background: var(--xbox-accent); color: #fff; }
+html[data-interface="xbox"] .qm-label { bottom: auto; top: calc(100% + 0.8rem); font-size: 1.7rem; }
+/* Recents as a vertical list inside the panel. */
+html[data-interface="xbox"] .qm-cards {
+  left: 4rem;
+  bottom: auto;
+  top: 19.5rem;
+  width: 56rem;
+  max-height: 82rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.8rem;
+  translate: none;
+  overflow: hidden;
+}
+html[data-interface="xbox"] .qm-card,
+html[data-interface="xbox"] .qm-cards.active .qm-card.focused {
+  width: 56rem;
+  height: 11rem;
+  flex-direction: row;
+  align-items: center;
+  border-radius: 0.5rem;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1rem;
+  gap: 1.6rem;
+}
+html[data-interface="xbox"] .qm-card.focused { background: rgba(255, 255, 255, 0.14); box-shadow: 0 0 0 0.25rem #fff; }
+html[data-interface="xbox"] .qm-card .qc-img,
+html[data-interface="xbox"] .qm-cards.active .qm-card.focused .qc-img {
+  width: 9rem; height: 9rem; flex: none; border-radius: 0.4rem; font-size: 3.4rem;
+}
+html[data-interface="xbox"] .qc-text { margin: 0; padding: 0; min-width: 0; }
+html[data-interface="xbox"] .qc-title { font-size: 2.1rem; font-weight: 600; }
+html[data-interface="xbox"] .qc-cap { font-size: 1.7rem; }
+html[data-interface="xbox"] .qm-panel {
+  left: 4rem;
+  bottom: auto;
+  top: 17rem;
+  width: 56rem;
+  max-height: 86rem;
+  border-radius: 0.6rem;
+  background: rgba(28, 28, 28, 0.97);
+  animation: xboxGuideIn 0.24s var(--ease-out) backwards;
+}
+html[data-interface="xbox"] .qm-panel.wide { width: 56rem; }
+@keyframes xboxGuideIn { from { opacity: 0; transform: translateX(-3rem); } to { opacity: 1; transform: none; } }
+html[data-interface="xbox"] .qp-row { border-radius: 0.5rem; min-height: 6.8rem; }
+html[data-interface="xbox"] .qp-row.focused { background: rgba(255, 255, 255, 0.14); box-shadow: 0 0 0 0.22rem #fff; }
+html[data-interface="xbox"] .qm-hints { right: auto; left: 4rem; bottom: 3rem; font-size: 1.6rem; }
+html[data-interface="xbox"] .qm-custom-msg { left: 4rem; right: auto; width: 56rem; }
+
+/* ------------------------------------------------------------------ */
+/* Settings: categories left, options right, green switches            */
+/* ------------------------------------------------------------------ */
+html[data-interface="xbox"] .settings-view { background: #141414; }
+html[data-interface="xbox"] .settings-view .set-bg { opacity: 0.25; }
+html[data-interface="xbox"] .set-root-title,
+html[data-interface="xbox"] .set-title { left: 6.4rem; top: 4.6rem; font-size: 3.4rem; font-weight: 600; }
+html[data-interface="xbox"] .set-root-wrap {
+  left: 6.4rem; top: 13rem; bottom: 6rem; width: 44rem;
+}
+html[data-interface="xbox"] .set-root-item { height: 7.6rem; border-radius: 0.5rem; padding: 0 2rem; }
+html[data-interface="xbox"] .set-root-item.focused { background: rgba(255, 255, 255, 0.14); box-shadow: 0 0 0 0.25rem #fff; }
+html[data-interface="xbox"] .sri-label { font-size: 2.3rem; }
+html[data-interface="xbox"] .sri-icon { font-size: 2.8rem; margin-right: 2rem; }
+html[data-interface="xbox"] .set-scrollbar { left: 51.4rem; top: 13.6rem; }
+/* In a category the category list stays on the left (Xbox style) and
+   the sections become a chip row over the options. */
+html[data-interface="xbox"] .settings-view.in-page .set-root { opacity: 1; pointer-events: none; }
+html[data-interface="xbox"] .settings-view.in-page .set-root-title { opacity: 0; }
+html[data-interface="xbox"] .set-nav {
+  left: 56rem; right: 6.4rem; top: 11.4rem; bottom: auto; width: auto;
+  flex-direction: row; gap: 0.8rem; overflow: hidden;
+}
+html[data-interface="xbox"] .set-nav-item {
+  flex: 0 1 auto; min-height: 5.2rem; padding: 0 2rem;
+  font-size: 2rem; border-radius: 0.5rem; background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+html[data-interface="xbox"] .set-nav-item.active { background: var(--xbox-accent); color: #fff; }
+html[data-interface="xbox"] .set-nav-item.focused { box-shadow: 0 0 0 0.25rem #fff; }
+html[data-interface="xbox"] .set-list-wrap { left: 56rem; right: 6.4rem; top: 18.4rem; bottom: 6rem; }
+html[data-interface="xbox"] .set-title { left: 56rem; }
+html[data-interface="xbox"] .switch { border-radius: 999px; }
+html[data-interface="xbox"] .switch.on { background: var(--xbox-accent); }
+
+/* ------------------------------------------------------------------ */
+/* My Games and Apps (library)                                         */
+/* ------------------------------------------------------------------ */
+html[data-interface="xbox"] .lib-view {
+  background: linear-gradient(180deg, #141714, #0c0e0c);
+}
+html[data-interface="xbox"] .lib-header { top: 4.6rem; left: 6.4rem; }
+html[data-interface="xbox"] .lib-badge { width: 5.6rem; height: 5.6rem; border-radius: 0.5rem; background: var(--xbox-accent); }
+html[data-interface="xbox"] .lib-title { font-size: 3.2rem; font-weight: 600; }
+html[data-interface="xbox"] .lib-tabs {
+  top: 14rem; left: 6.4rem; width: 36rem;
+  flex-direction: column; gap: 0.6rem;
+}
+html[data-interface="xbox"] .lib-tab {
+  height: 6.8rem; margin: 0; padding: 0 2rem;
+  font-size: 2.3rem; font-weight: 400; border-radius: 0.5rem;
+  justify-content: flex-start;
+}
+html[data-interface="xbox"] .lib-tab { color: rgba(255,255,255,0.78); }
+html[data-interface="xbox"] .lib-tab.active { background: rgba(255, 255, 255, 0.12); color: #fff; }
+html[data-interface="xbox"] .lib-tab.focused { background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.25rem #fff; }
+html[data-interface="xbox"] .lib-filter { top: auto; bottom: 6rem; left: 6.4rem; border-radius: 0.5rem; }
+html[data-interface="xbox"] .lib-grid-wrap { left: 46rem; top: 13rem; }
+html[data-interface="xbox"] .lib-grid {
+  grid-template-columns: repeat(5, 26.4rem);
+  gap: 0.9rem;
+  padding: 2rem 6.4rem 12rem 0;
+}
+html[data-interface="xbox"] .lib-tile { width: 26.4rem; height: 26.4rem; border-radius: 0.5rem; }
+html[data-interface="xbox"] .lib-tile.focused { box-shadow: 0 0 0 0.3rem #fff; }
+
+/* ------------------------------------------------------------------ */
+/* Stores (Steam/Epic content, Xbox store skin)                        */
+/* ------------------------------------------------------------------ */
+html[data-interface="xbox"] .store-view::before,
+html[data-interface="xbox"] .storeapp-view::before {
+  background:
+    linear-gradient(90deg, rgba(8, 10, 8, 0.88) 0%, rgba(8, 10, 8, 0.45) 42%, rgba(0, 0, 0, 0) 72%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, rgba(0, 0, 0, 0) 24%, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.85) 100%);
+}
+html[data-interface="xbox"] .st-header { top: 4.6rem; left: 6.4rem; }
+html[data-interface="xbox"] .st-tabs {
+  top: 14rem; left: 6.4rem; width: 36rem;
+  flex-direction: column; gap: 0.6rem;
+}
+html[data-interface="xbox"] .st-search { display: none; }
+html[data-interface="xbox"] .st-body { left: 46rem; }
+html[data-interface="xbox"] .st-strands { padding-top: 16rem; }
+html[data-interface="xbox"] .st-label { margin-left: 0; font-size: 2.6rem; font-weight: 600; }
+html[data-interface="xbox"] .st-track { padding-left: 0; gap: 1rem; }
+html[data-interface="xbox"] .st-tile { border-radius: 0.5rem; }
+html[data-interface="xbox"] .st-tile.focused { box-shadow: 0 0 0 0.3rem #fff; }
+html[data-interface="xbox"] .hub-btn.primary { background: var(--xbox-accent); }
+
+/* ------------------------------------------------------------------ */
+/* Boot: black, green glow, drawn sphere mark, no golden particles     */
+/* ------------------------------------------------------------------ */
+html[data-interface="xbox"] .boot-stage { background: #000; }
+html[data-interface="xbox"] .bs-base {
+  background:
+    radial-gradient(ellipse 52% 30% at 50% 112%, rgba(155, 240, 11, 0.5), rgba(16, 124, 16, 0.28) 46%, transparent 72%),
+    linear-gradient(180deg, #000 0%, #020402 62%, #04140a 100%);
+}
+html[data-interface="xbox"] .bs-beam,
+html[data-interface="xbox"] .bs-shafts,
+html[data-interface="xbox"] .bs-source,
+html[data-interface="xbox"] .bs-floor { display: none; }
+html[data-interface="xbox"] .cb-gold {
+  background: radial-gradient(ellipse 56% 34% at 50% 112%, rgba(155, 240, 11, 0.55), rgba(16, 124, 16, 0.3) 48%, transparent 74%);
+}
+html[data-interface="xbox"] .cb-beams { opacity: 0.35; filter: hue-rotate(52deg) saturate(1.4); }
+html[data-interface="xbox"] .cb-sparks span { background: #b8ff7a; box-shadow: 0 0 1.2rem rgba(155, 240, 11, 0.8); }
+html[data-interface="xbox"] .cb-float { display: none; }
+html[data-interface="xbox"] .cb-logo,
+html[data-interface="xbox"] .cb-disc-logo { color: #eaffea; filter: drop-shadow(0 0 2.4rem rgba(155, 240, 11, 0.55)); }
+html[data-interface="xbox"] .welcome .sona-host { right: -15rem; top: 6rem; transform: none; }
+html[data-interface="xbox"] .ws-title { font-weight: 600; text-shadow: 0 0 3rem rgba(155, 240, 11, 0.35); }
+
+/* Dialogs, toasts, on-screen keyboard: square Xbox surfaces. */
+html[data-interface="xbox"] .dialog,
+html[data-interface="xbox"] .options-menu,
+html[data-interface="xbox"] .toast { border-radius: 0.6rem; background: rgba(24, 24, 24, 0.96); }
+html[data-interface="xbox"] .toast { border-left: 0.5rem solid var(--xbox-accent); }
+
+html[data-interface="xbox"] .bs-particles { display: none; }
+html[data-interface="xbox"] .cb-disc { color: #eaffea; box-shadow: 0 0 3rem rgba(155, 240, 11, 0.55), inset 0 0 0 0.2rem rgba(155, 240, 11, 0.7); }
+
+html[data-interface="xbox"] .qm-panel.apptray:not(.gamebase) { width: 56rem; }

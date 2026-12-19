@@ -113,6 +113,9 @@ const DEFAULT_SETTINGS = {
   // System › Appearance: ps5, or a PS5 30th Anniversary design: ps1 | ps2 | ps3 | ps4
   // (the background light, the colours, and the art made by scripts/ps5-themes.js)
   appearance: 'ps5',
+  interfaceMode: 'ps5', // 'ps5' | 'xbox' — the whole interface skin (V44)
+  xboxEffect: 'waves', // Xbox background effect: waves | ribbons | ripple | off
+  xboxAccent: '#107c10', // Xbox accent colour
   // With a design: also colour the focus ring, its glint and the menus (the
   // PS5 keeps those as in its own design), and show its band across Home.
   designFocus: false,

@@ -1189,7 +1189,7 @@ test('V43: varied animations, stable size, news batches, big shop icons', async 
   assert.match(steamRs, /refresh_lang\(l\)/);
   const steamJs = await read('main/steamstore.js');
   assert.match(steamJs, /i \+= 4/);
-  assert.match(steamJs, /l = refreshLang\(l\);\n  const top = await query/);
+  assert.match(steamJs, /l = refreshLang\(l\);\r?\n  const top = await query/);
   const explore = await read('renderer/js/ui/explore.js');
   assert.match(explore, /force \? `\$\{lang\}!refresh` : lang/);
   // Editor: live figure shows the clothes at once; icons are big.
@@ -1695,4 +1695,72 @@ test('V41: avatar reacts on quiet screens only, editor search/spin, stores retry
   assert.doesNotMatch(releaseNotes('2.41.0'), /Ele reage ao jogo|revólver no Red Dead/);
   assert.match(releaseNotes('2.41.0'), /embaixadinha com uma bola/);
   assert.doesNotMatch(releaseNotes('2.41.0'), /He Reacts|Settings in the Right/);
+});
+
+test('V44: Xbox interface mode is a scoped skin, PS5 untouched', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Every Xbox CSS rule is scoped: PS5 mode (attribute absent) matches none.
+  const css = await read('../renderer/css/xbox.css');
+  // \r stripped: the Windows runner checks out CRLF (the V43 build died on this).
+  const unscoped = css.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => /^[.#a-z]/.test(l) && l.includes('{') && !l.startsWith('html[data-interface="xbox"]') && !l.startsWith('@keyframes'));
+  assert.deepEqual(unscoped, ['.xbox-chrome { display: none; }']);
+  // Linked in both documents, or the in-game Guide stays PS5.
+  assert.match(await read('../renderer/index.html'), /css\/xbox\.css/);
+  assert.match(await read('../renderer/overlay.html'), /css\/xbox\.css/);
+  // Applied from applyAppearance (both documents), PS5 = attribute absent.
+  const appearance = await read('../renderer/js/appearance.js');
+  assert.match(appearance, /applyInterfaceMode\(\)/);
+  const mode = await read('../renderer/js/ui/xboxmode.js');
+  assert.match(mode, /delete root\.dataset\.interface/);
+  assert.match(mode, /XBOX_SHORTCUTS = \['library', 'store', 'news', 'personalize'\]/);
+  // Setting + defaults + each mode keeps its own effect/accent.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /key: 'interfaceMode'/);
+  assert.match(schema, /key: 'xboxEffect'/);
+  assert.match(schema, /key: 'xboxAccent'/);
+  assert.match(await read('../main/main.js'), /interfaceMode: 'ps5'/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.interfaceMode, 'ps5');
+  assert.equal(defaults.xboxEffect, 'waves');
+  // Home geometry + shortcut zone; Guide LB/RB tabs; library title.
+  const home = await read('../renderer/js/views/home.js');
+  assert.match(home, /big: 30\.8, small: 16/);
+  assert.match(home, /handleXboxShortcuts/);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /isXboxMode\(\) && !this\.customizing/);
+  assert.match(await read('../renderer/js/views/library.js'), /My Games and Apps/);
+  // PS5 effects/sounds/chime stay in PS5 mode.
+  assert.match(await read('../renderer/js/ui/themefx.js'), /interfaceMode === 'xbox'\) return 'off'/);
+  const sound = await read('../renderer/js/sound.js');
+  assert.match(sound, /xboxSounds = s\.interfaceMode === 'xbox'/);
+  assert.match(sound, /if \(xboxSounds\) \{ setTimeout\(\(\) => this\.boot\(\)/);
+  // Portuguese strings exist for the new surfaces.
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['My Games and Apps'], 'Meus jogos e apps');
+  assert.equal(pt['Personalize Home'], 'Personalizar a Home');
+  assert.equal(pt['Xbox Background Effect'], 'Efeito de fundo do Xbox');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.44.0'), /Novidades da V44/);
+  assert.match(releaseNotes('2.44.0'), /Modo Xbox/);
+  // V43 never published, so its fixes and notes ride in V44.
+  assert.match(releaseNotes('2.44.0'), /Notícias dos jogos carregam de novo/);
+  assert.match(releaseNotes('2.44.0'), /Roupa aparece na hora, maior na loja/);
+});
+
+test('V44: close an app from Running Apps, with confirmation, both modes', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /apps\.flatMap/);
+  assert.match(quick, /label: t\('Close \{name\}', \{ name: a\.name \}\)/);
+  assert.match(quick, /async closeApp\(a\)/);
+  assert.match(quick, /confirmLabel: 'Close App'/);
+  assert.match(quick, /panelIs\('apptray'\) && row && row\.type === 'app'/);
+  // Backend routes Apps-tab entries to a plain app close in both builds.
+  assert.match(await read('../src-tauri/src/games.rs'), /if l\.monitor\.is_app\(id\) \{\s*return monitor::close/);
+  assert.match(await read('../main/main.js'), /if \(monitor\.isApp\(id\)\) return monitor\.close\(id\)/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Close App'], 'Fechar aplicativo');
+  assert.equal(pt['Close {name}'], 'Fechar {name}');
 });

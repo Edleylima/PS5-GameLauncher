@@ -13,6 +13,7 @@ import { openChat } from '../ui/chat.js';
 import { launchGame, continueGame, openApp, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
+import { isXboxMode } from '../ui/xboxmode.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
 import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } from '../ui/quickorder.js';
@@ -1035,6 +1036,11 @@ export class QuickMenu {
       this.scrollToRow(this.panel.nav.current);
     }
     this.barNav.els.forEach((el, i) => el.classList.toggle('active', !!this.panel && i === this.panel.index));
+    // Xbox Guide: the tab row slides so the focused tab stays in the panel.
+    if (isXboxMode() && this.barRow) {
+      const x = Math.max(0, this.barNav.index * 6.4 - 38.4);
+      this.barRow.style.transform = `translateX(${-x}rem)`;
+    } else if (this.barRow) this.barRow.style.transform = '';
     if (this.panel) this.panel.nav.els.forEach((el) => this.renderRow(el));
   }
 
@@ -2174,6 +2180,28 @@ export class QuickMenu {
     this.router.home();
   }
 
+  /** Close one running app from the tray, after asking. The backend's
+   *  game:close already routes Apps-tab entries to a plain app close
+   *  (never the game machinery); the tray list rebuilds from the
+   *  running-apps event, and closes itself when the last app goes. */
+  async closeApp(a) {
+    if (!a) return;
+    const ok = await confirmDialog({
+      title: t('Close {name}?', { name: a.name }),
+      message: t('{name} will close. Anything it was doing in the background stops.', { name: a.name }),
+      confirmLabel: 'Close App',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.closeGame(a.id);
+      pushNotification({ title: t('{name} closed', { name: a.name }), icon: 'close', kind: 'system' });
+    } catch {
+      sfx.error();
+      pushNotification({ error: true, title: t('Couldn’t close {name}', { name: a.name }), icon: 'info', kind: 'system' });
+    }
+  }
+
   bluetoothPanel() {
     const bt = sys.bt;
     if (!bt) {
@@ -2456,22 +2484,31 @@ export class QuickMenu {
   /**
    * The running-apps tray, above its chevron like the Windows one: every app
    * running in the background, oldest first. Picking one closes the menu and
-   * brings the app forward (openApp); Back closes only the tray. Apps are
-   * never closed, paused or suspended from here.
+   * brings the app forward (openApp); the row under it (or Options on it)
+   * closes that app, after asking. Nothing here closes an app on its own:
+   * only Edley's explicit choice does, in PS5 mode and Xbox Guide alike.
    */
   appTrayPanel() {
     const apps = runningAppEntries(state.games, state.runningApps, state.runningAppsSince);
     return {
       title: 'Running Apps',
       panelClass: 'apptray',
-      rows: apps.map((a) => ({
-        type: 'app',
-        app: a,
-        run: () => {
-          this.close();
-          openApp(a);
+      rows: apps.flatMap((a) => [
+        {
+          type: 'app',
+          app: a,
+          run: () => {
+            this.close();
+            openApp(a);
+          },
         },
-      })),
+        {
+          icon: 'close',
+          label: t('Close {name}', { name: a.name }),
+          danger: true,
+          run: () => this.closeApp(a),
+        },
+      ]),
     };
   }
 
@@ -2519,6 +2556,39 @@ export class QuickMenu {
   /* ---------------------------------------------------------------- */
 
   handle(action) {
+    // Xbox Guide: LB/RB switch the icon tabs across the top (opening
+    // their panels), recents are a vertical list (up/down), and the
+    // freeze/close machinery underneath is exactly the quick menu's.
+    if (isXboxMode() && !this.customizing && !this.adjusting && (action === 'l1' || action === 'r1')) {
+      const d = action === 'l1' ? -1 : 1;
+      const next = this.barNav.index + d;
+      if (next < 0 || next >= this.items.length) sfx.bump();
+      else {
+        this.barNav.set(next);
+        if (this.items[next].panel) this.openPanel(next);
+        else {
+          if (this.panel) this.closePanelQuiet();
+          this.zone = 'bar';
+          sfx.move();
+          this.applyFocus();
+        }
+      }
+      return true;
+    }
+    if (isXboxMode() && this.zone === 'cards' && !this.customizing) {
+      if (action === 'up' || action === 'down') {
+        this.cardMouse = false;
+        if (this.cardNav.move(action === 'up' ? -1 : 1)) sfx.move();
+        else sfx.bump();
+        this.layoutCards();
+        return true;
+      }
+      if (action === 'right') { this.focus('bar', this.barNav.index); return true; }
+    }
+    if (isXboxMode() && this.zone === 'bar' && action === 'down' && !this.panel && this.cards.length) {
+      this.focus('cards', this.cardNav.index < 0 ? 0 : this.cardNav.index);
+      return true;
+    }
     if (this.customizing) {
       if (action === 'left' || action === 'right') {
         if (this.barNav.move(action === 'left' ? -1 : 1)) sfx.move();
@@ -2537,7 +2607,9 @@ export class QuickMenu {
       } else if (action === 'up' || action === 'down' || action === 'options') this.endAdjust(true);
     }
     if (action === 'options') {
-      if (this.panel && this.panel.player && this.zone === 'panel') this.openMusicOptions();
+      const row = this.zone === 'panel' && this.panel && this.panel.nav.current && this.panel.nav.current._row;
+      if (this.panelIs('apptray') && row && row.type === 'app') this.closeApp(row.app);
+      else if (this.panel && this.panel.player && this.zone === 'panel') this.openMusicOptions();
       else this.enterCustomize();
       return true;
     }
