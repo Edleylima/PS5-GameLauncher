@@ -33,6 +33,7 @@ import { loadFriends } from './steamfriends.js';
 import { initDualsense } from './dualsense.js';
 import { setLanguage, t, language } from './i18n.js';
 import { initXboxChrome } from './ui/xboxmode.js';
+import { openSocial } from './ui/social.js';
 
 const viewsRoot = $('#views');
 
@@ -368,6 +369,7 @@ async function main() {
     library: () => router.open('library', { tab: 'game' }),
     store: () => router.open('store'),
     news: () => { router.home(); home.activateXboxShortcut('news'); },
+    social: () => openSocial({ openSettings: (section) => router.open('settings', { category: 'users', section }) }),
     personalize: () => router.open('settings', { category: 'appearance' }),
   });
   router.register(home);

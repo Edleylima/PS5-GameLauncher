@@ -1784,6 +1784,42 @@ export function buildSchema(router) {
             { type: 'note', label: `${SONA_CREDIT} — https://360sona.com` },
           ],
         },
+        {
+          label: 'Social',
+          items: () => [
+            {
+              type: 'choice',
+              key: 'socialStartTab',
+              label: 'Friends and Messages Opens On',
+              desc: 'The Friends and Messages screen shows Discord Web and Steam Chat on the web, inside the launcher. Sign in once in each and the session stays saved on this PC; leaving the screen closes the page for good, so no Steam or Discord app stays open behind and nothing runs in the background. While the screen is open the page weighs like a browser tab; with a game running it does not exist at all.',
+              options: [
+                { value: 'discord', label: 'Discord' },
+                { value: 'steam', label: 'Steam' },
+              ],
+            },
+            {
+              type: 'action',
+              icon: 'close',
+              label: 'Sign Out of Discord Web',
+              run: async () => {
+                if (!(await confirmDialog({ title: 'Sign out of Discord Web?', message: 'The saved Discord session on this PC is erased. Next time Friends and Messages asks you to sign in again.', confirmLabel: 'Sign Out', danger: true }))) return;
+                const { clearSocialSession } = await import('../ui/social.js');
+                pushNotification({ title: (await clearSocialSession('discord')) ? 'Signed out of Discord Web' : 'Couldn’t sign out of Discord Web' });
+              },
+            },
+            {
+              type: 'action',
+              icon: 'close',
+              label: 'Sign Out of Steam Web',
+              run: async () => {
+                if (!(await confirmDialog({ title: 'Sign out of Steam Web?', message: 'The saved Steam session on this PC is erased. Next time Friends and Messages asks you to sign in again.', confirmLabel: 'Sign Out', danger: true }))) return;
+                const { clearSocialSession } = await import('../ui/social.js');
+                pushNotification({ title: (await clearSocialSession('steam')) ? 'Signed out of Steam Web' : 'Couldn’t sign out of Steam Web' });
+              },
+            },
+            { type: 'note', label: 'In the screen: the right stick moves the pointer, cross clicks, a text field gets the keyboard, square sends the message, and L1/R1 switch between Steam and Discord.' },
+          ],
+        },
         { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },
         { label: 'Steam Friends', items: steamFriendsItems, onEnter: () => loadFriends() },
         { label: 'Achievements', items: achievementItems, onEnter: () => loadRa() },

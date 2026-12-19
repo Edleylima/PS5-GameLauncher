@@ -141,6 +141,11 @@ export function discordVoiceChannels(guildId) {
   return api.discordVoiceChannels(guildId);
 }
 
+/** A server's text (and announcement) channels, in the server's order. */
+export function discordTextChannels(guildId) {
+  return api.discordTextChannels(guildId);
+}
+
 /** Direct (and group) chats the launcher knows of, with who is in each one's call. */
 export function discordDirectChats() {
   return api.discordDirectChats();

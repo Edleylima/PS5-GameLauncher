@@ -60,6 +60,7 @@
   "font": "sst",
   "appearance": "ps5",
   "interfaceMode": "ps5",
+  "socialStartTab": "discord",
   "xboxEffect": "waves",
   "xboxAccent": "#107c10",
   "designFocus": false,

@@ -691,6 +691,29 @@ class DiscordBridge {
     return out.sort((a, b) => a.position - b.position);
   }
 
+  /** A server's text (and announcement) channels, in the server's order. */
+  async textChannels(guildId) {
+    const id = String(guildId || '');
+    if (!/^\d+$/.test(id)) throw new Error('Unknown server');
+    const res = await this.request('GET_CHANNELS', { guild_id: id });
+    const list = ((res && res.channels) || []).filter((c) => c.type === 0 || c.type === 5);
+    const out = [];
+    for (const c of list) {
+      let ch = null;
+      try {
+        ch = await this.request('GET_CHANNEL', { channel_id: c.id }, { timeout: 5000 });
+      } catch {}
+      out.push({
+        id: c.id,
+        name: c.name || (ch && ch.name) || 'Channel',
+        topic: (ch && ch.topic) || '',
+        announcement: c.type === 5,
+        position: ch && ch.position != null ? ch.position : out.length,
+      });
+    }
+    return out.sort((a, b) => a.position - b.position);
+  }
+
   /**
    * The servers, with who is in voice on each (the avatars on their rows).
    * Looked up a few servers at a time and kept for 20 seconds.

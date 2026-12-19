@@ -195,6 +195,7 @@
     discordCmd: 'discord:cmd',
     discordGuilds: 'discord:guilds',
     discordVoiceChannels: 'discord:voiceChannels',
+    discordTextChannels: 'discord:textChannels',
     discordDirectChats: 'discord:directChats',
     discordOpenChat: 'discord:openChat',
     discordCloseChat: 'discord:closeChat',
@@ -493,6 +494,8 @@
       if (ev.type === 'mouseMove') el._cursorAt = [ev.x, ev.y];
     };
     el.insertText = (text) => webCall('insertText', { id, text });
+    // Erase this page's profile (signing out of Friends and Messages).
+    el.clearBrowsingData = () => webCall('clear', { id });
     el.focus = () => {
       HTMLElement.prototype.focus.call(el);
       webCall('focus', { id, on: true });

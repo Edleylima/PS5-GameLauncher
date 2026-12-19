@@ -1,8 +1,10 @@
-//! The first-time setup's web pages (Electron's <webview>, see main.js
+//! The launcher's embedded web pages (Electron's <webview>, see main.js
 //! guardWebviews): SteamGridDB, where the user signs in with Steam and the API
 //! key is read off its API page, the Discord Developer Portal, Epic's sign-in,
-//! and the Azure portal and Microsoft's sign-in for Xbox (also the sign-in
-//! dialogs of ui/weblogin.js). Each is a WebView2 of its own (same browser
+//! the Azure portal and Microsoft's sign-in for Xbox (also the sign-in
+//! dialogs of ui/weblogin.js), and Friends and Messages (ui/social.js):
+//! Discord Web and Steam Chat on the web, each alive only while that
+//! screen is open and destroyed when it closes. Each is a WebView2 of its own (same browser
 //! process as the launcher, a profile per partition so its sign-ins stay
 //! apart), in a child window with the page box's rounded corners, placed over
 //! that box. renderer/js/bridge.js gives the page a <webview> element with
@@ -20,7 +22,7 @@ use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler};
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ClearBrowsingDataCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler};
 use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, CreateSolidBrush, SetWindowRgn, HBRUSH};
@@ -50,6 +52,18 @@ fn kind_of(partition: &str) -> Option<Kind> {
             hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:microsoftonline\.com|microsoftonline-p\.com|live\.com|microsoft\.com|msauth\.net|msftauth\.net|xbox\.com|passport\.net|outlook\.com|github\.com|portal\.azure\.com)$").unwrap(),
         }),
         "persist:discord" => Some(Kind { start: Regex::new(r"(?i)^https://discord\.com/developers/").unwrap(), hosts: Regex::new(r"(?i)^(?:www\.)?discord\.com$").unwrap() }),
+        // Friends and Messages (ui/social.js): Discord Web itself, signed in
+        // once in this profile. It exists only while that screen is open.
+        // hCaptcha is Discord's sign-in check.
+        "persist:discordchat" => Some(Kind {
+            start: Regex::new(r"(?i)^https://discord\.com/(app|login|channels)").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:discord\.com|discordapp\.com|hcaptcha\.com)$").unwrap(),
+        }),
+        // Friends and Messages: Steam Chat on the web, same arrangement.
+        "persist:steamchat" => Some(Kind {
+            start: Regex::new(r"(?i)^https://steamcommunity\.com/chat").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:steamcommunity\.com|steampowered\.com)$").unwrap(),
+        }),
         _ => None,
     }
 }
@@ -491,6 +505,11 @@ pub async fn input(app: &AppHandle, id: u32, ev: Value, zoom: f64) -> Result<Val
         "mouseUp" => ("Input.dispatchMouseEvent", json!({ "type": "mouseReleased", "x": x, "y": y, "button": ev["button"].as_str().unwrap_or("left"), "clickCount": ev["clickCount"].as_i64().unwrap_or(1) })),
         // Electron's wheel delta is the other way round (negative scrolls down).
         "mouseWheel" => ("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": -crate::util::num(&ev["deltaX"]), "deltaY": -crate::util::num(&ev["deltaY"]) })),
+        // Enter, the send key in the social chats (ui/social.js, square).
+        "keyDown" | "keyUp" if ev["keyCode"].as_str() == Some("Enter") => (
+            "Input.dispatchKeyEvent",
+            json!({ "type": if ev["type"] == "keyDown" { "keyDown" } else { "keyUp" }, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 }),
+        ),
         _ => return Ok(Value::Null),
     };
     cdp_call(app, id, method, params.to_string()).await
@@ -586,6 +605,50 @@ unsafe fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Option<V
     Some(buf)
 }
 
+/// Erase the page's whole profile (cookies and site data): signing the
+/// service out of Friends and Messages (Settings › Social). The renderer
+/// makes the page hidden just for this and destroys it right after.
+pub async fn clear(app: &AppHandle, id: u32) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel::<bool>();
+    let tx = SendBox(Some(tx));
+    on_ui(app, move || {
+        let mut tx = tx;
+        if with_guest(id, |_| ()).is_none() {
+            if let Some(t) = tx.0.take() {
+                let _ = t.send(false);
+            }
+            return;
+        }
+        when_ready(id, move |_, core| unsafe {
+            let mut tx = tx;
+            let done = move |ok: bool, tx: &mut Option<oneshot::Sender<bool>>| {
+                if let Some(t) = tx.take() {
+                    let _ = t.send(ok);
+                }
+            };
+            let profile = core
+                .cast::<ICoreWebView2_13>()
+                .ok()
+                .and_then(|c| c.Profile().ok())
+                .and_then(|p| p.cast::<ICoreWebView2Profile2>().ok());
+            let Some(profile) = profile else {
+                done(false, &mut tx.0);
+                return;
+            };
+            let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |err| {
+                done(err.is_ok(), &mut tx.0);
+                Ok(())
+            }));
+            // On error the handler may never run; the wait below times
+            // out and answers false.
+            let _ = profile.ClearBrowsingDataAll(&handler);
+        });
+    })
+    .await?;
+    let ok = tokio::time::timeout(std::time::Duration::from_secs(15), rx).await.ok().and_then(|r| r.ok()).unwrap_or(false);
+    Ok(json!(ok))
+}
+
 /// What the renderer's <webview> asks for (channel "web:*").
 pub async fn dispatch(app: &AppHandle, op: &str, a: Value) -> Result<Value, String> {
     let id = a["id"].as_u64().unwrap_or(0) as u32;
@@ -600,6 +663,7 @@ pub async fn dispatch(app: &AppHandle, op: &str, a: Value) -> Result<Value, Stri
         "insertText" => insert_text(app, id, a["text"].as_str().unwrap_or("").to_string()).await,
         "focus" => focus(app, id, a["on"] != false).await,
         "snapshot" => snapshot(app, id).await,
+        "clear" => clear(app, id).await,
         _ => Err(format!("Unknown web request {op}")),
     }
 }

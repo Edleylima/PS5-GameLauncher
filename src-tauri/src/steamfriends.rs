@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{atomic::AtomicU64, atomic::Ordering, LazyLock, Mutex},
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 use tauri::AppHandle;
@@ -25,7 +25,6 @@ use tauri::AppHandle;
 const API: &str = "https://api.steampowered.com";
 const STEAM64: u64 = 76561197960265728;
 const STALE: i64 = 30 * 1000; // older than this and a look at the list refreshes it
-const BACKGROUND: u64 = 3 * 60 * 1000; // the bar's online count, while nobody looks
 const STATES: [&str; 7] = ["offline", "online", "busy", "away", "snooze", "trade", "play"]; // personastate 0-6
 
 pub struct SteamFriends {
@@ -33,7 +32,6 @@ pub struct SteamFriends {
     creds: Mutex<Value>,
     state: Mutex<Value>,
     busy: tokio::sync::Mutex<()>,
-    timer: AtomicU64,
 }
 
 impl SteamFriends {
@@ -54,7 +52,6 @@ impl SteamFriends {
             })),
             creds: Mutex::new(creds),
             busy: tokio::sync::Mutex::new(()),
-            timer: AtomicU64::new(0),
         }
     }
 }
@@ -122,7 +119,6 @@ pub async fn set_key(app: &AppHandle, data: &Value) -> Result<Value, String> {
 pub fn forget(app: &AppHandle) -> Value {
     *sf(app).creds.lock().unwrap() = json!({});
     save(app);
-    sf(app).timer.fetch_add(1, Ordering::SeqCst);
     set_state(app, |s| {
         for (k, v) in [("configured", json!(false)), ("status", json!("setup")), ("error", Value::Null), ("self", Value::Null), ("friends", json!([])), ("online", json!(0)), ("updated", json!(0))] {
             s.insert(k.into(), v);
@@ -132,16 +128,14 @@ pub fn forget(app: &AppHandle) -> Value {
     public_state(app)
 }
 
-pub fn start(app: &AppHandle) {
-    if truthy(&public_state(app)["configured"]) {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { refresh(&app, true).await });
-    }
-}
+/// No background polling: presence is fetched when a screen asks for it
+/// (the Friends and Messages screen, the quick menu, entering Explore —
+/// get() refetches when older than STALE) and once when the UI starts,
+/// so the Explore card is not empty. Nothing keeps asking Steam while
+/// nobody looks, and no Steam window is kept open for it.
+pub fn start(_app: &AppHandle) {}
 
-pub fn stop(app: &AppHandle) {
-    sf(app).timer.fetch_add(1, Ordering::SeqCst);
-}
+pub fn stop(_app: &AppHandle) {}
 
 /// The state now; the list is refreshed first when it is older than STALE (or always, with refresh).
 pub async fn get(app: &AppHandle, opts: &Value) -> Value {
@@ -252,7 +246,6 @@ pub async fn refresh(app: &AppHandle, force: bool) {
     if !force && now_ms() - public_state(app)["updated"].as_i64().unwrap_or(0) < STALE / 2 {
         return;
     }
-    s.timer.fetch_add(1, Ordering::SeqCst);
     if public_state(app)["updated"].as_i64().unwrap_or(0) == 0 {
         set_state(app, |s| {
             s.insert("status".into(), json!("loading"));
@@ -323,28 +316,6 @@ pub async fn refresh(app: &AppHandle, force: bool) {
         });
     }
     push(app);
-    if truthy(&public_state(app)["configured"]) {
-        schedule_background(app);
-    }
-}
-
-/// The bar's online count, while nobody looks: again in a few minutes.
-fn schedule_background(app: &AppHandle) {
-    let gen = sf(app).timer.fetch_add(1, Ordering::SeqCst) + 1;
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(BACKGROUND)).await;
-            if sf(&app).timer.load(Ordering::SeqCst) != gen {
-                return;
-            }
-            if crate::games::asleep(&app) {
-                continue; // skip network/VDF polling while in-game sleep is active
-            }
-            refresh(&app, true).await;
-            return;
-        }
-    });
 }
 
 /* Actions (the Steam client does them) -------------------------------- */

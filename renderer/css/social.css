@@ -1,0 +1,468 @@
+/* Friends and messages (ui/social.js): a full-screen overlay in both
+   interface modes. PS5 dress by default; the Xbox rules at the bottom
+   square it off and use the Xbox accent, like the rest of that mode. */
+
+.social-overlay {
+  display: grid;
+  place-items: center;
+  background: rgba(3, 5, 10, 0.72);
+  opacity: 0;
+  transition: opacity var(--popup-out);
+}
+.social-overlay.open {
+  opacity: 1;
+  transition: opacity var(--popup-in);
+}
+
+.social {
+  width: 124rem;
+  max-width: 94vw;
+  height: 94rem;
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+  padding: 4.6rem 5.2rem 3.2rem;
+  border-radius: 2.6rem;
+  background: var(--menu, rgba(24, 26, 33, 0.94));
+  box-shadow: 0 3rem 9rem rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  transform: scale(0.98) translateY(1.6rem);
+  transition: transform var(--popup-out);
+}
+.social-overlay.open .social {
+  transform: none;
+  transition: transform var(--popup-in);
+}
+
+.social-head {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding-bottom: 3rem;
+}
+.social-head-ic {
+  display: grid;
+  place-items: center;
+  width: 6.4rem;
+  height: 6.4rem;
+  border-radius: 50%;
+  background: var(--panel-2);
+}
+.social-head-ic svg { width: 3.4rem; height: 3.4rem; }
+.social-title {
+  font-size: 4.2rem;
+  font-weight: 300;
+  line-height: 1.15;
+}
+.social-tabs {
+  margin-left: auto;
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.6rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.social-tab {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 1.3rem 2.8rem;
+  border-radius: 999px;
+  font-size: 2.2rem;
+  color: var(--text-2);
+  transition: background 0.18s, color 0.18s;
+}
+.social-tab-ic { display: grid; place-items: center; }
+.social-tab-ic svg { width: 2.6rem; height: 2.6rem; }
+.social-tab.on {
+  background: #fff;
+  color: #111;
+  font-weight: 600;
+}
+
+.social-list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.6rem 0.4rem 1.2rem;
+  scrollbar-width: none;
+}
+.social-list::-webkit-scrollbar { display: none; }
+
+.social-section {
+  margin: 2.6rem 1.6rem 1.2rem;
+  font-size: 1.9rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.social-section:first-child { margin-top: 0.6rem; }
+
+.social-note {
+  margin: 0.6rem 1.6rem 1.8rem;
+  font-size: 2rem;
+  color: var(--text-3);
+}
+
+.social-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2.2rem;
+  width: 100%;
+  padding: 1.7rem 2.2rem;
+  border-radius: 1.8rem;
+  text-align: left;
+  --fx-r: 1.8rem;
+  transition: background 0.15s;
+}
+.social-row.focused { background: var(--panel-3); }
+
+.social-av {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 6.6rem;
+  height: 6.6rem;
+  border-radius: 1.9rem;
+  overflow: hidden;
+  background: var(--panel-2);
+  font-size: 2.8rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.social-av img { width: 100%; height: 100%; object-fit: cover; }
+.social-av.icon svg { width: 3.2rem; height: 3.2rem; }
+.social-av.playing { box-shadow: 0 0 0 0.3rem var(--green); }
+
+.social-dot {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: -3.4rem;
+  align-self: flex-end;
+  margin-bottom: 0.4rem;
+  border-radius: 50%;
+  border: 0.3rem solid rgba(24, 26, 33, 0.94);
+  z-index: 1;
+}
+.social-dot.on { background: var(--green); }
+.social-dot.away { background: #f5a623; }
+.social-dot.off { background: rgba(255, 255, 255, 0.35); }
+
+.social-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.social-row-text b {
+  font-size: 2.7rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.social-row-text em {
+  font-style: normal;
+  font-size: 2.1rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.social-chip {
+  flex: none;
+  padding: 0.7rem 1.6rem;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.18);
+  color: #7ee2a3;
+  font-size: 1.9rem;
+  font-weight: 600;
+}
+.social-badge {
+  flex: none;
+  min-width: 3.2rem;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 1.9rem;
+  font-weight: 700;
+  text-align: center;
+}
+.social-chev { flex: none; display: grid; place-items: center; color: var(--text-3); }
+.social-chev svg { width: 2.6rem; height: 2.6rem; }
+
+.social-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.8rem;
+  padding: 7rem 10rem 5rem;
+  text-align: center;
+}
+.social-notice-ic {
+  display: grid;
+  place-items: center;
+  width: 10rem;
+  height: 10rem;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+.social-notice-ic svg { width: 5rem; height: 5rem; }
+.social-notice-title { font-size: 3.4rem; font-weight: 400; }
+.social-notice-body {
+  max-width: 78rem;
+  font-size: 2.3rem;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.social-hints {
+  display: flex;
+  gap: 3.6rem;
+  padding-top: 2.6rem;
+}
+
+/* Xbox mode: square, flat dark, accent on the chosen tab (as in
+   css/xbox.css for the guide and shortcuts). */
+html[data-interface="xbox"] .social-overlay { background: rgba(0, 0, 0, 0.78); }
+html[data-interface="xbox"] .social {
+  border-radius: 0.6rem;
+  background: rgba(27, 27, 27, 0.97);
+}
+html[data-interface="xbox"] .social-head-ic,
+html[data-interface="xbox"] .social-av,
+html[data-interface="xbox"] .social-notice-ic { border-radius: 0.6rem; }
+html[data-interface="xbox"] .social-tabs { border-radius: 0.6rem; background: rgba(255, 255, 255, 0.08); }
+html[data-interface="xbox"] .social-tab { border-radius: 0.5rem; }
+html[data-interface="xbox"] .social-tab.on {
+  background: var(--xbox-accent, #107c10);
+  color: #fff;
+}
+html[data-interface="xbox"] .social-row { border-radius: 0.5rem; --fx-r: 0.5rem; }
+html[data-interface="xbox"] .social-row.focused { background: rgba(255, 255, 255, 0.14); }
+html[data-interface="xbox"] .social-chip {
+  border-radius: 0.5rem;
+  background: rgba(16, 124, 16, 0.35);
+  color: #a7e8a7;
+}
+html[data-interface="xbox"] .social-badge { border-radius: 0.5rem; background: var(--xbox-accent, #107c10); }
+html[data-interface="xbox"] .social-dot { border-color: rgba(27, 27, 27, 0.97); }
+
+/* Discord three columns: servers | text channels | messages. */
+.social { width: 156rem; }
+.social-list.cols { overflow: hidden; display: flex; }
+.social-cols {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 38rem 34rem 1fr;
+  gap: 2.4rem;
+  min-height: 0;
+}
+.social-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0.4rem;
+}
+.social-col::-webkit-scrollbar { display: none; }
+.social-col.channels, .social-col.messages {
+  border-left: 1px solid var(--line);
+  padding-left: 2.4rem;
+}
+.social-col.messages { overflow: hidden; }
+.social-col-head {
+  margin: 0.4rem 1.2rem 1.6rem;
+  font-size: 1.9rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.social-col-empty {
+  margin: 1.2rem;
+  font-size: 2.1rem;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.social-col-empty .spinner { margin: 1rem auto; }
+.spinner.sm { width: 2.6rem; height: 2.6rem; }
+
+.social-col-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1.8rem;
+  width: 100%;
+  padding: 1.3rem 1.6rem;
+  border-radius: 1.5rem;
+  text-align: left;
+  --fx-r: 1.5rem;
+  transition: background 0.15s;
+}
+.social-col-row.chosen { background: rgba(255, 255, 255, 0.09); }
+.social-col-row.focused { background: var(--panel-3); }
+.social-av.sm { width: 5.2rem; height: 5.2rem; border-radius: 1.5rem; font-size: 2.3rem; }
+.social-av.sm.icon svg { width: 2.7rem; height: 2.7rem; }
+.social-hash {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 5.2rem;
+  height: 5.2rem;
+  font-size: 3rem;
+  font-weight: 300;
+  color: var(--text-3);
+}
+.social-hash svg { width: 2.7rem; height: 2.7rem; }
+.social-col-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.social-col-text b {
+  font-size: 2.4rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.social-col-text em {
+  font-style: normal;
+  font-size: 1.9rem;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.social-msgs {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0.4rem 0.4rem 1.6rem;
+}
+.social-msgs::-webkit-scrollbar { display: none; }
+.social-msg { display: flex; gap: 1.8rem; padding: 0.5rem 1.2rem; }
+.social-msg:not(.grouped) { margin-top: 1.9rem; }
+.social-msg:first-child { margin-top: 0; }
+.social-msg-av { flex: none; width: 5rem; height: 5rem; }
+.social-msg-av img, .social-msg-av span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--panel-2);
+  font-size: 2.2rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.social-msg-body { flex: 1; min-width: 0; }
+.social-msg-meta { display: flex; align-items: baseline; gap: 1.4rem; }
+.social-msg-meta b { font-size: 2.3rem; font-weight: 600; }
+.social-msg-meta span { font-size: 1.8rem; color: var(--text-3); }
+.social-msg-text {
+  font-size: 2.3rem;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.92);
+  word-break: break-word;
+}
+.social-msg.self .social-msg-meta b { color: #7ee2a3; }
+
+.social-reply {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 1.8rem;
+  padding: 1.9rem 2.4rem;
+  border-radius: 1.6rem;
+  background: var(--panel-2);
+  text-align: left;
+  --fx-r: 1.6rem;
+  transition: background 0.15s;
+}
+.social-reply.focused { background: var(--panel-3); }
+.social-reply-main {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  font-size: 2.6rem;
+  font-weight: 600;
+}
+.social-reply-main svg { width: 2.8rem; height: 2.8rem; }
+.social-reply-sub { font-size: 2rem; color: var(--text-2); }
+
+html[data-interface="xbox"] .social-col-row,
+html[data-interface="xbox"] .social-reply { border-radius: 0.5rem; --fx-r: 0.5rem; }
+html[data-interface="xbox"] .social-av.sm { border-radius: 0.5rem; }
+html[data-interface="xbox"] .social-msg-av img,
+html[data-interface="xbox"] .social-msg-av span { border-radius: 0.5rem; }
+
+/* The service's own web page filling the screen (Discord Web, Steam Chat
+   on the web). It exists only while this screen is open; the veil covers
+   it while it loads (and the bridge hides the live page under it). */
+.social-web {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 1.6rem;
+  overflow: hidden;
+  background: #1b1e26;
+  box-shadow: 0 0 0 0.15rem rgba(255, 255, 255, 0.1);
+}
+.social-webview {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+.social-web.pointing .wp-cursor { opacity: 1; }
+.social-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2rem;
+  padding: 6rem;
+  text-align: center;
+  background: #1b1e26;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s;
+  z-index: 3;
+}
+.social-web.loading .social-veil { opacity: 1; }
+.social-veil-text { font-size: 2.8rem; font-weight: 600; }
+.social-veil-sub { max-width: 72rem; font-size: 2.1rem; line-height: 1.45; color: var(--text-2); }
+
+/* The hidden page Settings creates just to erase a saved session. */
+.social-clear-box {
+  position: fixed;
+  left: -10px;
+  top: -10px;
+  width: 2px;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+html[data-interface="xbox"] .social-web { border-radius: 0.6rem; }

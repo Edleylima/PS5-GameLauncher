@@ -1118,6 +1118,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "discord:cmd" => discord::command(&app, &arg_str(&args, 0), &arg(&args, 1), &arg(&args, 2)).await,
         "discord:guilds" => discord::guilds(&app, &arg(&args, 0)).await,
         "discord:voiceChannels" => discord::voice_channels(&app, &arg(&args, 0)).await,
+        "discord:textChannels" => discord::text_channels(&app, &arg(&args, 0)).await,
         "discord:directChats" => discord::direct_chats(&app).await,
         "discord:openChat" => discord::open_chat(&app, &arg_str(&args, 0)).await,
         "discord:closeChat" => {

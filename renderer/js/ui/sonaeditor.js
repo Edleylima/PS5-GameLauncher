@@ -18,11 +18,14 @@
 // section, not just the first page, and matches the Portuguese name,
 // the original name and the game, accents or not.
 //
-// Turning him round (V41): the live runtime has no turn call, so L2/R2
+// Turning him round (V41): the live runtime has no turn call, so LT/RT
 // exports the look being dressed as a GLB (cached per look) and stands
 // that model in the same spot, turned a step per press. Dressing a new
-// piece while it is up re-exports in the background and swaps him in at
-// the same angle; Options hands the spot back to the live figure.
+// piece hands the spot straight back to the live figure, who already
+// wears it, and exports nothing (V45: the automatic re-export froze
+// the animation for seconds); the next LT/RT press is what exports
+// the new look, badge up while it prepares. Options likewise hands
+// the spot back to the live figure.
 // V42 (Edley's ask): the editor opens straight on that big preview —
 // the saved model stands up at once, no fixed live figure behind it —
 // and the live frame only shows when Options asks for it.
@@ -288,7 +291,6 @@ export function openAvatarEditor() {
   let spinSig = null; // look the model on screen is wearing
   let spinBusy = false;
   let spinPromise = null;
-  let spinTimer = null;
   const spinCache = new Map(); // look signature -> GLB blob URL
   const colourChoices = {}; // slot -> hex, for the look signature
   const thumbs = new Map();
@@ -312,7 +314,6 @@ export function openAvatarEditor() {
     onClose: () => {
       closed = true;
       clearTimeout(pickTimer);
-      clearTimeout(spinTimer);
       if (spinOffline) spinOffline.destroy();
       for (const u of spinCache.values()) URL.revokeObjectURL(u);
       frame.destroy();
@@ -750,7 +751,7 @@ export function openAvatarEditor() {
       sfx.select();
       renderFilter(); // the Wearing now chip follows the look
       renderItems();
-      scheduleSpinRefresh();
+      showLiveForNewLook();
     } catch {
       sfx.error();
     } finally {
@@ -772,7 +773,7 @@ export function openAvatarEditor() {
       renderCats();
       if (isBodyRow(section)) renderBody();
       else pickSection(section);
-      scheduleSpinRefresh();
+      showLiveForNewLook();
     } catch {}
   }
   async function setShape(which, delta) {
@@ -783,7 +784,7 @@ export function openAvatarEditor() {
       figure.weight = weight;
       figure.height = height;
       renderBody();
-      scheduleSpinRefresh();
+      showLiveForNewLook();
     } catch {}
   }
   async function setColour(slot, hex) {
@@ -791,7 +792,7 @@ export function openAvatarEditor() {
       await refreshFigure(await frame.call('colour', { slot, value: hex }));
       colourChoices[slot] = hex;
       sfx.select();
-      scheduleSpinRefresh();
+      showLiveForNewLook();
     } catch {}
   }
 
@@ -897,9 +898,13 @@ export function openAvatarEditor() {
       try {
         let sig = lookSig();
         while (!closed && spinWanted && (sig !== spinSig || spinEl.style.display === 'none')) {
+          // Only opening the editor or an LT/RT press reaches this
+          // heavy export-and-parse now, never dressing, so the badge
+          // always says it is preparing while the live figure (or the
+          // old model) stays on screen.
+          spinBadgeText(t(spinSig && spinSig !== sig ? 'Updating the spin preview…' : 'Preparing the spin preview…'));
           let url = spinCache.get(sig);
           if (!url) {
-            if (spinEl.style.display !== 'none' || !spinSig) spinBadgeText(t(spinSig ? 'Updating the spin preview…' : 'Preparing the spin preview…'));
             const r = await frame.call('glb', {}, 180000);
             const buf = r && r.glb;
             if (!buf || !buf.byteLength) throw new Error('no model');
@@ -935,31 +940,29 @@ export function openAvatarEditor() {
   }
 
   /**
-   * Dressing changed the look (V43): the live figure already wears
-   * the new piece the moment the wear call lands, so he takes the
-   * spot back at once and the clothes show in seconds. The turning
-   * model re-exports behind him and swaps back in when ready —
-   * before, the old model stood there for the whole 1-2 minute
-   * export and the new clothes only appeared at the end. Turned
-   * side-on or back-on, the old model keeps the angle instead and
-   * the badge says it is updating.
+   * Dressing changed the look (V45): the live figure already wears
+   * the new piece the moment the wear/colour/body call lands, so he
+   * takes the spot back at once — whatever angle the turning model
+   * was at — and stays there. Nothing is exported here: the GLB
+   * export plus parsing that model froze the animation for seconds
+   * right after dressing (V44 on the TV), so that heavy work waits
+   * until LT/RT asks to turn him round (turnSpin -> ensureSpin,
+   * badge up while it prepares). spinDeg is kept, so that turn
+   * lands at the remembered angle plus its step, and spinSig still
+   * names the old model, so ensureSpin knows an export is due.
+   * spinWanted going false is also what sends X/Y gestures to the
+   * live figure he can see; the permanent hint already says LT/RT
+   * spins, so no badge needs to sit over him meanwhile.
    */
-  function scheduleSpinRefresh() {
+  function showLiveForNewLook() {
     if (!spinWanted) return;
-    if (((spinDeg % 360) + 360) % 360 === 0) {
-      spinEl.style.display = 'none';
-      stage.style.visibility = '';
-      spinBadgeText(t('Dressing… the turning preview follows'));
-    } else {
-      spinBadgeText(t('Updating the spin preview…'));
-    }
-    clearTimeout(spinTimer);
-    spinTimer = setTimeout(() => {
-      if (!closed && spinWanted && lookSig() !== spinSig) ensureSpin();
-    }, 500);
+    spinWanted = false;
+    spinEl.style.display = 'none';
+    stage.style.visibility = '';
+    spinBadgeText('');
   }
 
-  /** L2 / R2: a step round per press, all the way if he keeps going. */
+  /** LT/RT: a step round per press; this press is what exports a newly dressed look. */
   function turnSpin(dir) {
     spinDeg += dir * 30;
     sfx.move();
@@ -974,7 +977,6 @@ export function openAvatarEditor() {
   /** Options: hand the spot back to the live figure. */
   function hideSpin() {
     spinWanted = false;
-    clearTimeout(spinTimer);
     spinEl.style.display = 'none';
     stage.style.visibility = '';
     spinBadgeText('');
@@ -1054,9 +1056,11 @@ export function openAvatarEditor() {
       return true;
     }
     if (action === 'x' || action === 'y') {
-      // Gestures on the figure he can see: the turning model while it
-      // stands there, the live figure otherwise.
-      if (spinWanted && spinOffline) {
+      // Gestures on the figure he can see: the turning model only
+      // once it actually stands there (the live stage hidden behind
+      // it), the live figure otherwise — including while a turn
+      // export is still preparing over him.
+      if (spinOffline && stage.style.visibility === 'hidden') {
         if (action === 'x') spinOffline.wave();
         else spinOffline.interact();
       } else {

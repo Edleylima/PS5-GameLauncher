@@ -24,7 +24,6 @@ const { parseVdf, getCI } = require('./vdf');
 const API = 'https://api.steampowered.com';
 const STEAM64 = 76561197960265728n;
 const STALE = 30 * 1000; // older than this and a look at the list refreshes it
-const BACKGROUND = 3 * 60 * 1000; // the bar's online count, while nobody looks
 const STATES = ['offline', 'online', 'busy', 'away', 'snooze', 'trade', 'play']; // personastate 0-6
 
 class SteamFriends {
@@ -34,7 +33,6 @@ class SteamFriends {
     this.system = system;
     this.creds = this.load();
     this.steamPath = null;
-    this.timer = null;
     this.busy = null;
     this.state = {
       configured: !!this.creds.key,
@@ -106,7 +104,6 @@ class SteamFriends {
   forget() {
     this.creds = {};
     this.save();
-    clearTimeout(this.timer);
     Object.assign(this.state, { configured: false, status: 'setup', error: null, self: null, friends: [], online: 0, updated: 0 });
     this.push();
     return this.publicState();
@@ -116,13 +113,14 @@ class SteamFriends {
   /* Loading                                                        */
   /* -------------------------------------------------------------- */
 
-  start() {
-    if (this.state.configured) this.refresh(true).catch(() => {});
-  }
+  // No background polling: presence is fetched when a screen asks for it
+  // (the Friends and Messages screen, the quick menu, entering Explore —
+  // get() refetches when older than STALE) and once when the UI starts,
+  // so the Explore card is not empty. Nothing keeps asking Steam while
+  // nobody looks, and no Steam window is kept open for it.
+  start() {}
 
-  stop() {
-    clearTimeout(this.timer);
-  }
+  stop() {}
 
   publicState() {
     return { ...this.state };
@@ -192,7 +190,6 @@ class SteamFriends {
     if (this.busy) return this.busy;
     if (!force && Date.now() - this.state.updated < STALE / 2) return Promise.resolve(this.publicState());
     this.busy = (async () => {
-      clearTimeout(this.timer);
       if (!this.state.updated) {
         this.state.status = 'loading';
         this.push();
@@ -242,7 +239,6 @@ class SteamFriends {
       } finally {
         this.busy = null;
         this.push();
-        if (this.state.configured) this.timer = setTimeout(() => this.refresh(true).catch(() => {}), BACKGROUND);
       }
       return this.publicState();
     })();

@@ -114,6 +114,7 @@ const DEFAULT_SETTINGS = {
   // (the background light, the colours, and the art made by scripts/ps5-themes.js)
   appearance: 'ps5',
   interfaceMode: 'ps5', // 'ps5' | 'xbox' — the whole interface skin (V44)
+  socialStartTab: 'discord', // Friends and Messages opens on this tab (V45)
   xboxEffect: 'waves', // Xbox background effect: waves | ribbons | ripple | off
   xboxAccent: '#107c10', // Xbox accent colour
   // With a design: also colour the focus ring, its glint and the menus (the
@@ -223,6 +224,11 @@ app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,Media
 const WEBVIEWS = {
   'persist:sgdb': { start: /^https:\/\/(www\.)?steamgriddb\.com\//i, hosts: /^(?:www\.)?steamgriddb\.com$|^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$/i },
   'persist:discord': { start: /^https:\/\/discord\.com\/developers\//i, hosts: /^(?:www\.)?discord\.com$/i },
+  // Friends and Messages (ui/social.js): Discord Web and Steam Chat on the
+  // web, each alive only while that screen is open. hCaptcha is Discord's
+  // sign-in check.
+  'persist:discordchat': { start: /^https:\/\/discord\.com\/(app|login|channels)/i, hosts: /^(?:[a-z0-9-]+\.)*(?:discord\.com|discordapp\.com|hcaptcha\.com)$/i },
+  'persist:steamchat': { start: /^https:\/\/steamcommunity\.com\/chat/i, hosts: /^(?:[a-z0-9-]+\.)*(?:steamcommunity\.com|steampowered\.com)$/i },
 };
 function webviewAllowed(kind, url) {
   try {
@@ -1064,6 +1070,15 @@ function start() {
   /* ---------------------------------------------------------------- */
   /* IPC                                                              */
   /* ---------------------------------------------------------------- */
+
+  // Signing out of Friends and Messages: erase that page's session.
+  ipcMain.handle('web:clearSession', async (_e, partition) => {
+    if (!['persist:discordchat', 'persist:steamchat'].includes(partition)) return false;
+    const ses = session.fromPartition(partition);
+    await ses.clearStorageData();
+    await ses.clearCache();
+    return true;
+  });
 
   ipcMain.handle('state:get', () => ({
     window: win ? { fullscreen: win.isFullScreen(), focused: win.isFocused() } : null,
@@ -1988,6 +2003,7 @@ function start() {
   ipcMain.handle('discord:cmd', (_e, name, value, extra) => discord.command(name, value, extra));
   ipcMain.handle('discord:guilds', (_e, opts) => discord.guilds(opts || {}));
   ipcMain.handle('discord:voiceChannels', (_e, guildId) => discord.voiceChannels(guildId));
+  ipcMain.handle('discord:textChannels', (_e, guildId) => discord.textChannels(guildId));
   ipcMain.handle('discord:directChats', () => discord.directChats());
   ipcMain.handle('discord:openChat', (_e, id) => discord.openChat(id));
   ipcMain.handle('discord:closeChat', () => discord.closeChat());

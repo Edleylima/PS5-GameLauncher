@@ -26,6 +26,7 @@ import { designArt, designBannerOn, gameThemeArt, customBackgroundArt, backgroun
 import { batterySummary, batteryIcon, modelName, powerLabel, showControllerBattery } from '../dualsense.js';
 import { storeFeatured, heroOf } from './store.js';
 import { isXboxMode, focusXboxShortcut, XBOX_SHORTCUTS } from '../ui/xboxmode.js';
+import { openSocial } from '../ui/social.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
 // scaled 1.585 to 168 px; 8 px between two tiles (itemMargin), and 16.8 px
@@ -177,8 +178,8 @@ export class HomeView {
     if (!this.tbRight) return;
     const before = state.settings.clockPosition === 'before';
     const order = before
-      ? [this.clockEl, this.searchBtn, this.settingsBtn, this.profileBtn, this.batteryEl]
-      : [this.searchBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl];
+      ? [this.clockEl, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn, this.batteryEl]
+      : [this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl];
     for (const el of order) this.tbRight.append(el);
   }
 
@@ -191,6 +192,7 @@ export class HomeView {
     this.tabs = HOME_TABS.map((id) => tab(id, t({ game: 'Games', apps: 'Apps', media: 'Media' }[id])));
     const fn = (cls, ic, title) => h('button', { class: `tb-icon fx ${cls}`, html: icon(ic), title: t(title) });
     this.searchBtn = fn('', 'tbSearch', 'Search');
+    this.socialBtn = fn('', 'messages', 'Friends and Messages');
     this.settingsBtn = fn('', 'tbSettings', 'Settings');
     this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: t('Profile') });
     // The controller's battery beside the profile/clock (updateBattery):
@@ -199,7 +201,7 @@ export class HomeView {
     // reports none (Xbox emulation hides it), gone with no pad at all.
     this.batteryEl = h('div', { class: 'tb-battery', hidden: true });
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
-    this.topItems = [...this.tabs, this.searchBtn, this.settingsBtn, this.profileBtn];
+    this.topItems = [...this.tabs, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn];
     this.topNav = new FocusList(this.topItems);
     this.topNav.blur();
     this.topItems.forEach((el, i) => {
@@ -758,6 +760,8 @@ export class HomeView {
     if (el.dataset.tab) return this.switchTab(el.dataset.tab);
     sfx.select();
     if (el === this.searchBtn) this.router.openSearch();
+    else if (el === this.socialBtn)
+      openSocial({ openSettings: (section) => this.router.open('settings', { category: 'users', section }) });
     else if (el === this.settingsBtn) this.router.open('settings');
     else if (el === this.profileBtn) this.profileMenu();
   }
@@ -955,7 +959,9 @@ export class HomeView {
         this.select(i, { sound: false });
         this.focusZone('widgets');
       } else this.router.open('store');
-    } else if (id === 'personalize') this.router.open('settings', { category: 'appearance' });
+    } else if (id === 'social')
+      openSocial({ openSettings: (section) => this.router.open('settings', { category: 'users', section }) });
+    else if (id === 'personalize') this.router.open('settings', { category: 'appearance' });
   }
 
   handleTop(action) {

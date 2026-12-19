@@ -4,6 +4,24 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.45.0': {
+    from: '2.44.0',
+    sections: [
+      {
+        id: 'social', icon: 'friends', title: 'Friends and Messages',
+        items: [
+          ["Steam and Discord by Text, in One Screen", "A new Friends and Messages screen lives in both modes: the icon at the top of Home and the Friends card in Explore on PS5, and a shortcut card on Xbox Home. Behind it is each service's own web version — Discord Web with your servers, groups and channels, and Steam Chat on the web — so reading and writing by text works right there, even with no friends added yet. L1 and R1 switch tabs, the right stick moves the pointer, cross clicks, a text field gets the keyboard and square sends the message."],
+          ["Nothing Open Behind, Ever", "No Steam or Discord app stays open behind the launcher and nothing polls them in the background. Sign in once inside the screen and the session stays saved on this PC; leaving the screen closes the page for good, and switching tabs closes the other one too. While the screen is open the page weighs like a browser tab, and with a game running it does not exist at all. Settings › Users and Accounts › Social picks the tab it opens on and can sign either service out."],
+        ],
+      },
+      {
+        id: 'avatar', icon: 'user', title: 'Avatar',
+        items: [
+          ["Dressing No Longer Freezes the Animation", "Trying a piece on in the editor put it on him at once, but then the animation froze for a few seconds while the turning preview re-exported behind him. That automatic export is gone: he keeps moving in the new clothes, and the turning preview only exports when you press LT or RT to spin him, with the preparing note showing while it happens."],
+        ],
+      },
+    ],
+  },
   '2.44.0': {
     // From 2.42.0, not 2.43.0: V43 never published (its build failed on a
     // test), so its fixes ship here and its notes ride along below.

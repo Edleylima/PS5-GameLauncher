@@ -21,7 +21,8 @@ import { tileArt } from './tiles.js';
 import { fillPicture } from './pictures.js';
 import { progressOf, infoLine, statusText } from './downloads.js';
 import { loadStorage, fmtSize, driveName } from '../views/storage.js';
-import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.js';
+import { steam, loadFriends, friendsList, onlineCount, presenceText } from '../steamfriends.js';
+import { openSocial } from './social.js';
 import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 import { showControllerBattery } from '../dualsense.js';
@@ -1202,9 +1203,9 @@ export class ExploreHub {
   }
 
   openFriends() {
-    const st = steam.state;
-    if (!st || !st.configured) this.host.openView('settings', { category: 'users', section: 'Steam Friends' });
-    else this.host.openQuick('party', 'friends');
+    openSocial({
+      openSettings: (section) => this.host.openView('settings', { category: 'users', section }),
+    });
   }
 
   /* ---------------------------------------------------------------- */
@@ -1216,6 +1217,7 @@ export class ExploreHub {
   }
 
   set(i, how = '') {
+    loadFriends(); // presence refreshed on entering Explore, only if stale
     this.loadNews(); // focus in the widgets means Explore is expanded
     this.loadPc(); // and This PC's live numbers start ticking
     i = clamp(i, 0, this.widgets.length - 1);

@@ -4,6 +4,7 @@ const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('api', {
   getState: invoke('state:get'),
+  clearWebSession: invoke('web:clearSession'),
   getInfo: invoke('info:get'),
   setSettings: invoke('settings:set'),
   getGpuPreference: invoke('gpu:getPreference'),
@@ -114,6 +115,7 @@ contextBridge.exposeInMainWorld('api', {
   discordCmd: invoke('discord:cmd'),
   discordGuilds: invoke('discord:guilds'),
   discordVoiceChannels: invoke('discord:voiceChannels'),
+  discordTextChannels: invoke('discord:textChannels'),
   discordDirectChats: invoke('discord:directChats'),
   discordOpenChat: invoke('discord:openChat'),
   discordCloseChat: invoke('discord:closeChat'),

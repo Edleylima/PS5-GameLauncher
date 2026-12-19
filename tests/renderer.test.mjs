@@ -1194,7 +1194,7 @@ test('V43: varied animations, stable size, news batches, big shop icons', async 
   assert.match(explore, /force \? `\$\{lang\}!refresh` : lang/);
   // Editor: live figure shows the clothes at once; icons are big.
   const editor = await read('renderer/js/ui/sonaeditor.js');
-  assert.match(editor, /Dressing… the turning preview follows/);
+  assert.match(editor, /showLiveForNewLook/); // V45: dressing exports nothing (the freeze)
   const css = await read('renderer/css/avatar.css');
   assert.match(css, /\.sona-ed-item img \{ width: 6\.4rem; height: 6\.4rem;/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
@@ -1713,7 +1713,7 @@ test('V44: Xbox interface mode is a scoped skin, PS5 untouched', async () => {
   assert.match(appearance, /applyInterfaceMode\(\)/);
   const mode = await read('../renderer/js/ui/xboxmode.js');
   assert.match(mode, /delete root\.dataset\.interface/);
-  assert.match(mode, /XBOX_SHORTCUTS = \['library', 'store', 'news', 'personalize'\]/);
+  assert.match(mode, /XBOX_SHORTCUTS = \['library', 'store', 'news', 'social', 'personalize'\]/);
   // Setting + defaults + each mode keeps its own effect/accent.
   const schema = await read('../renderer/js/views/settingsSchema.js');
   assert.match(schema, /key: 'interfaceMode'/);
@@ -1763,4 +1763,52 @@ test('V44: close an app from Running Apps, with confirmation, both modes', async
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.equal(pt['Close App'], 'Fechar aplicativo');
   assert.equal(pt['Close {name}'], 'Fechar {name}');
+});
+
+test('V45: social screen both modes, fetch on open, dressing never exports', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Social screen exists, linked, controller tabs; behind it is each
+  // service's web version, destroyed on tab switch and on leaving.
+  const social = await read('../renderer/js/ui/social.js');
+  assert.match(social, /openSocial/);
+  assert.match(social, /persist:discordchat/);
+  assert.match(social, /persist:steamchat/);
+  assert.match(social, /discord\.com\/app/);
+  assert.match(social, /steamcommunity\.com\/chat/);
+  assert.match(social, /web\.remove\(\)/);
+  assert.match(social, /clearSocialSession/);
+  // The web pages are allowlisted in both backends, with sign-out.
+  assert.match(await read('../src-tauri/src/webview.rs'), /persist:discordchat/);
+  assert.match(await read('../src-tauri/src/webview.rs'), /ClearBrowsingDataAll/);
+  assert.match(await read('../main/main.js'), /persist:steamchat/);
+  assert.match(await read('../main/main.js'), /web:clearSession/);
+  // Settings › Social organizes it: start tab + sign out of each.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /label: 'Social'/);
+  assert.match(schema, /socialStartTab/);
+  assert.match(schema, /Sign Out of Discord Web/);
+  assert.match(await read('../src-tauri/src/default_settings.json'), /"socialStartTab": "discord"/);
+  assert.match(await read('../renderer/index.html'), /css\/social\.css/);
+  // Entries: Xbox shortcut + Home top icon + Explore card.
+  assert.match(await read('../renderer/js/ui/xboxmode.js'), /'social'/);
+  assert.match(await read('../renderer/js/views/home.js'), /openSocial/);
+  assert.match(await read('../renderer/js/ui/explore.js'), /openSocial/);
+  // Discord text channels in both backends + bridge.
+  assert.match(await read('../main/discord.js'), /textChannels\(guildId\)/);
+  assert.match(await read('../src-tauri/src/discord.rs'), /text_channels/);
+  assert.match(await read('../renderer/js/bridge.js'), /discordTextChannels/);
+  // No background Steam polling left in either backend.
+  assert.doesNotMatch(await read('../main/steamfriends.js'), /BACKGROUND/);
+  assert.doesNotMatch(await read('../src-tauri/src/steamfriends.rs'), /BACKGROUND/);
+  // Dressing never auto-exports the spin preview (the freeze).
+  const editor = await read('../renderer/js/ui/sonaeditor.js');
+  assert.doesNotMatch(editor, /scheduleSpinRefresh/);
+  assert.match(editor, /showLiveForNewLook/);
+  // Portuguese + release notes.
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Friends and Messages'], 'Amigos e mensagens');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.45.0'), /Novidades da V45/);
+  assert.match(releaseNotes('2.45.0'), /Vestir não trava mais a animação/);
 });

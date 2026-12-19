@@ -1087,6 +1087,28 @@ pub async fn voice_channels(app: &AppHandle, guild_id: &Value) -> Result<Value, 
     Ok(Value::Array(out.into_iter().map(|x| x.1).collect()))
 }
 
+/// A server's text (and announcement) channels, in the server's order.
+pub async fn text_channels(app: &AppHandle, guild_id: &Value) -> Result<Value, String> {
+    let Some(id) = digits(guild_id) else { return Err("Unknown server".into()) };
+    let res = req(app, "GET_CHANNELS", json!({ "guild_id": id })).await?;
+    let list: Vec<Value> = res["channels"].as_array().into_iter().flatten().filter(|c| c["type"] == 0 || c["type"] == 5).cloned().collect();
+    let mut out: Vec<(f64, Value)> = Vec::new();
+    for c in list {
+        let ch = request(app, "GET_CHANNEL", json!({ "channel_id": c["id"] }), None, 5000).await.ok();
+        let position = ch.as_ref().and_then(|ch| ch["position"].as_f64()).unwrap_or(out.len() as f64);
+        let name = c["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .or_else(|| ch.as_ref().and_then(|ch| ch["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string)))
+            .unwrap_or_else(|| "Channel".into());
+        let topic = ch.as_ref().and_then(|ch| ch["topic"].as_str()).unwrap_or("");
+        out.push((position, json!({ "id": c["id"], "name": name, "topic": topic, "announcement": c["type"] == 5, "position": position })));
+    }
+    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(Value::Array(out.into_iter().map(|x| x.1).collect()))
+}
+
 /// The servers, with who is in voice on each (the avatars on their rows).
 /// Looked up a few servers at a time and kept for 20 seconds.
 pub async fn guilds(app: &AppHandle, opts: &Value) -> Result<Value, String> {

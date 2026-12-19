@@ -94,6 +94,7 @@ export function initXboxChrome(actions) {
       shortcut('library', 'grid', t('My Games and Apps'), ''),
       shortcut('store', 'bag', t('Store'), t('News and offers'), 'wide'),
       shortcut('news', 'sparkle', t('News'), t('Games and offers'), 'wide green'),
+      shortcut('social', 'friends', t('Friends and Messages'), t('Steam and Discord'), 'wide'),
       shortcut('personalize', 'image', t('Personalize Home'), t('Background, tiles and shortcuts'), 'wide')
     ),
     h('div', { class: 'xbox-clock' }),
@@ -108,7 +109,7 @@ export function initXboxChrome(actions) {
   return chrome;
 }
 
-export const XBOX_SHORTCUTS = ['library', 'store', 'news', 'personalize'];
+export const XBOX_SHORTCUTS = ['library', 'store', 'news', 'social', 'personalize'];
 
 export function activateXboxShortcut(id) {
   if (chromeActions && chromeActions[id]) chromeActions[id]();
