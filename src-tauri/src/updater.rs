@@ -370,9 +370,13 @@ fn set(app: &AppHandle, patch: Value) {
     send(app, "update:state", public_state(app));
 }
 
-/// One light check shortly after startup when Settings › System › Check
-/// Automatically is on (never while a game is running, never on a timer:
-/// the CPU belongs to the game). Manual checks live in Settings.
+/// Light checks while the launcher is open when Settings › System ›
+/// Check Automatically is on: first shortly after startup, then every
+/// 90 seconds (Edley's pick, so a just-published version shows up
+/// without restarting), pausing while a game runs and once an update
+/// is already waiting. 90s is 40 asks/hour, under GitHub's 60/hour
+/// unauthenticated limit; hitting it anyway backs off to 10 minutes
+/// quietly. Manual checks live in Settings.
 pub fn start(app: &AppHandle) {
     // A swap that failed last time says so, instead of silence.
     let failed = public_state(app)["installError"].clone();
@@ -387,16 +391,23 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(15000)).await;
-        if up(&app).timer.load(std::sync::atomic::Ordering::SeqCst) != gen {
-            return;
-        }
-        let status = public_state(&app)["status"].as_str().unwrap_or("").to_string();
-        if setting(&app, "autoUpdateCheck") != false && !game_running(&app) && status != "downloading" && status != "ready" {
-            check(&app).await;
-            let st = public_state(&app);
-            if st["status"] == "available" {
-                send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", display_version(&crate::util::js_str(&st["latest"]["version"]))), "icon": "download", "kind": "system", "template": "A" }));
+        loop {
+            if up(&app).timer.load(std::sync::atomic::Ordering::SeqCst) != gen {
+                return;
             }
+            let mut wait_ms = 90000u64;
+            let status = public_state(&app)["status"].as_str().unwrap_or("").to_string();
+            if setting(&app, "autoUpdateCheck") != false && !game_running(&app) && !["downloading", "ready", "available", "checking"].contains(&status.as_str()) {
+                check(&app).await;
+                let st = public_state(&app);
+                if st["status"] == "available" {
+                    send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", display_version(&crate::util::js_str(&st["latest"]["version"]))), "icon": "download", "kind": "system", "template": "A" }));
+                } else if st["status"] == "error" && crate::util::js_str(&st["error"]).contains("asked to wait") {
+                    set(&app, json!({ "status": "none", "error": Value::Null }));
+                    wait_ms = 600000;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
         }
     });
 }

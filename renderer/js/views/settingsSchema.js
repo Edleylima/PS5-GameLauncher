@@ -349,7 +349,7 @@ function updateItems() {
       run: () => infoDialog({ title: l.name || displayVersion(l.version), html: l.notes.split('\n').map((line) => line.replace(/^#{1,3}\s+/, '').replace(/^-\s+/, '• ').replace(/\*\*/g, '')).filter((line) => line.trim()).map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
     });
   }
-  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'Once, shortly after the launcher starts (never while a game is running), it checks our GitHub for a new version and lets you know. Turn this off to only check by hand here.'));
+  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'Every 90 seconds while the launcher is open (paused while a game is running), it checks our GitHub for a new version and lets you know, so a version just published shows up without restarting. Turn this off to only check by hand here.'));
   return items;
 }
 

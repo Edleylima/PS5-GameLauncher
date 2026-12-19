@@ -269,21 +269,35 @@ class Updater {
     this.send('update:state', this.publicState());
   }
 
-  /** One light check shortly after startup when enabled (never in a game, never on a timer). */
+  /**
+   * Light checks while the launcher is open (Edley's pick: every 90
+   * seconds, so a version we just published shows up without restarting).
+   * Never while a game runs, never once an update is already waiting.
+   * 90s is 40 asks/hour, under GitHub's 60/hour unauthenticated limit;
+   * if that limit is hit anyway (shared IP), the check backs off to
+   * 10 minutes and says nothing ugly.
+   */
   start() {
     if (this.state.installError) {
       setTimeout(() => this.send('notify', { title: 'Update failed', body: 'PS5 Game Launcher could not be installed. See Settings › System › Software Update.', icon: 'download', kind: 'system', template: 'A' }), 2500);
     }
     clearTimeout(this.timer);
-    this.timer = setTimeout(async () => {
-      if (this.settings.data.autoUpdateCheck !== false && !this.isPlaying() && this.state.status !== 'downloading' && this.state.status !== 'ready') {
+    const tick = async () => {
+      let wait = 90000;
+      if (this.settings.data.autoUpdateCheck !== false && !this.isPlaying() && !['downloading', 'ready', 'available', 'checking'].includes(this.state.status)) {
         await this.check().catch(() => {});
         const l = this.state.latest;
         if (this.state.status === 'available' && l) {
           this.send('notify', { title: 'Update available', body: `PS5 Game Launcher ${displayVersion(l.version)}`, icon: 'download', kind: 'system', template: 'A' });
+        } else if (this.state.status === 'error' && /asked to wait/i.test(this.state.error || '')) {
+          this.set({ status: 'none', error: null, checked: Date.now() });
+          wait = 600000;
         }
       }
-    }, 15000);
+      clearTimeout(this.timer);
+      this.timer = setTimeout(tick, wait);
+    };
+    this.timer = setTimeout(tick, 15000);
   }
 
   stop() {

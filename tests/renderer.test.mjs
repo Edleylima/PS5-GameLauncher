@@ -2046,3 +2046,20 @@ test('V48: junction folders open as their real folder, AppData is a place', asyn
   assert.match(releaseNotes('2.48.0'), /Arquivos de Programas abre agora/);
   assert.match(releaseNotes('2.48.0'), /AppData na lista de lugares/);
 });
+
+test('V49: update check every 90s, paused in game, quiet rate-limit backoff', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  const js = await read('main/updater.js');
+  assert.match(js, /let wait = 90000/);
+  assert.match(js, /wait = 600000/);
+  assert.match(js, /!this\.isPlaying\(\)/);
+  const rs = await read('src-tauri/src/updater.rs');
+  assert.match(rs, /let mut wait_ms = 90000u64/);
+  assert.match(rs, /wait_ms = 600000/);
+  assert.match(rs, /!game_running\(&app\)/);
+  const schema = await read('renderer/js/views/settingsSchema.js');
+  assert.match(schema, /Every 90 seconds while the launcher is open/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.49.0'), /Versão nova aparece sozinha/);
+});

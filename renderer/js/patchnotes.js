@@ -4,6 +4,17 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.49.0': {
+    from: '2.48.0',
+    sections: [
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["New Versions Show Up on Their Own", "The launcher now checks for a new version every 90 seconds while it is open, pausing while a game runs, so a version we just published shows up without restarting anything. It stays under GitHub's hourly limit, and if that limit is hit it quietly waits longer instead of showing an error. Configurações › Sistema › Atualização de software turns it off."],
+        ],
+      },
+    ],
+  },
   '2.48.0': {
     from: '2.47.0',
     sections: [
