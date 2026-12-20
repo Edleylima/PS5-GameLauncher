@@ -61,15 +61,8 @@ fn store_cache(key: String, value: Value) {
     c.insert(key, (now + TTL, value));
 }
 
-/// Current UTC time as an Epic ISO timestamp, for the effectiveDate bound
-/// that keeps not-yet-released offers out of the deals row.
-fn iso_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
-    // Civil-from-days (Howard Hinnant), inverse of metadata::parse_date_ms.
+/// Civil-from-days (Howard Hinnant), inverse of metadata::parse_date_ms.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719468;
     let era = z.div_euclid(146097);
     let doe = z.rem_euclid(146097);
@@ -80,6 +73,22 @@ fn iso_now() -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if month <= 2 { y + 1 } else { y };
+    (year, month, day)
+}
+
+fn year_of_ms(ms: i64) -> i64 {
+    civil_from_days(ms.div_euclid(86_400_000)).0
+}
+
+/// Current UTC time as an Epic ISO timestamp, for the effectiveDate bound
+/// that keeps not-yet-released offers out of the deals row.
+fn iso_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    let (year, month, day) = civil_from_days(days);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
         rem / 3600,
@@ -226,20 +235,123 @@ fn price_of(item: &Value) -> Value {
     }
 }
 
-/// Whether a promotions block has a currently-running 100%-off offer
-/// (discountPercentage is the share of the price still paid: 0 = free).
-fn free_now(item: &Value) -> bool {
-    item["promotions"]["promotionalOffers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|group| group["promotionalOffers"].as_array().into_iter().flatten())
-        .any(|offer| offer["discountSetting"]["discountPercentage"].as_i64() == Some(0))
+/// The 100%-off promotion window on an offer, if any. discountPercentage
+/// is the share of the price still paid: 0 = free. The dates decide whether
+/// that window is running now or still upcoming: Epic lists the next free
+/// game (often a "Mystery Game" placeholder) before it unlocks, and a
+/// future window must not read as free-now / coming-soon.
+#[derive(Clone, Copy, Default)]
+struct PromoWindow {
+    free_now: bool,
+    upcoming_free: bool,
+    free_from: Option<i64>,
+    free_until: Option<i64>,
+}
+
+fn promo_window(item: &Value, now: i64) -> PromoWindow {
+    let mut current: Option<(Option<i64>, Option<i64>)> = None;
+    let mut upcoming: Option<(Option<i64>, Option<i64>)> = None;
+    for (key, upcoming_list) in [("promotionalOffers", false), ("upcomingPromotionalOffers", true)] {
+        for group in item["promotions"][key].as_array().into_iter().flatten() {
+            for offer in group["promotionalOffers"].as_array().into_iter().flatten() {
+                if offer["discountSetting"]["discountPercentage"].as_i64() != Some(0) {
+                    continue;
+                }
+                let start = str_of(offer, "startDate").and_then(crate::metadata::parse_date_ms);
+                let end = str_of(offer, "endDate").and_then(crate::metadata::parse_date_ms);
+                if end.is_some_and(|e| e <= now) {
+                    continue; // window already over
+                }
+                // Without a parseable start, fall back to the old reading:
+                // the list the offer sits in says whether it is running.
+                let running = match start {
+                    Some(s) => s <= now,
+                    None => !upcoming_list,
+                };
+                if running {
+                    // Keep the soonest-ending running window.
+                    let better = match current {
+                        None => true,
+                        Some((_, cur_end)) => matches!((end, cur_end), (Some(e), Some(c)) if e < c)
+                            || matches!((end, cur_end), (Some(_), None)),
+                    };
+                    if better {
+                        current = Some((start, end));
+                    }
+                } else {
+                    // Keep the earliest upcoming window.
+                    let better = match upcoming {
+                        None => true,
+                        Some((cur_start, _)) => matches!((start, cur_start), (Some(s), Some(c)) if s < c)
+                            || matches!((start, cur_start), (Some(_), None)),
+                    };
+                    if better {
+                        upcoming = Some((start, end));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((free_from, free_until)) = current {
+        PromoWindow { free_now: true, upcoming_free: false, free_from, free_until }
+    } else if let Some((free_from, free_until)) = upcoming {
+        PromoWindow { free_now: false, upcoming_free: true, free_from, free_until }
+    } else {
+        PromoWindow::default()
+    }
+}
+
+/// Epic's placeholder seller for not-yet-revealed free games; never a real
+/// developer to show on the TV.
+fn is_test_seller(name: &str) -> bool {
+    normalize(name) == "epic dev test account"
+}
+
+/// The seller to display: empty for the placeholder test account.
+fn seller_of(item: &Value) -> &str {
+    item["seller"]["name"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && !is_test_seller(s))
+        .unwrap_or("")
+}
+
+/// The unrevealed free-game placeholder ("Mystery Game", sometimes with a
+/// suffix). Its date/seller/description are placeholders, not the game's.
+fn is_mystery_title(title: &str) -> bool {
+    let n = normalize(title);
+    n == "mystery game" || n.starts_with("mystery game ")
+}
+
+/// A description worth showing: non-empty and not just the title repeated
+/// (the placeholder offer's description is exactly its title).
+fn clean_text(text: Option<&str>, title: &str) -> String {
+    match text {
+        Some(t) if !t.trim().is_empty() && normalize(t) != normalize(title) => t.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Placeholder offers carry a far-future effectiveDate (seen: 2060-12-08),
+/// which read as "coming soon" for a game that is free right now. Anything
+/// more than five years out is not a real release date here.
+fn absurd_date(ms: i64, now: i64) -> bool {
+    year_of_ms(ms) > year_of_ms(now) + 5
+}
+
+/// The release date to display, dropping placeholder far-future dates.
+fn sane_released_ms(item: &Value, now: i64) -> Option<i64> {
+    str_of(item, "effectiveDate")
+        .and_then(crate::metadata::parse_date_ms)
+        .filter(|d| !absurd_date(*d, now))
 }
 
 /// An item in the same shape the Steam store page uses (views/store.js), so
 /// both stores share one UI. `appid` carries the Epic slug.
 fn slim(item: &Value) -> Option<Value> {
+    slim_at(item, chrono_now_ms())
+}
+
+fn slim_at(item: &Value, now: i64) -> Option<Value> {
     if adult_item(item) {
         return None;
     }
@@ -249,7 +361,17 @@ fn slim(item: &Value) -> Option<Value> {
     let wide = image_of(item, &["OfferImageWide", "DieselStoreFrontWide", "DieselGameBox", "VaultClosed", "Thumbnail"]);
     let logo = image_of(item, &["ProductLogo", "FranchiseLogo"]);
     let header = wide.as_deref().map(|u| resized(u, 616, 353));
-    let released = str_of(item, "effectiveDate").and_then(crate::metadata::parse_date_ms);
+    // Placeholder sanitizing: a mystery offer's date/seller/description are
+    // not the real game's, and a far-future effectiveDate (2060) must not
+    // mark a free-now game as coming soon.
+    let mystery = is_mystery_title(name);
+    let promo = promo_window(item, now);
+    // The free-games feed also marks the running offer with a zero price in
+    // the freegames category; keep the tile's flag consistent with that.
+    let price_free = item["price"]["totalPrice"]["discountPrice"].as_i64() == Some(0)
+        && item["categories"].as_array().into_iter().flatten().any(|c| c["path"] == "freegames");
+    let free_now_flag = promo.free_now || (price_free && !promo.upcoming_free);
+    let released = if mystery { None } else { sane_released_ms(item, now) };
     Some(json!({
         "appid": slug,
         "store": "epic",
@@ -258,18 +380,22 @@ fn slim(item: &Value) -> Option<Value> {
         "name": name,
         "type": 0,
         "price": price_of(item),
-        "comingSoon": released.is_some_and(|d| d > chrono_now_ms()),
+        "comingSoon": !mystery && !free_now_flag && released.is_some_and(|d| d > now),
         "released": released,
         "releaseText": Value::Null,
         "releaseShow": Value::Null,
         "review": Value::Null,
-        "short": item["description"].as_str().unwrap_or(""),
-        "developer": item["seller"]["name"].as_str().unwrap_or(""),
+        "short": if mystery { String::new() } else { clean_text(item["description"].as_str(), name) },
+        "developer": if mystery { "" } else { seller_of(item) },
         "publisher": "",
         "tags": [],
         "rating": Value::Null,
         "windows": true,
-        "freeNow": free_now(item),
+        "freeNow": free_now_flag,
+        "upcomingFree": promo.upcoming_free && !free_now_flag,
+        "freeFrom": promo.free_from,
+        "freeUntil": promo.free_until,
+        "mystery": mystery,
         "art": {
             "capsule": tall.as_deref().map(|u| resized(u, 300, 400)).or_else(|| header.clone()),
             "capsule2x": Value::Null,
@@ -355,22 +481,37 @@ async fn search_store(variables: Value) -> Result<Value, String> {
     }))
 }
 
+/// The free row's tiles from the promotions feed: games free right now
+/// first (feed order), then the next free game(s) — including the
+/// unrevealed mystery placeholder — by unlock date. Ordinary sales the
+/// feed also carries stay out.
+fn select_free(elements: &[Value], now: i64) -> Vec<Value> {
+    let mut current: Vec<&Value> = Vec::new();
+    let mut upcoming: Vec<(i64, &Value)> = Vec::new();
+    for item in elements {
+        let promo = promo_window(item, now);
+        let price_free = item["price"]["totalPrice"]["discountPrice"].as_i64() == Some(0)
+            && item["categories"].as_array().into_iter().flatten().any(|c| c["path"] == "freegames");
+        if promo.free_now || (price_free && !promo.upcoming_free) {
+            current.push(item);
+        } else if promo.upcoming_free {
+            upcoming.push((promo.free_from.unwrap_or(i64::MAX), item));
+        }
+    }
+    upcoming.sort_by_key(|(from, _)| *from);
+    let mut seen = std::collections::HashSet::new();
+    current
+        .into_iter()
+        .chain(upcoming.into_iter().map(|(_, item)| item))
+        .filter_map(|item| slim_at(item, now))
+        .filter(|item| seen.insert(item["appid"].as_str().unwrap_or("").to_string()))
+        .collect()
+}
+
 async fn free_games() -> Result<Value, String> {
     let j = get_json(FREE_PROMOTIONS).await?;
-    let elements = j["data"]["Catalog"]["searchStore"]["elements"].as_array();
-    // Only offers that are free right now (the feed also carries ordinary
-    // sales and upcoming promotions, which do not belong in this row).
-    let current: Vec<Value> = elements
-        .into_iter()
-        .flatten()
-        .filter(|item| {
-            free_now(item)
-                || (item["price"]["totalPrice"]["discountPrice"].as_i64() == Some(0)
-                    && item["categories"].as_array().into_iter().flatten().any(|c| c["path"] == "freegames"))
-        })
-        .cloned()
-        .collect();
-    let items = slim_list(Some(&current));
+    let elements = j["data"]["Catalog"]["searchStore"]["elements"].as_array().cloned().unwrap_or_default();
+    let items = select_free(&elements, chrono_now_ms());
     Ok(json!({ "total": items.len(), "items": items }))
 }
 
@@ -436,7 +577,9 @@ fn rank_search(result: &mut Value, typed: &str, expanded: Option<&str>) {
     }
 }
 
-/// One store list. `kind`: featured | free | deals | new | browse | search.
+/// One store list. `kind`: featured | free | deals | new | upcoming |
+/// browse | search. `start` is the page offset for the search-backed kinds
+/// (deals/new/upcoming/browse/search); `count` is capped at MAX_ITEMS.
 /// Everything is capped and cached; nothing here is called on a timer.
 pub async fn query(q: &Value) -> Result<Value, String> {
     // Try Again / Refresh Store: drop the cached answers first, so the
@@ -495,6 +638,16 @@ pub async fn query(q: &Value) -> Result<Value, String> {
         }
         "deals" => search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC", "effectiveDate": format!("[,{}]", iso_now()) }))).await?,
         "new" => search_store(base(json!({ "sortBy": "releaseDate", "sortDir": "DESC" }))).await?,
+        "upcoming" => {
+            // Truly coming soon: release date from now on, soonest first.
+            // Placeholder offers (mystery / far-future date, which slim
+            // already nulls) do not belong in this row.
+            let mut result = search_store(base(json!({ "sortBy": "releaseDate", "sortDir": "ASC", "effectiveDate": format!("[{},]", iso_now()) }))).await?;
+            if let Some(items) = result["items"].as_array_mut() {
+                items.retain(|i| i["mystery"] != true && i["released"].is_number());
+            }
+            result
+        }
         "search" => {
             if keywords.is_empty() {
                 json!({ "total": 0, "items": [] })
@@ -562,38 +715,176 @@ pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
     if let Some(hit) = cached(&key) {
         return Ok(hit);
     }
-    let variables = json!({
-        "sandboxId": namespace, "offerId": id, "locale": "pt-BR", "country": "BR",
-    });
-    let j = persisted("getCatalogOffer", &variables, OFFER_HASH).await?;
-    let offer = &j["data"]["Catalog"]["catalogOffer"];
-    if !offer.is_object() || adult_item(offer) {
+    let now = chrono_now_ms();
+    let original = catalog_offer(namespace, id).await?;
+    if !original.is_object() || adult_item(&original) {
         return Err("This game is hidden by the adult-content filter.".into());
     }
-    let about = str_of(offer, "longDescription").or_else(|| str_of(offer, "description"));
+    // The tile can point at Epic's placeholder offer for the free game
+    // (test-account seller, 2060 date, description = title, gift art) even
+    // when the game itself is revealed and free now. Try to swap in the
+    // real offer; any failure keeps the sanitized placeholder page.
+    let offer = if offer_poor(&original, now) {
+        resolve_real_offer(&original).await.unwrap_or_else(|| original.clone())
+    } else {
+        original.clone()
+    };
+    let title = str_of(&offer, "title").unwrap_or("");
+    let orig_title = str_of(&original, "title").unwrap_or("");
+    let orig_mystery = is_mystery_title(orig_title);
+    let mystery = orig_mystery || is_mystery_title(title);
+    let orig_promo = promo_window(&original, now);
+
+    let mut item = slim_at(&offer, now);
+    if let Some(obj) = item.as_mut().and_then(|i| i.as_object_mut()) {
+        // The free window belongs to the tile's offer, not necessarily to
+        // the resolved real one: preserve it (and the mystery flag).
+        if orig_promo.free_now || orig_promo.upcoming_free || orig_promo.free_from.is_some() || orig_promo.free_until.is_some() {
+            obj.insert("freeNow".into(), json!(orig_promo.free_now));
+            obj.insert("upcomingFree".into(), json!(orig_promo.upcoming_free && !orig_promo.free_now));
+            obj.insert("freeFrom".into(), json!(orig_promo.free_from));
+            obj.insert("freeUntil".into(), json!(orig_promo.free_until));
+        }
+        if mystery {
+            obj.insert("mystery".into(), json!(true));
+            obj.insert("comingSoon".into(), json!(false));
+        }
+    }
+    let field = |k: &str| item.as_ref().map(|i| i[k].clone()).unwrap_or(Value::Null);
+    let free_now_flag = field("freeNow") == true || orig_promo.free_now;
+    let about = if mystery {
+        Value::Null
+    } else {
+        match real_text(&offer, "longDescription", title).or_else(|| real_text(&offer, "description", title)) {
+            Some(text) => json!(text),
+            None => Value::Null,
+        }
+    };
+    let seller = if mystery { "" } else { seller_of(&offer) };
+    let released = if mystery {
+        Value::Null
+    } else {
+        match str_of(&offer, "effectiveDate") {
+            Some(d) if sane_released_ms(&offer, now).is_some() => json!(d.chars().take(10).collect::<String>()),
+            _ => Value::Null,
+        }
+    };
     let result = json!({
-        "item": slim(offer),
+        "item": item,
         "name": offer["title"],
-        "free": price_of(offer)["free"] == true,
+        "free": price_of(&offer)["free"] == true || free_now_flag,
+        "freeNow": free_now_flag,
+        "upcomingFree": field("upcomingFree") == true || (orig_promo.upcoming_free && !free_now_flag),
+        "freeFrom": if field("freeFrom").is_null() { json!(orig_promo.free_from) } else { field("freeFrom") },
+        "freeUntil": if field("freeUntil").is_null() { json!(orig_promo.free_until) } else { field("freeUntil") },
+        "mystery": mystery,
         "about": about,
-        "short": offer["description"],
-        "developers": [offer["seller"]["name"].clone()],
+        "short": if mystery { String::new() } else { clean_text(offer["description"].as_str(), title) },
+        "developers": if seller.is_empty() { Vec::<&str>::new() } else { vec![seller] },
         "publishers": [],
         "genres": offer["tags"].as_array().map(|tags| {
             tags.iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>().join(", ")
         }).unwrap_or_default(),
-        "released": str_of(offer, "effectiveDate").map(|d| d.chars().take(10).collect::<String>()),
-        "comingSoon": false,
+        "released": released,
+        "comingSoon": field("comingSoon") == true,
         "features": offer["categories"].as_array().map(|cats| {
             cats.iter().filter_map(|c| c["path"].as_str()).filter(|p| !p.starts_with("games")).collect::<Vec<_>>().join(", ")
         }).unwrap_or_default(),
-        "screenshots": screenshots_of(offer),
+        "screenshots": screenshots_of(&offer),
         "movies": [],
         "dlc": [],
         "editions": [],
     });
     store_cache(key, result.clone());
     Ok(result)
+}
+
+async fn catalog_offer(namespace: &str, id: &str) -> Result<Value, String> {
+    let variables = json!({
+        "sandboxId": namespace, "offerId": id, "locale": "pt-BR", "country": "BR",
+    });
+    let j = persisted("getCatalogOffer", &variables, OFFER_HASH).await?;
+    Ok(j["data"]["Catalog"]["catalogOffer"].clone())
+}
+
+/// A description field that says something beyond repeating the title.
+fn real_text<'a>(offer: &'a Value, key: &str, title: &str) -> Option<&'a str> {
+    str_of(offer, key).filter(|t| !t.trim().is_empty() && normalize(t) != normalize(title))
+}
+
+/// Whether the fetched offer looks like Epic's free-game placeholder (or is
+/// otherwise too poor to fill the page): test-account seller, far-future
+/// date, description missing/title-only, or no long description.
+fn offer_poor(offer: &Value, now: i64) -> bool {
+    let title = str_of(offer, "title").unwrap_or("");
+    is_mystery_title(title)
+        || offer["seller"]["name"].as_str().is_some_and(is_test_seller)
+        || str_of(offer, "effectiveDate")
+            .and_then(crate::metadata::parse_date_ms)
+            .is_some_and(|d| absurd_date(d, now))
+        || real_text(offer, "description", title).is_none()
+        || real_text(offer, "longDescription", title).is_none()
+}
+
+/// Whether `candidate` fills a page `original` cannot: a real long
+/// description, description, or seller where the original has none.
+fn richer(candidate: &Value, original: &Value) -> bool {
+    let ct = str_of(candidate, "title").unwrap_or("");
+    let ot = str_of(original, "title").unwrap_or("");
+    (real_text(candidate, "longDescription", ct).is_some() && real_text(original, "longDescription", ot).is_none())
+        || (real_text(candidate, "description", ct).is_some() && real_text(original, "description", ot).is_none())
+        || (!seller_of(candidate).is_empty() && seller_of(original).is_empty())
+}
+
+/// Find the real offer behind a placeholder/poor one: search the store by
+/// the exact title and take a same-slug or exact-title candidate with a
+/// real seller and a different offer id, if its page data is richer.
+/// Best-effort only — None keeps the sanitized original, never an error.
+async fn resolve_real_offer(original: &Value) -> Option<Value> {
+    let title = str_of(original, "title")?;
+    if is_mystery_title(title) {
+        return None; // not revealed yet: there is no real game to find
+    }
+    let slug = slug_of(original);
+    let orig_id = original["id"].as_str().unwrap_or("");
+    let variables = json!({
+        "allowCountries": "BR",
+        "category": "games/edition/base|bundles/games|games/edition|editors",
+        "country": "BR",
+        "locale": "pt-BR",
+        "count": 40,
+        "start": 0,
+        "keywords": title,
+        "tag": "",
+        "onSale": false,
+        "sortBy": "relevance",
+        "sortDir": "DESC",
+        "withPrice": true,
+    });
+    let result = search_store(variables).await.ok()?;
+    let items = result["items"].as_array()?;
+    let same_slug = |c: &Value| slug.as_deref().is_some_and(|s| c["appid"].as_str() == Some(s));
+    let exact_title = |c: &Value| normalize(c["name"].as_str().unwrap_or("")) == normalize(title);
+    let mut candidates: Vec<&Value> = items
+        .iter()
+        .filter(|c| {
+            c["epicId"].as_str().is_some_and(|id| !id.is_empty() && id != orig_id)
+                && c["epicNamespace"].as_str().is_some_and(|n| !n.is_empty())
+                // slim already blanks the test-account seller.
+                && !c["developer"].as_str().unwrap_or("").is_empty()
+                && (same_slug(c) || exact_title(c))
+        })
+        .collect();
+    candidates.sort_by_key(|c| std::cmp::Reverse((same_slug(c), exact_title(c))));
+    for candidate in candidates.into_iter().take(3) {
+        let (ns, id) = (candidate["epicNamespace"].as_str()?, candidate["epicId"].as_str()?);
+        if let Ok(offer) = catalog_offer(ns, id).await {
+            if offer.is_object() && !adult_item(&offer) && richer(&offer, original) {
+                return Some(offer);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -677,7 +968,149 @@ mod tests {
             "promotionalOffers": [{ "promotionalOffers": [{ "discountSetting": { "discountPercentage": 0 } }] }],
             "upcomingPromotionalOffers": []
         });
-        assert!(free_now(&item));
-        assert!(!free_now(&offer()));
+        // No parseable dates: the old reading stands (listed = running).
+        assert!(promo_window(&item, chrono_now_ms()).free_now);
+        assert!(!promo_window(&offer(), chrono_now_ms()).free_now);
+    }
+
+    fn ms(s: &str) -> i64 {
+        crate::metadata::parse_date_ms(s).expect("date")
+    }
+
+    fn promo_offer(start: &str, end: &str, pct: i64) -> Value {
+        json!({
+            "startDate": start, "endDate": end,
+            "discountSetting": { "discountType": "PERCENTAGE", "discountPercentage": pct }
+        })
+    }
+
+    #[test]
+    fn current_free_window_carries_its_dates() {
+        let now = ms("2026-12-20T12:00:00.000Z");
+        let mut item = offer();
+        item["promotions"] = json!({
+            "promotionalOffers": [{ "promotionalOffers": [
+                promo_offer("2026-12-18T16:00:00.000Z", "2026-12-25T16:00:00.000Z", 0)
+            ] }],
+            "upcomingPromotionalOffers": []
+        });
+        let tile = slim_at(&item, now).expect("tile");
+        assert_eq!(tile["freeNow"], true);
+        assert_eq!(tile["upcomingFree"], false);
+        assert_eq!(tile["freeFrom"], ms("2026-12-18T16:00:00.000Z"));
+        assert_eq!(tile["freeUntil"], ms("2026-12-25T16:00:00.000Z"));
+        assert_eq!(tile["comingSoon"], false);
+        assert_eq!(tile["mystery"], false);
+        // An expired window is not free anymore.
+        let after = ms("2026-12-26T12:00:00.000Z");
+        let tile = slim_at(&item, after).expect("tile");
+        assert_eq!(tile["freeNow"], false);
+        assert_eq!(tile["upcomingFree"], false);
+    }
+
+    #[test]
+    fn upcoming_mystery_game_is_not_coming_soon_or_free_yet() {
+        let now = ms("2026-12-20T12:00:00.000Z");
+        let mut item = offer();
+        item["title"] = json!("Mystery Game");
+        item["description"] = json!("Mystery Game");
+        item["seller"] = json!({ "name": "Epic Dev Test Account" });
+        item["effectiveDate"] = json!("2060-12-08T00:00:00.000Z");
+        item["promotions"] = json!({
+            "promotionalOffers": [],
+            "upcomingPromotionalOffers": [{ "promotionalOffers": [
+                promo_offer("2026-12-25T16:00:00.000Z", "2027-01-01T16:00:00.000Z", 0)
+            ] }]
+        });
+        let tile = slim_at(&item, now).expect("tile");
+        assert_eq!(tile["mystery"], true);
+        assert_eq!(tile["freeNow"], false);
+        assert_eq!(tile["upcomingFree"], true);
+        assert_eq!(tile["freeFrom"], ms("2026-12-25T16:00:00.000Z"));
+        assert_eq!(tile["freeUntil"], ms("2027-01-01T16:00:00.000Z"));
+        assert_eq!(tile["comingSoon"], false);
+        assert_eq!(tile["released"], Value::Null);
+        assert_eq!(tile["developer"], "");
+        assert_eq!(tile["short"], "");
+    }
+
+    #[test]
+    fn placeholder_offer_is_sanitized() {
+        // The revealed free game seen on the TV: real title, but the
+        // placeholder's seller, 2060 date and title-only description.
+        let now = ms("2026-12-20T12:00:00.000Z");
+        let mut item = offer();
+        item["seller"] = json!({ "name": "epic dev test account" });
+        item["effectiveDate"] = json!("2060-12-08T00:00:00.000Z");
+        item["description"] = json!("Example Game");
+        let tile = slim_at(&item, now).expect("tile");
+        assert_eq!(tile["mystery"], false);
+        assert_eq!(tile["developer"], "");
+        assert_eq!(tile["short"], "");
+        assert_eq!(tile["released"], Value::Null);
+        assert_eq!(tile["comingSoon"], false);
+        assert!(offer_poor(&item, now));
+        // A normal offer with a long description is not poor.
+        let mut rich = offer();
+        rich["longDescription"] = json!("A much longer description of the game.");
+        assert!(!offer_poor(&rich, now));
+        assert!(richer(&rich, &item));
+    }
+
+    #[test]
+    fn free_now_game_with_absurd_date_is_not_coming_soon() {
+        let now = ms("2026-12-20T12:00:00.000Z");
+        let mut item = offer();
+        item["effectiveDate"] = json!("2060-12-08T00:00:00.000Z");
+        item["promotions"] = json!({
+            "promotionalOffers": [{ "promotionalOffers": [
+                promo_offer("2026-12-18T16:00:00.000Z", "2026-12-25T16:00:00.000Z", 0)
+            ] }],
+            "upcomingPromotionalOffers": []
+        });
+        let tile = slim_at(&item, now).expect("tile");
+        assert_eq!(tile["freeNow"], true);
+        assert_eq!(tile["comingSoon"], false);
+        assert_eq!(tile["released"], Value::Null);
+        assert_eq!(tile["freeUntil"], ms("2026-12-25T16:00:00.000Z"));
+    }
+
+    #[test]
+    fn free_row_lists_current_then_upcoming_and_skips_sales() {
+        let now = ms("2026-12-20T12:00:00.000Z");
+        let mut current = offer();
+        current["promotions"] = json!({
+            "promotionalOffers": [{ "promotionalOffers": [
+                promo_offer("2026-12-18T16:00:00.000Z", "2026-12-25T16:00:00.000Z", 0)
+            ] }]
+        });
+        let mut mystery = offer();
+        mystery["title"] = json!("Mystery Game");
+        mystery["id"] = json!("mystery-id");
+        mystery["productSlug"] = json!("mystery-game/home");
+        mystery["catalogNs"] = json!({ "mappings": [{ "pageSlug": "mystery-game", "pageType": "productHome" }] });
+        mystery["promotions"] = json!({
+            "upcomingPromotionalOffers": [{ "promotionalOffers": [
+                promo_offer("2026-12-25T16:00:00.000Z", "2027-01-01T16:00:00.000Z", 0)
+            ] }]
+        });
+        let mut sale = offer();
+        sale["title"] = json!("On Sale Game");
+        sale["id"] = json!("sale-id");
+        sale["productSlug"] = json!("on-sale-game/home");
+        sale["catalogNs"] = json!({ "mappings": [{ "pageSlug": "on-sale-game", "pageType": "productHome" }] });
+        sale["promotions"] = json!({
+            "promotionalOffers": [{ "promotionalOffers": [
+                promo_offer("2026-12-18T16:00:00.000Z", "2026-12-25T16:00:00.000Z", 50)
+            ] }]
+        });
+        // Feed order puts the mystery first; the row must not.
+        let items = select_free(&[mystery, sale, current], now);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["name"], "Example Game");
+        assert_eq!(items[0]["freeNow"], true);
+        assert_eq!(items[1]["name"], "Mystery Game");
+        assert_eq!(items[1]["upcomingFree"], true);
+        assert_eq!(items[1]["mystery"], true);
     }
 }

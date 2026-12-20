@@ -1051,6 +1051,15 @@ async fn finish(app: &AppHandle, app_name: &str, ok: bool, err: Option<String>) 
     pump(app);
 }
 
+/// Where Legendary installed each app (installed.json's install_path), for
+/// Settings › Storage deciding whether an Epic game may be uninstalled here.
+pub fn installed_paths(app: &AppHandle) -> HashMap<String, String> {
+    installed_in(&data(app))
+        .iter()
+        .filter_map(|(name, e)| e["install_path"].as_str().filter(|p| !p.is_empty()).map(|p| (name.clone(), p.to_string())))
+        .collect()
+}
+
 /// After the game's folder was deleted (Settings › Storage): Legendary forgets the install.
 pub async fn forget_install(app: &AppHandle, app_name: &str) {
     if installed_in(&data(app)).contains_key(app_name) {

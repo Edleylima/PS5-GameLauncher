@@ -119,7 +119,9 @@ function blockedText(g) {
   if (g.running) return 'Close the game to delete it';
   if (g.reason === 'launcher') return t('Uninstall it in {launcher}', { launcher: g.launcher });
   if (g.reason === 'shared') return 'Shares its program with other games';
-  if (g.reason === 'unknown') return 'Its folder isn’t clear: delete it yourself';
+  if (g.reason === 'epic-no-manifest') return 'No Epic install record was found: uninstall it in the Epic Games Launcher';
+  if (g.reason === 'epic-mismatch') return 'Its Epic install record doesn’t match its folder: uninstall it in the Epic Games Launcher';
+  if (g.reason === 'epic-path' || g.reason === 'unknown') return 'Its folder isn’t clear: delete it yourself';
   return '';
 }
 
@@ -132,19 +134,37 @@ const canDelete = (g) => g.deletable && !g.running;
 export async function deleteGames(list) {
   if (!list.length) return false;
   const steam = list.filter((g) => g.source === 'steam');
-  const pc = list.filter((g) => g.source !== 'steam' && g.source !== 'emulator');
+  const epic = list.filter((g) => g.source === 'epic');
+  const pc = list.filter((g) => g.source !== 'steam' && g.source !== 'epic' && g.source !== 'emulator');
   // Emulated games: their ROM file (saves stay with the emulator).
   const roms = list.filter((g) => g.source === 'emulator');
+  const allEpic = epic.length === list.length;
   const names = list.slice(0, 5).map((g) => `• ${g.name}`);
   if (list.length > 5) names.push(t('and {n} more', { n: list.length - 5 }));
   const lines = [names.join('\n')];
+  const knownSize = list.reduce((n, g) => n + (g.size || 0), 0);
+  if (knownSize) lines.push(t('{size} of space will be freed.', { size: fmtSize(knownSize) }));
   if (steam.length) lines.push(t('Steam closes and starts again in the background to remove its games. Saves in Steam Cloud stay.'));
+  if (epic.length) {
+    lines.push(
+      `${t('Uninstalled here, without opening the Epic Games Launcher. Only the game folder below is deleted for good, not moved to the Recycle Bin. Saves and settings outside it — in Documents, AppData and Epic cloud — stay, and the game stays in your Epic library to install again:')}\n${epic
+        .map((g) => g.root)
+        .join('\n')}`
+    );
+    lines.push(t('If the Epic Games Launcher is open, it closes first and stays closed. A download in progress pauses and continues when it opens again.'));
+  }
   if (pc.length) lines.push(`${t('These folders are deleted for good, not moved to the Recycle Bin:')}\n${pc.map((g) => g.root).join('\n')}`);
   if (roms.length) lines.push(`${t('These game files are deleted for good, not moved to the Recycle Bin. Saves stay in the emulator:')}\n${roms.map((g) => g.root).join('\n')}`);
   const ok = await confirmDialog({
-    title: list.length === 1 ? t('Delete {name}?', { name: list[0].name }) : t('Delete {n} games?', { n: list.length }),
+    title: allEpic
+      ? list.length === 1
+        ? t('Uninstall {name}?', { name: list[0].name })
+        : t('Uninstall {n} games?', { n: list.length })
+      : list.length === 1
+        ? t('Delete {name}?', { name: list[0].name })
+        : t('Delete {n} games?', { n: list.length }),
     message: lines.join('\n\n'),
-    confirmLabel: 'Delete',
+    confirmLabel: allEpic ? 'Uninstall' : 'Delete',
     danger: true,
   });
   if (!ok) return false;
@@ -152,7 +172,14 @@ export async function deleteGames(list) {
   const freed = list.filter((g) => res.deleted.includes(g.id)).reduce((n, g) => n + (g.size || 0), 0);
   if (res.deleted.length) {
     pushNotification({
-      title: res.deleted.length === 1 ? t('Deleted {name}', { name: list.find((g) => g.id === res.deleted[0]).name }) : t('Deleted {n} games', { n: res.deleted.length }),
+      title:
+        res.deleted.length === 1
+          ? list.find((g) => g.id === res.deleted[0]).source === 'epic'
+            ? t('Uninstalled {name}', { name: list.find((g) => g.id === res.deleted[0]).name })
+            : t('Deleted {name}', { name: list.find((g) => g.id === res.deleted[0]).name })
+          : allEpic
+            ? t('Uninstalled {n} games', { n: res.deleted.length })
+            : t('Deleted {n} games', { n: res.deleted.length }),
       body: freed ? t('{size} free again', { size: fmtSize(freed) }) : '',
       icon: 'trash',
       kind: 'system',
@@ -160,7 +187,13 @@ export async function deleteGames(list) {
   }
   for (const f of res.failed) {
     const g = list.find((x) => x.id === f.id);
-    pushNotification({ error: true, title: t('Couldn’t delete {name}', { name: g ? g.name : '' }), body: t(f.error), icon: 'info', kind: 'system' });
+    pushNotification({
+      error: true,
+      title: g && g.source === 'epic' ? t('Couldn’t uninstall {name}', { name: g.name }) : t('Couldn’t delete {name}', { name: g ? g.name : '' }),
+      body: t(f.error),
+      icon: 'info',
+      kind: 'system',
+    });
   }
   await loadStorage();
   return res.deleted.length > 0;
@@ -172,15 +205,21 @@ export async function deleteGame(game) {
   const g = st.games.find((x) => x.id === game.id);
   if (!g || !canDelete(g)) {
     sfx.error();
-    pushNotification({ error: true, title: t('Couldn’t delete {name}', { name: game.name }), body: g ? t(blockedText(g)) : t('It isn’t installed on this PC.'), icon: 'info', kind: 'system' });
+    pushNotification({
+      error: true,
+      title: game.source === 'epic' ? t('Couldn’t uninstall {name}', { name: game.name }) : t('Couldn’t delete {name}', { name: game.name }),
+      body: g ? t(blockedText(g)) : t('It isn’t installed on this PC.'),
+      icon: 'info',
+      kind: 'system',
+    });
     return false;
   }
   return deleteGames([g]);
 }
 
-/** Whether a game's Options get a Delete entry (Steam and PC games on this PC). */
+/** Whether a game's Options get a Delete/Uninstall entry (Steam, Epic and PC games on this PC). */
 export function offersDelete(game) {
-  return game && (game.source === 'steam' || game.source === 'folder' || game.source === 'manual' || game.source === 'emulator') && game.installed !== false;
+  return game && (game.source === 'steam' || game.source === 'epic' || game.source === 'folder' || game.source === 'manual' || game.source === 'emulator') && game.installed !== false;
 }
 
 const SORTS = [

@@ -375,15 +375,30 @@ async fn sample_operations() {
             let Some(actions) = actions else { continue };
             let stats = &op["progress"]["bpsOngoingStats"];
             for a in actions {
-                let (Some(ns), Some(item)) = (a["sandboxId"].as_str(), a["itemId"].as_str()) else { continue };
-                // The log keys a product "namespace:item:appName"; the API
-                // names the same namespace and item (artifactId may be a hash).
+                let Some(ns) = a["sandboxId"].as_str() else { continue };
+                // The log keys a product "namespace:item:appName". The
+                // launcher's own operations may omit itemId (its Repair
+                // actions do) and artifactId may be a hash, so requiring
+                // itemId silently dropped every operation and the screen
+                // fell back to the I/O estimate (95 MB shown for a 14.6 GB
+                // download on the TV, V51). Match what is there: item or
+                // artifact when named, else the only active product in
+                // that namespace, else the only active product at all
+                // (the launcher fetches one download at a time).
+                let item = a["itemId"].as_str().unwrap_or("");
                 let artifact = a["artifactId"].as_str().unwrap_or("");
-                let key = s.products.keys().find(|k| {
-                    let mut parts = k.split(':');
-                    let (kns, kitem, kapp) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-                    (kns == ns && kitem == item) || (!artifact.is_empty() && kapp == artifact)
-                }).cloned();
+                let parts = |k: &str| {
+                    let mut p = k.split(':');
+                    (p.next().unwrap_or("").to_string(), p.next().unwrap_or("").to_string(), p.next().unwrap_or("").to_string())
+                };
+                let active: Vec<String> = s.products.iter().filter(|(_, p)| status_of(&p.state).is_some()).map(|(k, _)| k.clone()).collect();
+                let key = active.iter().find(|k| {
+                    let (kns, kitem, kapp) = parts(k);
+                    kns == ns && ((!item.is_empty() && kitem == item) || (!artifact.is_empty() && kapp == artifact))
+                }).cloned().or_else(|| {
+                    let in_ns: Vec<&String> = active.iter().filter(|k| parts(k).0 == ns).collect();
+                    if in_ns.len() == 1 { Some(in_ns[0].clone()) } else if active.len() == 1 { Some(active[0].clone()) } else { None }
+                });
                 let Some(key) = key else { continue };
                 if seen.contains(&key) {
                     continue;
@@ -460,7 +475,11 @@ async fn sample_io(app: &AppHandle) {
         s.io_pids.retain(|pid, _| alive.contains(pid));
         s.io_virtual = Some(v);
     }
-    let now = Io { t: now_ms(), pid: 1, other: s.io_virtual.unwrap().0 };
+    // Fallback only (the Install API normally wins): the "other" counter
+    // barely moved on the TV while Epic wrote 15.9 MB/s to disk, so the
+    // estimate follows whichever counter grows more.
+    let v = s.io_virtual.unwrap();
+    let now = Io { t: now_ms(), pid: 1, other: v.0.max(v.1) };
     s.samples.retain(|x| now.t - x.t <= 30000);
     s.samples.push(now);
     let recent: Vec<Io> = s.samples.iter().copied().filter(|x| now.t - x.t <= 4000).collect();

@@ -296,6 +296,39 @@
   color: var(--text-2);
 }
 
+/* Epic's free-game timer beside the price, and on its own line in the promo
+   and on a game's page. Tabular digits, so it ticks without jitter. */
+.sp-count {
+  color: var(--text-2);
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-count-line {
+  display: flex;
+  align-items: baseline;
+  gap: 1.4rem;
+  font-size: 2.6rem;
+  font-weight: 600;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.5);
+}
+
+.sp-count-label {
+  color: var(--text-2);
+  font-size: 0.85em;
+  font-weight: 400;
+}
+
+.sa-count {
+  margin-top: 1.4rem;
+}
+
+.sa-count .sp-count-line {
+  font-size: 2.8rem;
+}
+
 .sp-owned svg {
   width: 2rem;
   height: 2rem;

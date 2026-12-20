@@ -276,13 +276,24 @@ class EpicDownloads {
           const actions = (op.request && op.request.body && op.request.body.actions) || op.actions || [];
           const stats = (op.progress && op.progress.bpsOngoingStats) || {};
           for (const a of actions) {
-            if (!a || !a.sandboxId || !a.itemId) continue;
-            // The log keys a product "namespace:item:appName"; the API
-            // names the same namespace and item (artifactId may be a hash).
-            const key = [...this.products.keys()].find((k) => {
+            if (!a || !a.sandboxId) continue;
+            // The log keys a product "namespace:item:appName". The
+            // launcher's own operations may omit itemId and artifactId
+            // may be a hash, so requiring itemId silently dropped every
+            // operation and the screen fell back to the I/O estimate
+            // (95 MB shown for a 14.6 GB download on the TV, V51). Match
+            // what is there, else the only active product in that
+            // namespace, else the only active product at all.
+            const active = [...this.products.keys()].filter((k) => statusOf(this.products.get(k).state));
+            let key = active.find((k) => {
               const [ns, item, app] = k.split(':');
-              return (ns === a.sandboxId && item === a.itemId) || (a.artifactId && app === a.artifactId);
+              return ns === a.sandboxId && ((a.itemId && item === a.itemId) || (a.artifactId && app === a.artifactId));
             });
+            if (!key) {
+              const inNs = active.filter((k) => k.split(':')[0] === a.sandboxId);
+              if (inNs.length === 1) key = inNs[0];
+              else if (active.length === 1) key = active[0];
+            }
             if (!key || seen.has(key)) continue;
             seen.add(key);
             const done = Number(stats.downloadedBytes) || 0;
@@ -347,7 +358,9 @@ class EpicDownloads {
         }
         for (const pid of [...this.ioPids.keys()]) if (!alive.has(pid)) this.ioPids.delete(pid);
       }
-      const now = { t: Date.now(), pid: 1, other: this.ioVirtual.other, write: this.ioVirtual.write, read: this.ioVirtual.read };
+      // Fallback only: "other" barely moved on the TV while Epic wrote
+      // to disk, so follow whichever counter grows more.
+      const now = { t: Date.now(), pid: 1, other: Math.max(this.ioVirtual.other, this.ioVirtual.write), write: this.ioVirtual.write, read: this.ioVirtual.read };
       this.samples = this.samples.filter((x) => now.t - x.t <= 30000);
       this.samples.push(now);
       const first = this.samples.find((x) => now.t - x.t <= 4000);

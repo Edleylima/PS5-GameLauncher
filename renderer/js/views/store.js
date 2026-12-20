@@ -95,7 +95,7 @@ const epicQuery = (kind, extra = {}, refresh = false) => {
   return withRetry(() => {
     const r = refresh && first;
     first = false;
-    return api.epicStoreQuery({ kind, start: 0, count: 18, ...extra, ...(r ? { refresh: true } : {}) });
+    return api.epicStoreQuery({ kind, start: 0, count: 24, ...extra, ...(r ? { refresh: true } : {}) });
   });
 };
 
@@ -131,6 +131,10 @@ const GENRES = [
   [1664, 'Puzzle'],
   [3859, 'Multiplayer'],
   [492, 'Indie'],
+  [1695, 'Open World'],
+  [1685, 'Co-op'],
+  [1662, 'Survival'],
+  [1716, 'Roguelike'],
 ];
 
 let tagNames = null;
@@ -242,13 +246,85 @@ export function releaseLabel(item) {
   return t(item.releaseShow === 'text_tba' ? 'To Be Announced' : 'Coming Soon');
 }
 
-export function priceHtml(item, { owned = true } = {}) {
+/* Epic's free-game timer, as the Epic store shows it: a game free right now
+ * counts down to freeUntil, next week's (often the mystery game) counts down
+ * to its unlock at freeFrom. The backend puts freeNow / freeUntil / freeFrom
+ * (epoch ms) / upcomingFree / mystery on the item. */
+
+/** A remaining time in Epic's format: days when there are any, then HH:MM:SS
+ * ("1d 02:03:04", "02:03:04"). Pure, for tests. */
+export function countdownText(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n) => String(n).padStart(2, '0');
+  const hms = `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+  const d = Math.floor(s / 86400);
+  return d ? `${d}d ${hms}` : hms;
+}
+
+/** Which countdown an item is on, if any: { kind: 'until' | 'from', at }. A
+ * future unlock wins over a free window (the mystery game carries both). */
+function freeWindow(item, now) {
+  if (!item) return null;
+  if ((item.upcomingFree || item.mystery) && item.freeFrom > now) return { kind: 'from', at: item.freeFrom };
+  if (item.freeUntil > now) return { kind: 'until', at: item.freeUntil };
+  return null;
+}
+
+/** The countdown line for an item ("Ends in 1d 02:03:04" / "Unlocks in …"),
+ * or '' when it is on no timer. Pure given `now`, for tests. */
+export function freeCountdownText(item, now = Date.now()) {
+  const w = freeWindow(item, now);
+  if (!w) return '';
+  return t(w.kind === 'until' ? 'Ends in {time}' : 'Unlocks in {time}', { time: countdownText(w.at - now) });
+}
+
+/** The bare ticking timer beside a tile's price; the view's one interval
+ * rewrites its text (see tickCountdowns). */
+const countSpan = (w, now) => `<span class="sp-count" data-free-${w.kind}="${w.at}">${countdownText(w.at - now)}</span>`;
+
+/** The countdown on its own line, with its label, for Latest's promo and a
+ * game's page top. Only the inner span ticks. */
+export function freeCountdownHtml(item, now = Date.now()) {
+  const w = freeWindow(item, now);
+  if (!w) return '';
+  const label = w.kind === 'until' ? 'Free until the timer ends' : item.mystery ? 'Mystery Game' : 'Free Soon';
+  return `<div class="sp-count-line"><span class="sp-count-label">${escapeHtml(t(label))}</span><span class="sp-count-text" data-free-${w.kind}="${w.at}" data-count-line="${w.kind}">${escapeHtml(freeCountdownText(item, now))}</span></div>`;
+}
+
+/** Rewrite every countdown text inside a view. One 1s interval per active
+ * store view (started in show(), cleared in hide()), so nothing ticks while
+ * the store is closed or a game is running. */
+function tickCountdowns(root) {
+  const now = Date.now();
+  for (const el of root.querySelectorAll('[data-free-until], [data-free-from]')) {
+    const at = Number(el.dataset.freeUntil || el.dataset.freeFrom);
+    if (!at) continue;
+    const time = countdownText(at - now);
+    el.textContent = el.dataset.countLine ? t(el.dataset.countLine === 'until' ? 'Ends in {time}' : 'Unlocks in {time}', { time }) : time;
+  }
+}
+function startCountdowns(view) {
+  stopCountdowns(view);
+  view.countTimer = setInterval(() => tickCountdowns(view.el), 1000);
+}
+function stopCountdowns(view) {
+  clearInterval(view.countTimer);
+  view.countTimer = null;
+}
+
+export function priceHtml(item, { owned = true, timer = true } = {}) {
   const g = owned ? ownedGame(item) : null;
   if (g) return `<span class="sp-owned">${icon(isInstalled(g) ? 'check' : 'library')}${escapeHtml(t(isInstalled(g) ? 'Installed' : 'In Your Library'))}</span>`;
   const p = item.price;
+  const now = Date.now();
+  const w = freeWindow(item, now);
+  const tick = timer && w ? countSpan(w, now) : '';
+  // Free never loses to "Coming Soon": a free game (now, or unlocking soon)
+  // shows as free with its timer, whatever its release state says.
+  if (w && w.kind === 'from') return `<span class="sp-soon">${escapeHtml(t('Coming Soon'))}</span>${tick}`;
+  if (item.freeNow || (p && p.free) || w) return `<span class="sp-final">${escapeHtml(t('price|Free'))}</span>${tick}`;
   if ((!p || !p.final) && item.comingSoon) return `<span class="sp-soon">${escapeHtml(releaseLabel(item))}</span>`;
   if (!p) return '';
-  if (p.free) return `<span class="sp-final">${escapeHtml(t('price|Free'))}</span>`;
   return `${p.discount ? `<span class="sp-disc">-${p.discount}%</span>` : ''}${p.original ? `<s class="sp-orig">${escapeHtml(p.original)}</s>` : ''}<span class="sp-final">${escapeHtml(p.final || '')}</span>`;
 }
 
@@ -476,17 +552,20 @@ class StrandsPage {
   /** Latest's block over its first strand: the focused game's logo, line, rating and price. */
   showPromo(item) {
     if (!this.promo || !item) return;
-    if (this.promo._appid === item.appid) return;
-    this.promo._appid = item.appid;
+    const key = `${item.appid}|${item.freeUntil || ''}|${item.freeFrom || ''}`;
+    if (this.promo._appid === key) return;
+    this.promo._appid = key;
     const name = h('div', { class: 'sp-title', text: item.name });
     const logo = item.art && (item.art.logo || item.art.logo2x) ? logoImg(item, 'sp-logo', name) : name;
     const review = item.review && item.review.label ? `<span class="sp-review">${escapeHtml(item.review.label)}</span>` : '';
+    const count = freeCountdownHtml(item);
     const body = h(
       'div',
       { class: 'sp-body' },
       h('div', { class: 'sp-logo-slot' }, logo),
       item.short ? h('div', { class: 'sp-short', text: item.short }) : null,
-      h('div', { class: 'sp-line', html: `${review}<span class="sp-pricebox">${priceHtml(item)}</span>` })
+      h('div', { class: 'sp-line', html: `${review}<span class="sp-pricebox">${priceHtml(item)}</span>` }),
+      count ? h('div', { html: count }) : null
     );
     this.promo.replaceChildren(body);
   }
@@ -894,22 +973,38 @@ export class StoreView {
     if (this.pages[key]) return this.pages[key];
     let page;
     if (this.provider === 'epic') {
-      // Same layout as Steam, fewer and smaller rows: each row is one
-      // cached request made only when this tab is first opened.
+      // Same layout as Steam: each row is one cached request made only when
+      // this tab is first opened (24 a row; the "More" rows page the same
+      // lists from 24 on, A–Z is the browse list by name).
+      const rows = (list) => {
+        for (const [title, kind, extra] of list) {
+          const strand = page.add(new Strand({ title: t(title) }));
+          page.fill(strand, (r) => epicQuery(kind, extra || {}, r), refresh);
+        }
+      };
       if (key === 'latest') {
         page = new StrandsPage(this, { featured: true });
         const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
-        page.fill(feat, (r) => epicQuery('featured', { count: 12 }, r), refresh);
-        for (const [title, kind] of [['Free Games', 'free'], ['Special Offers', 'deals'], ['New Releases', 'new']]) {
-          const strand = page.add(new Strand({ title: t(title) }));
-          page.fill(strand, (r) => epicQuery(kind, {}, r), refresh);
-        }
+        page.fill(feat, (r) => epicQuery('featured', {}, r), refresh);
+        rows([
+          ['Free Games', 'free'],
+          ['Special Offers', 'deals'],
+          ['New Releases', 'new'],
+          ['Coming Soon', 'upcoming'],
+          ['More Deals', 'deals', { start: 24 }],
+          ['More New Releases', 'new', { start: 24 }],
+          ['Name (A–Z)', 'browse', { sort: 'name' }],
+        ]);
       } else if (key === 'collections') {
         page = new StrandsPage(this);
-        for (const [title, kind] of [['Free Games', 'free'], ['Special Offers', 'deals'], ['New Releases', 'new']]) {
-          const strand = page.add(new Strand({ title: t(title) }));
-          page.fill(strand, (r) => epicQuery(kind, {}, r), refresh);
-        }
+        rows([
+          ['Free Games', 'free'],
+          ['Special Offers', 'deals'],
+          ['New Releases', 'new'],
+          ['Coming Soon', 'upcoming'],
+          ['More Deals', 'deals', { start: 24 }],
+          ['Name (A–Z)', 'browse', { sort: 'name' }],
+        ]);
       } else if (key === 'deals') {
         page = new GridPage(this, {
           load: (start, count, r) => epicQuery('deals', { start, count }, r),
@@ -930,24 +1025,30 @@ export class StoreView {
       page = new StrandsPage(this, { featured: true });
       const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
       page.fill(feat, (r) => featuredItems(r).then((items) => ({ items })), refresh);
+      const genre = (id, fallback) => [fallback, { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, id];
       const rows = [
         ['Top Sellers', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games } }],
         ['Trending', { sort: SORT.trending, filters: { released_only: true, type_filters: games } }],
         ['Special Offers', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 1 } } }],
+        ['Big Discounts', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 50 } } }],
         ['Most Played', { sort: SORT.mostPlayed, filters: { released_only: true, type_filters: games } }],
         ['Free to Play', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { only_free_items: true } } }],
+        genre(19, 'Action'),
+        genre(122, 'RPG'),
+        genre(492, 'Indie'),
         ['Coming Soon', { sort: SORT.topSellers, filters: { coming_soon_only: true, type_filters: games } }],
       ];
-      for (const [title, q] of rows) {
+      for (const [title, q, genreId] of rows) {
         const s = page.add(new Strand({ title: t(title) }));
-        page.fill(s, (r) => query({ start: 0, count: 18, ...q }, r), refresh);
+        if (genreId) genreName(genreId, title).then((n) => (s.title = n));
+        page.fill(s, (r) => query({ start: 0, count: 24, ...q }, r), refresh);
       }
     } else if (key === 'collections') {
       page = new StrandsPage(this);
       for (const [id, fallback] of GENRES) {
         const s = page.add(new Strand({ title: t(fallback) }));
         genreName(id, fallback).then((n) => (s.title = n));
-        page.fill(s, (r) => query({ start: 0, count: 18, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, r), refresh);
+        page.fill(s, (r) => query({ start: 0, count: 24, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, r), refresh);
       }
     } else if (key === 'deals') {
       page = new GridPage(this, {
@@ -1183,6 +1284,7 @@ export class StoreView {
 
   show(params = {}, dir) {
     this.active = true;
+    startCountdowns(this);
     if (dir !== 'back') {
       if (params.tab && TABS.some((x) => x.key === params.tab)) this.tab = params.tab;
       this.zone = 'page';
@@ -1196,6 +1298,7 @@ export class StoreView {
 
   hide() {
     this.active = false;
+    stopCountdowns(this);
     clearTimeout(this.heroTimer);
     heroBg.deep(false);
     // Keep the active tab for Back navigation; drop hidden tabs' image trees.
@@ -1331,10 +1434,12 @@ export class StoreAppView {
     const g = ownedGame(it || this.appid);
     if (g && isInstalled(g)) return { label: 'Play', icon: 'play', run: (el) => launchGame(g, { from: el }) };
     if (g) return { label: 'Download', icon: 'download', run: () => startInstall(g) };
-    const free = (it && it.price && it.price.free) || (this.details && this.details.free);
+    const free = (it && (it.freeNow || (it.price && it.price.free))) || (this.details && (this.details.free || this.details.freeNow));
     if (this.provider === 'epic') {
-      // Claiming/buying happens in the Epic Games Launcher.
-      return { label: free ? 'Get in Epic Games' : 'Buy in Epic Games', icon: 'external', withIcon: true, run: () => this.toStore() };
+      // Claiming/buying happens in the Epic Games Launcher. Next week's
+      // free (mystery) game can't be claimed or bought yet: just view it.
+      const soonFree = !free && ((it && (it.upcomingFree || it.mystery)) || (this.details && (this.details.upcomingFree || this.details.mystery)));
+      return { label: free ? 'Get in Epic Games' : soonFree ? 'View in Epic Games' : 'Buy in Epic Games', icon: 'external', withIcon: true, run: () => this.toStore() };
     }
     if (free) return { label: 'Download', icon: 'download', run: () => installFree(it || { appid: this.appid, name: '' }) };
     const soon = (it && it.comingSoon) || (this.details && this.details.comingSoon);
@@ -1355,11 +1460,35 @@ export class StoreAppView {
     );
   }
 
+  /** The item with the details' free-game fields over it: Epic's page result
+   * carries freeUntil / freeFrom / upcomingFree / mystery beside the item as
+   * well as on it, and the fresher answer wins. */
+  freeItem() {
+    const it = this.item || { name: '', art: {} };
+    const d = this.details || {};
+    if (!d.freeUntil && !d.freeFrom && !d.freeNow && !d.upcomingFree && !d.mystery) return it;
+    return {
+      ...it,
+      freeNow: it.freeNow || d.freeNow,
+      freeUntil: d.freeUntil || it.freeUntil,
+      freeFrom: d.freeFrom || it.freeFrom,
+      upcomingFree: it.upcomingFree || d.upcomingFree,
+      mystery: it.mystery || d.mystery,
+    };
+  }
+
+  /** What the top shows, as a key: button, price (without the ticking timer,
+   * whose seconds change on their own), free window, video, about, error. */
+  topKeyOf(it) {
+    const d = this.details || {};
+    const showVideo = trailersEnabled() && (this.provider === 'epic' || !this.details || playableMovies(d.movies).length > 0);
+    return `${this.primary().label}|${priceHtml(it, { timer: false })}|${it.freeUntil || ''}|${it.freeFrom || ''}|${showVideo}|${d.about ? 1 : 0}|${this.error ? 1 : 0}`;
+  }
+
   renderTop() {
     if (!this.topEl) return;
     // Only when its button or price changes (the library, a download), not on every progress tick.
-    const key = `${this.primary().label}|${priceHtml(this.item)}`;
-    if (key === this.topKey) return;
+    if (this.topKeyOf(this.freeItem()) === this.topKey) return;
     const fresh = this.buildTop();
     this.topEl.replaceWith(fresh);
     this.topEl = fresh;
@@ -1388,7 +1517,9 @@ export class StoreAppView {
     const p = this.primary();
     const movies = playableMovies(d.movies);
     const showVideo = trailersEnabled() && (this.provider === 'epic' || !this.details || movies.length > 0);
-    this.topKey = `${p.label}|${priceHtml(it)}|${showVideo}|${d.about ? 1 : 0}|${this.error ? 1 : 0}`;
+    const freeIt = this.freeItem();
+    const count = freeCountdownHtml(freeIt);
+    this.topKey = this.topKeyOf(freeIt);
     const actions = [
       p,
       this.error ? { label: 'Try Again', icon: 'refresh', withIcon: true, run: () => this.reloadDetails() } : null,
@@ -1422,7 +1553,8 @@ export class StoreAppView {
         it.comingSoon || d.comingSoon || d.released ? h('span', { class: 'sa-date', text: it.comingSoon || d.comingSoon ? releaseLabel(it) : d.released }) : null,
         d.genres ? h('span', { class: 'sa-genres', text: d.genres }) : null
       ),
-      h('div', { class: 'sa-price', html: [priceHtml(it, { owned: false }), ownedGame(it) ? priceHtml(it) : ''].filter(Boolean).join(' ') }),
+      h('div', { class: 'sa-price', html: [priceHtml(freeIt, { owned: false }), ownedGame(freeIt) ? priceHtml(freeIt) : ''].filter(Boolean).join(' ') }),
+      count ? h('div', { class: 'sa-count', html: count }) : null,
       h('div', { class: 'sa-actions' }, ...btns),
       d.short || it.short ? h('div', { class: 'sa-short', text: d.short || it.short }) : null,
       d.about ? h('div', { class: 'sa-about-preview', text: d.about.replace(/^#\s*/gm, '').split(/\n{2,}/).filter(Boolean).slice(0, 2).join(' ') }) : null,
@@ -1640,6 +1772,7 @@ export class StoreAppView {
 
   show(params = {}, dir) {
     this.active = true;
+    startCountdowns(this);
     if (dir === 'back' && this.appid) {
       this.focusRow(this.r, null, true);
       const it = this.item;
@@ -1653,6 +1786,7 @@ export class StoreAppView {
 
   hide() {
     this.active = false;
+    stopCountdowns(this);
     this.gen = (this.gen || 0) + 1;
     heroBg.deep(false);
   }

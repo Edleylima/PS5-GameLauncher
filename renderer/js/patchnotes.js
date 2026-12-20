@@ -4,6 +4,26 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.52.0': {
+    from: '2.51.0',
+    sections: [
+      {
+        id: 'store', icon: 'store', title: 'Store',
+        items: [
+          ["The Free Game Shows Its Countdown", "The Epic free game of the day showed as Coming Soon, with no time left. Now it shows Free with the countdown ticking down like the Epic store itself — on the tile, in the big promo and at the top of the game's page — and the next mystery game counts down to when it unlocks."],
+          ["Real Information on Epic Games", "An Epic game page showed a 2060 release date, Epic Dev Test Account as the developer and no description: those are placeholder data from the mystery-game offer. Now placeholders are hidden and the launcher looks up the game's real offer, so the page shows the real description, developer and release date."],
+          ["Fuller Stores", "The Steam store's main screen goes from 7 rows to 11 (big discounts, Action, RPG and Indie join in) and Collections gains Open World, Co-op, Survival and Roguelike. The Epic store goes from 4 rows to 8 (free games, coming soon, more deals, more new releases and A–Z), and its Collections from 3 to 6. Rows load only when the store tab opens; nothing runs in the background."],
+        ],
+      },
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Epic Download Numbers, For Real This Time", "The V51 fix still showed numbers far from Epic's on the TV: Epic's own download service answers, but its operations do not always name the game the way the launcher expected, so every answer was thrown away and the old estimate showed instead. Now the operation is matched to the game by whatever it does name, and the estimate only remains if the service does not answer at all. Steam downloads keep the V51 counting, checked the same way."],
+          ["Uninstall Epic Games Right Here", "Epic games can now be uninstalled from the game's Manage menu and from Settings › Storage, without opening Epic. The confirmation shows the exact folder that will be deleted for good and how much space it frees; saves and settings outside that folder stay, and the game remains in your Epic library to reinstall. If Epic is open it closes first and stays closed. When the launcher cannot prove which folder belongs to the game, it refuses and says so instead of guessing."],
+        ],
+      },
+    ],
+  },
   '2.51.0': {
     from: '2.50.0',
     sections: [

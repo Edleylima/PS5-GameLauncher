@@ -972,8 +972,9 @@ async function manageGame(game, anchor) {
             },
           }
         : null,
-      // Uninstall: the game's files go (Steam's way for Steam games), see Settings › Storage.
-      installed && offersDelete(game) ? { label: 'Delete', icon: 'trash', danger: true, run: () => deleteGame(findGame(id) || game) } : null,
+      // Uninstall: the game's files go (Steam's way for Steam games, Epic's
+      // record and folder for Epic games), see Settings › Storage.
+      installed && offersDelete(game) ? { label: game.source === 'epic' ? 'Uninstall' : 'Delete', icon: 'trash', danger: true, run: () => deleteGame(findGame(id) || game) } : null,
       {
         label: 'Remove from Library',
         icon: 'trash',

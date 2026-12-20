@@ -2293,3 +2293,100 @@ test('V51: download numbers match the store, Epic and Steam', async () => {
   assert.match(releaseNotes('2.51.0'), /Novidades da V51/);
   assert.match(releaseNotes('2.51.0'), /Números de download batendo com a loja/);
 });
+
+test('epic games uninstall from the launcher only with a matching Epic record and a safe folder', async () => {
+  const { createRequire } = await import('node:module');
+  const { planEpicUninstall, filterInstallations, epicRunningFromTasklist, epicBusyItem } = createRequire(import.meta.url)('../main/epicuninstall.js');
+  document.getElementById = document.getElementById || (() => null);
+  globalThis.ResizeObserver = globalThis.ResizeObserver || class { observe() {} unobserve() {} disconnect() {} };
+  const { offersDelete } = await import('../renderer/js/views/storage.js');
+  // The menu offers it for an installed Epic game (both interface modes share
+  // the menu), never for one that isn't installed.
+  assert.equal(offersDelete({ source: 'epic', installed: true }), true);
+  assert.equal(offersDelete({ source: 'epic', installed: false }), false);
+
+  const guard = ['C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\ProgramData', 'C:\\Users\\Edley', 'D:\\Games'];
+  const insideGuard = ['C:\\Windows', 'C:\\ProgramData', 'C:\\Users\\Edley\\Documents', 'C:\\Users\\Edley\\AppData'];
+  const game = { id: 'epic-GameApp', source: 'epic', installDir: 'D:\\Epic Games\\Jogo', launch: { type: 'uri' } };
+  const manifest = (loc, extra = {}) => ({ file: 'C:\\ProgramData\\Epic\\Manifests\\a.item', appName: 'GameApp', mainGameAppName: '', installLocation: loc, ...extra });
+  const plan = (over = {}) => planEpicUninstall({ game, manifests: [], v2: [], guard, insideGuard, others: [], ...over });
+
+  // A matching classic manifest: the folder and the manifest go together.
+  const ok = plan({ manifests: [manifest('d:\\epic games\\jogo\\')] });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.root, 'D:\\Epic Games\\Jogo');
+  assert.deepEqual(ok.manifestFiles, ['C:\\ProgramData\\Epic\\Manifests\\a.item']);
+  // The new launcher's entry alone is proof too; its line is filtered out
+  // and every other line (header included) stays verbatim.
+  const v2 = [{ installationId: 'inst1', artifactId: 'GameApp', dir: 'D:\\Epic Games\\Jogo', complete: true, parentInstallationId: '' }];
+  assert.deepEqual(plan({ v2 }).v2Ids, ['inst1']);
+  const filtered = filterInstallations('{"header":1}\n{"installationId":"inst1"}\nnot json\n{"installationId":"keep"}\n', ['inst1']);
+  assert.equal(filtered.removed, 1);
+  assert.match(filtered.text, /header/);
+  assert.match(filtered.text, /not json/);
+  assert.match(filtered.text, /keep/);
+  assert.doesNotMatch(filtered.text, /inst1/);
+  // Legendary's own install record is proof when it names the same folder.
+  const legendaryGame = { ...game, launch: { type: 'legendary', app: 'GameApp' } };
+  assert.equal(plan({ game: legendaryGame, legendaryPath: 'D:\\Epic Games\\Jogo' }).ok, true);
+  assert.equal(plan({ game: legendaryGame, legendaryPath: 'E:\\Outro\\Jogo' }).reason, 'epic-mismatch');
+
+  // Refusals, never forced: no record, a record naming another folder, the
+  // library folder itself, a drive root, where saves live, a shared folder.
+  assert.equal(plan().reason, 'epic-no-manifest');
+  assert.equal(plan({ manifests: [manifest('E:\\Outro\\Jogo')] }).reason, 'epic-mismatch');
+  for (const dir of ['D:\\Epic Games', 'D:\\', 'C:\\Users\\Edley\\Documents\\Jogo', 'C:\\Users\\Edley\\AppData\\Local\\Jogo', 'C:\\Program Files', 'relative\\Jogo']) {
+    const g = { ...game, installDir: dir };
+    assert.equal(plan({ game: g, manifests: [manifest(dir)] }).reason, 'epic-path', dir);
+  }
+  assert.equal(plan({ manifests: [manifest(game.installDir)], others: ['D:\\Epic Games\\Jogo\\Outro\\jogo.exe'] }).reason, 'shared');
+  assert.equal(plan({ manifests: [manifest(game.installDir)], others: ['D:\\Epic Games\\Jogo'] }).reason, 'shared');
+  // A DLC record inside the folder goes with it; a DLC folder outside is
+  // only taken when it passes the same checks.
+  const dlcInside = manifest('D:\\Epic Games\\Jogo\\DLC', { file: 'dlc.item', appName: 'GameDlc', mainGameAppName: 'GameApp' });
+  const withDlc = plan({ manifests: [manifest(game.installDir), dlcInside] });
+  assert.equal(withDlc.ok, true);
+  assert.deepEqual(withDlc.extraRoots, []);
+  assert.deepEqual(withDlc.manifestFiles.length, 2);
+  const dlcOutside = manifest('D:\\Epic Games\\JogoDLC', { file: 'dlc.item', appName: 'GameDlc', mainGameAppName: 'GameApp' });
+  assert.deepEqual(plan({ manifests: [manifest(game.installDir), dlcOutside] }).extraRoots, ['D:\\Epic Games\\JogoDLC']);
+  const dlcUnsafe = manifest('C:\\Users\\Edley\\Documents', { file: 'dlc.item', appName: 'GameDlc', mainGameAppName: 'GameApp' });
+  assert.equal(plan({ manifests: [manifest(game.installDir), dlcUnsafe] }).reason, 'epic-path');
+
+  // Epic open, and a download of the game under way, are both detected.
+  assert.equal(epicRunningFromTasklist('EpicGamesLauncher.exe 123 Console\n'), true);
+  assert.equal(epicRunningFromTasklist('notepicgameslauncher.exe 123 Console\n'), false);
+  assert.ok(epicBusyItem([{ gameId: game.id, status: 'downloading' }], game.id));
+  assert.ok(epicBusyItem([{ gameId: game.id, status: 'paused' }], game.id));
+  assert.equal(epicBusyItem([{ gameId: game.id, status: 'available' }], game.id), undefined);
+});
+
+test('V52: free-game countdown, fuller stores, Epic numbers, pt notes', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const store = await read('../renderer/js/views/store.js');
+  // Countdown helpers and free beating Coming Soon.
+  assert.match(store, /export function countdownText/);
+  assert.match(store, /export function freeCountdownText/);
+  assert.match(store, /data-free-/);
+  // Fuller rows both stores.
+  assert.match(store, /Big Discounts/);
+  assert.match(store, /'Coming Soon', 'upcoming'/);
+  assert.match(store, /More Deals/);
+  assert.match(store, /1695/);
+  // Backend contract.
+  const epic = await read('../src-tauri/src/epicstore.rs');
+  assert.match(epic, /freeUntil/);
+  assert.match(epic, /"upcoming"/);
+  assert.match(epic, /Epic Dev Test Account/);
+  // Epic download matching no longer requires itemId (the V51 TV miss).
+  const dl = await read('../src-tauri/src/epicdownloads.rs');
+  assert.doesNotMatch(dl, /Some\(item\)\) = \(a\["sandboxId"\]/);
+  const dljs = await read('../main/epicdownloads.js');
+  assert.doesNotMatch(dljs, /!a\.sandboxId \|\| !a\.itemId/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.52.0'), /Novidades da V52/);
+  assert.match(releaseNotes('2.52.0'), /cronômetro/);
+  assert.match(releaseNotes('2.52.0'), /Desinstalar jogos da Epic/);
+  assert.doesNotMatch(releaseNotes('2.52.0'), /The Free Game|Fuller Stores|Uninstall Epic/);
+});
