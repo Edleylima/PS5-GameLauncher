@@ -4,6 +4,18 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.51.0': {
+    from: '2.50.0',
+    sections: [
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Download Numbers That Match the Store", "An Epic download showed 0%, 95 MB of 53 GB and 78 hours left while Epic itself showed 27%, 14.6 GB downloaded and 20 minutes left. The launcher was estimating progress from one Epic process's traffic counter, and the download was not in the process it picked. Now the Epic numbers come from the Epic launcher's own download service on this PC — the same downloaded and total bytes its Downloads screen shows — with the old estimate only as a fallback. Steam downloads were checked the same way: every steam.exe process is counted, and if those counters ever crawl far under the rate Steam itself logs, Steam's own rate drives the speed and the count instead."],
+          ["Speed in MB/s, Like the Stores", "Download speed now shows in MB/s, the unit Steam and Epic use on their download screens, instead of Mb/s, and the sizes in their decimal GB (14.6/53.2 GB, not 14/50) — so the numbers here can be compared with the store's at a glance."],
+        ],
+      },
+    ],
+  },
   '2.50.0': {
     from: '2.49.0',
     sections: [

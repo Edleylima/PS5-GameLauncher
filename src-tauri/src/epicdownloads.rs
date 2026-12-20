@@ -11,9 +11,15 @@
 //!    much this download fetches.
 //!  - "event Download.Started / Paused / Ended ... attempt_id=.. bytes_transferred=N".
 //!
-//! The launcher doesn't log a running byte count, so progress in between comes
-//! from EpicGamesLauncher.exe's network I/O (the helper's procIo, read about
-//! once a second while something downloads), as for Steam.
+//! The launcher doesn't log a running byte count. The exact numbers come
+//! from its own loopback Install API (api.json in the same folder names the
+//! port; GET /operations reports downloadedBytes/downloadSize per running
+//! operation — the same numbers its Downloads screen shows). The machine
+//! secret from api.json is only ever sent back to 127.0.0.1 and never
+//! logged. If the API doesn't answer (an older launcher), progress falls
+//! back to EpicGamesLauncher.exe's I/O counters (the helper's procIo, summed
+//! over every process with that name, read about once a second while
+//! something downloads), as for Steam.
 
 use crate::util::{now_ms, send};
 use crate::{launcher, library};
@@ -68,6 +74,14 @@ struct Live {
     last: f64,
 }
 
+/// Exact progress from the Install API for one app key.
+#[derive(Clone, Copy)]
+struct Op {
+    done: f64,
+    total: f64,
+    at: i64,
+}
+
 #[derive(Default)]
 struct State {
     log: Option<PathBuf>,
@@ -76,8 +90,14 @@ struct State {
     /// attempt id -> (app key, bytes it fetched), from Paused / Ended events of this log.
     attempts: HashMap<String, (String, f64)>,
     io: Option<Io>,
+    /// pid -> last counters seen, and the monotonic totals across pids.
+    io_pids: HashMap<u64, (f64, f64, f64)>,
+    io_virtual: Option<(f64, f64, f64)>,
     samples: Vec<Io>,
     speed: f64,
+    /// app key -> exact progress from the Install API, and its samples for speed.
+    ops: HashMap<String, Op>,
+    op_samples: HashMap<String, Vec<(i64, f64)>>,
     live: HashMap<String, Live>,
     /// app key -> (status last announced, game id, name, install)
     notified: HashMap<String, (String, Value, Value, bool)>,
@@ -116,6 +136,10 @@ pub fn start(app: &AppHandle) {
                 let _ = tauri::async_runtime::spawn_blocking(read_log).await;
             }
             let busy = running && STATE.lock().unwrap().products.values().any(|p| matches!(status_of(&p.state), Some("downloading" | "installing" | "queued")));
+            // The exact numbers also while paused, so the row never goes stale.
+            if running && has_active {
+                sample_operations().await;
+            }
             if busy {
                 sample_io(&app).await;
             } else {
@@ -315,20 +339,128 @@ fn launcher_running(app: &AppHandle) -> bool {
     launcher(app).monitor.program_running(PROCESS)
 }
 
+/// The exact progress from the launcher's loopback Install API: the same
+/// downloadedBytes/downloadSize its Downloads screen shows. Only ever
+/// talks to 127.0.0.1; the machine secret from api.json goes in the
+/// header the API asks for and nowhere else.
+async fn sample_operations() {
+    let Ok(text) = fs::read_to_string(base().join("api.json")) else { return };
+    let Ok(api) = serde_json::from_str::<Value>(&text) else { return };
+    let port = crate::util::num(&api["port"]) as u64;
+    let Some(secret) = api["machineSecret"].as_str().filter(|s| !s.is_empty()) else { return };
+    if port == 0 {
+        return;
+    }
+    let url = format!("http://127.0.0.1:{port}/api/v1/installation/operations");
+    let Ok(res) = crate::metadata::client()
+        .get(&url)
+        .header("x-epic-machine-secret", secret)
+        .timeout(Duration::from_millis(2500))
+        .send()
+        .await
+    else {
+        return;
+    };
+    if !res.status().is_success() {
+        return;
+    }
+    let Ok(data) = res.json::<Value>().await else { return };
+    let now = now_ms();
+    let mut s = STATE.lock().unwrap();
+    let mut seen: Vec<String> = Vec::new();
+    for bucket in ["running", "queued", "suspended"] {
+        let Some(ops) = data[bucket].as_array() else { continue };
+        for op in ops {
+            let actions = op["request"]["body"]["actions"].as_array().or_else(|| op["actions"].as_array());
+            let Some(actions) = actions else { continue };
+            let stats = &op["progress"]["bpsOngoingStats"];
+            for a in actions {
+                let (Some(ns), Some(item)) = (a["sandboxId"].as_str(), a["itemId"].as_str()) else { continue };
+                // The log keys a product "namespace:item:appName"; the API
+                // names the same namespace and item (artifactId may be a hash).
+                let artifact = a["artifactId"].as_str().unwrap_or("");
+                let key = s.products.keys().find(|k| {
+                    let mut parts = k.split(':');
+                    let (kns, kitem, kapp) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    (kns == ns && kitem == item) || (!artifact.is_empty() && kapp == artifact)
+                }).cloned();
+                let Some(key) = key else { continue };
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key.clone());
+                let done = crate::util::num(&stats["downloadedBytes"]);
+                let total = crate::util::num(&stats["downloadSize"]);
+                s.ops.insert(key.clone(), Op { done, total, at: now });
+                let samples = s.op_samples.entry(key).or_default();
+                samples.retain(|x| now - x.0 <= 30000);
+                if samples.last().is_none_or(|x| x.1 != done) {
+                    samples.push((now, done));
+                }
+            }
+        }
+    }
+    s.ops.retain(|k, op| seen.contains(k) || now - op.at <= 15000);
+    let kept: Vec<String> = s.ops.keys().cloned().collect();
+    s.op_samples.retain(|k, _| kept.contains(k));
+}
+
+/// Speed from the Install API's own byte count over the last few seconds.
+fn op_speed(s: &State, key: &str) -> f64 {
+    let Some(samples) = s.op_samples.get(key) else { return 0.0 };
+    let now = now_ms();
+    let recent: Vec<&(i64, f64)> = samples.iter().filter(|x| now - x.0 <= 6000).collect();
+    if recent.len() < 2 {
+        return 0.0;
+    }
+    let (first, last) = (recent[0], recent[recent.len() - 1]);
+    if last.0 - first.0 < 900 || last.1 < first.1 {
+        return 0.0;
+    }
+    (last.1 - first.1) / ((last.0 - first.0) as f64 / 1000.0)
+}
+
 async fn sample_io(app: &AppHandle) {
     let sys = launcher(app).system.clone();
     if !sys.available() {
         return;
     }
     let Ok(list) = sys.request("procIo", json!({ "name": PROCESS }), 3000).await else { return };
-    let Some(p) = list.as_array().and_then(|a| a.iter().max_by(|x, y| crate::util::num(&x["other"]).total_cmp(&crate::util::num(&y["other"])))) else { return };
-    let now = Io { t: now_ms(), pid: crate::util::num(&p["pid"]) as u64, other: crate::util::num(&p["other"]) };
+    let Some(list) = list.as_array().filter(|a| !a.is_empty()) else { return };
+    // Sum every EpicGamesLauncher process: picking the one with the
+    // biggest counter can land on an idle window while another process
+    // does the downloading, and the numbers crawl (95 MB shown for a
+    // 14.6 GB download, 2026-12-19). A virtual counter adds each pid's
+    // growth, so a process starting or exiting never jumps it backwards.
     let mut s = STATE.lock().unwrap();
-    if s.io.is_some_and(|io| io.pid != now.pid) {
-        // The launcher restarted: its counters started again from zero.
-        s.samples.clear();
-        s.live.clear();
+    if s.io_virtual.is_none() {
+        let mut v = (0.0, 0.0, 0.0);
+        for p in list {
+            let cur = (crate::util::num(&p["other"]), crate::util::num(&p["write"]), crate::util::num(&p["read"]));
+            s.io_pids.insert(crate::util::num(&p["pid"]) as u64, cur);
+            v.0 += cur.0;
+            v.1 += cur.1;
+            v.2 += cur.2;
+        }
+        s.io_virtual = Some(v);
+    } else {
+        let mut alive: Vec<u64> = Vec::new();
+        let mut v = s.io_virtual.unwrap();
+        for p in list {
+            let pid = crate::util::num(&p["pid"]) as u64;
+            alive.push(pid);
+            let cur = (crate::util::num(&p["other"]), crate::util::num(&p["write"]), crate::util::num(&p["read"]));
+            if let Some(was) = s.io_pids.get(&pid) {
+                v.0 += (cur.0 - was.0).max(0.0);
+                v.1 += (cur.1 - was.1).max(0.0);
+                v.2 += (cur.2 - was.2).max(0.0);
+            }
+            s.io_pids.insert(pid, cur);
+        }
+        s.io_pids.retain(|pid, _| alive.contains(pid));
+        s.io_virtual = Some(v);
     }
+    let now = Io { t: now_ms(), pid: 1, other: s.io_virtual.unwrap().0 };
     s.samples.retain(|x| now.t - x.t <= 30000);
     s.samples.push(now);
     let recent: Vec<Io> = s.samples.iter().copied().filter(|x| now.t - x.t <= 4000).collect();
@@ -392,10 +524,29 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
         let mut done = 0.0;
         let mut bps = 0.0;
         let mut phase = "";
-        if status == "downloading" && p.total == 0.0 {
+        let mut total = p.total;
+        // The Install API's own numbers win over every estimate: they are
+        // what the Epic Downloads screen itself shows.
+        let op = s.ops.get(&key).copied().filter(|op| now_ms() - op.at < 10000 && (op.total > 0.0 || op.done > 0.0));
+        if let Some(op) = op {
+            if op.total > 0.0 {
+                total = op.total;
+            }
+            done = op.done.min(if total > 0.0 { total } else { op.done });
+            if status == "downloading" {
+                bps = op_speed(&s, &key);
+            }
+            if status == "downloading" && total > 0.0 && done >= total {
+                status = "installing";
+                phase = "committing";
+                bps = 0.0;
+            }
+            taken = true;
+        }
+        if status == "downloading" && total == 0.0 {
             phase = "preparing";
         }
-        if status == "downloading" && p.total > 0.0 && !taken {
+        if op.is_none() && status == "downloading" && p.total > 0.0 && !taken {
             if let Some(io) = s.io.filter(|io| now_ms() - io.t < 10000) {
                 if !s.live.get(&key).is_some_and(|l| l.pid == io.pid && l.total == p.total) {
                     let lv = anchor(&s, &key, &p, io);
@@ -416,9 +567,11 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
                     l.last = done;
                 }
             }
-        } else if let Some(lv) = s.live.get(&key).filter(|l| l.total == p.total) {
-            // Paused or queued again: where it got to.
-            done = lv.last.min(p.total);
+        } else if op.is_none() {
+            if let Some(lv) = s.live.get(&key).filter(|l| l.total == p.total) {
+                // Paused or queued again: where it got to.
+                done = lv.last.min(p.total);
+            }
         }
         let install = p.install || !*game_installed;
         out.push(json!({
@@ -429,12 +582,12 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
             "status": status,
             "phase": phase,
             "install": install,
-            "total": p.total,
+            "total": total,
             "done": done,
             "stageTotal": 0,
             "staged": 0,
             "speed": crate::util::js_round(bps),
-            "eta": if bps > 0.0 && p.total > done { json!(crate::util::js_round((p.total - done) / bps)) } else { Value::Null },
+            "eta": if bps > 0.0 && total > done { json!(crate::util::js_round((total - done) / bps)) } else { Value::Null },
             "error": "",
             "scheduled": 0,
             "launcherRunning": running,

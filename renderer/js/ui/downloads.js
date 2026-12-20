@@ -26,12 +26,18 @@ export function fmtLeft(sec) {
   return t('{h} h {m} min left', { h: Math.floor(m / 60), m: m % 60 });
 }
 
-/** Convert bytes/s to decimal network-speed units; sizes stay in bytes. */
+/**
+ * Speed in the units the stores themselves show (MB/s, like Steam's and
+ * Epic's download screens), so the numbers can be compared at a glance.
+ * It used to be Mb/s, which read as a different, wrong number next to
+ * the store's 34,5 MB/s.
+ */
 export function fmtSpeed(bytesPerSecond) {
   if (!(bytesPerSecond > 0) || !Number.isFinite(bytesPerSecond)) return '';
-  const megabits = (bytesPerSecond * 8) / 1_000_000;
-  if (megabits >= 1000) return `${(megabits / 1000).toFixed(2)} Gb/s`;
-  return `${megabits.toFixed(megabits < 1 ? 2 : 1)} Mb/s`;
+  if (bytesPerSecond >= 1_000_000_000) return `${(bytesPerSecond / 1_000_000_000).toFixed(2)} GB/s`;
+  if (bytesPerSecond >= 1_000_000) return `${(bytesPerSecond / 1_000_000).toFixed(1)} MB/s`;
+  if (bytesPerSecond >= 1000) return `${Math.round(bytesPerSecond / 1000)} KB/s`;
+  return `${Math.round(bytesPerSecond)} B/s`;
 }
 
 /** What is happening, in a few words. */
@@ -74,22 +80,35 @@ export function progressOf(d) {
   return d.total > 0 ? Math.min(1, d.done / d.total) : 0;
 }
 
+/**
+ * A download's size in the stores' own units (decimal GB, one decimal:
+ * Epic showed 14,6/53,2 GB for the same bytes binary formatting called
+ * 14/50 GB).
+ */
+export function fmtDownloadBytes(n) {
+  if (!(n > 0)) return '0 MB';
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)} GB`;
+  if (n >= 1_000_000) return `${Math.round(n / 1_000_000)} MB`;
+  if (n >= 1000) return `${Math.round(n / 1000)} KB`;
+  return `${Math.round(n)} B`;
+}
+
 /** "8.0 GB/23.3 GB (10 min left)" for the Downloads screen. */
 export function sizeLine(d) {
   if (!d || !d.total) return '';
   const left = d.status === 'downloading' ? fmtLeft(d.eta) : '';
-  return `${fmtBytes(d.done)}/${fmtBytes(d.total)}${left ? ` (${left})` : ''}`;
+  return `${fmtDownloadBytes(d.done)}/${fmtDownloadBytes(d.total)}${left ? ` (${left})` : ''}`;
 }
 
 /**
  * Everything known about a download in one line, for the Explore card:
- * "42% · 8.0 GB/23.3 GB · 85 Mb/s · 10 min left". Parts the source
+ * "42% · 8.0 GB/23.3 GB · 10.6 MB/s · 10 min left". Parts the source
  * doesn't report (no speed yet, no total) are simply left out.
  */
 export function infoLine(d) {
   if (!d) return '';
   const parts = [];
-  if (d.total > 0) parts.push(`${Math.floor(progressOf(d) * 100)}%`, `${fmtBytes(d.done)}/${fmtBytes(d.total)}`);
+  if (d.total > 0) parts.push(`${Math.floor(progressOf(d) * 100)}%`, `${fmtDownloadBytes(d.done)}/${fmtDownloadBytes(d.total)}`);
   if (d.status === 'downloading') {
     const speed = fmtSpeed(d.speed);
     if (speed) parts.push(speed);

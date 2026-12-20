@@ -15,8 +15,11 @@
 //! running), else steam://validate. Installing into a library picked in the
 //! launcher writes the game's manifest there and restarts Steam the same way.
 //! While a download runs, progress comes from steam.exe's I/O counters (read
-//! by the helper about once a second), added to the exact numbers Steam logs
-//! when the download starts or resumes.
+//! by the helper about once a second, summed over every steam.exe process),
+//! added to the exact numbers Steam logs when the download starts or
+//! resumes. The counters are cross-checked against the rate Steam itself
+//! logs: if they crawl far under it, Steam's own rate drives the speed and
+//! the count instead, so the numbers stay with the store's.
 
 use crate::util::{normalize, now_ms, send, tidy_name, truthy};
 use crate::{games, launcher, library, scanner, setting, vdf};
@@ -154,6 +157,8 @@ struct Live {
     other: f64,
     write: f64,
     pid: u64,
+    /// When the anchor's numbers were true (the log line's time).
+    t: i64,
 }
 
 #[derive(Clone)]
@@ -179,6 +184,9 @@ struct Inner {
     auto_asked: HashMap<String, String>,
     notified: Vec<(String, String)>,
     io: Option<Io>,
+    /// pid -> last counters seen, and the monotonic totals across pids.
+    io_pids: HashMap<u64, (f64, f64, f64)>,
+    io_virtual: Option<(f64, f64, f64)>,
     io_samples: Vec<Io>,
     io_speed: f64,
     live: HashMap<String, Live>,
@@ -574,7 +582,7 @@ async fn refresh(app: &AppHandle) {
         let due: Vec<String> = i.anchor_due.drain().collect();
         for appid in due {
             if let (Some(started), Some(io)) = (i.logs.get(&appid).and_then(|l| l.started), i.io) {
-                i.live.insert(appid, Live { done: started.done, staged: started.staged, other: io.other, write: io.write, pid: io.pid });
+                i.live.insert(appid, Live { done: started.done, staged: started.staged, other: io.other, write: io.write, pid: io.pid, t: started.at });
             }
         }
     }
@@ -623,14 +631,41 @@ async fn sample_io(app: &AppHandle) {
         return;
     }
     let Ok(list) = sys.request("procIo", json!({ "name": "steam" }), 3000).await else { return };
-    let Some(p) = list.as_array().and_then(|a| a.iter().max_by(|x, y| crate::util::num(&x["other"]).partial_cmp(&crate::util::num(&y["other"])).unwrap_or(std::cmp::Ordering::Equal))) else { return };
-    let now = Io { t: now_ms(), pid: crate::util::num(&p["pid"]) as u64, other: crate::util::num(&p["other"]), write: crate::util::num(&p["write"]) };
+    let Some(list) = list.as_array().filter(|a| !a.is_empty()) else { return };
+    // Sum every steam.exe process into a monotonic virtual counter:
+    // picking the biggest one can land on an idle process while another
+    // does the downloading, and a restart must not jump the totals
+    // backwards. Each pid contributes its growth.
     let mut i = d(app).inner.lock().unwrap();
-    if i.io.is_some_and(|io| io.pid != now.pid) {
-        // Steam restarted: its counters started again from zero.
-        i.io_samples.clear();
-        i.live.clear();
+    if i.io_virtual.is_none() {
+        let mut v = (0.0, 0.0, 0.0);
+        for p in list {
+            let cur = (crate::util::num(&p["other"]), crate::util::num(&p["write"]), crate::util::num(&p["read"]));
+            i.io_pids.insert(crate::util::num(&p["pid"]) as u64, cur);
+            v.0 += cur.0;
+            v.1 += cur.1;
+            v.2 += cur.2;
+        }
+        i.io_virtual = Some(v);
+    } else {
+        let mut alive: Vec<u64> = Vec::new();
+        let mut v = i.io_virtual.unwrap();
+        for p in list {
+            let pid = crate::util::num(&p["pid"]) as u64;
+            alive.push(pid);
+            let cur = (crate::util::num(&p["other"]), crate::util::num(&p["write"]), crate::util::num(&p["read"]));
+            if let Some(was) = i.io_pids.get(&pid) {
+                v.0 += (cur.0 - was.0).max(0.0);
+                v.1 += (cur.1 - was.1).max(0.0);
+                v.2 += (cur.2 - was.2).max(0.0);
+            }
+            i.io_pids.insert(pid, cur);
+        }
+        i.io_pids.retain(|pid, _| alive.contains(pid));
+        i.io_virtual = Some(v);
     }
+    let v = i.io_virtual.unwrap();
+    let now = Io { t: now_ms(), pid: 1, other: v.0, write: v.1 };
     i.io_samples.retain(|x| now.t - x.t <= 4000);
     i.io_samples.push(now);
     let first = i.io_samples[0];
@@ -760,11 +795,11 @@ fn items(app: &AppHandle) -> Vec<Value> {
         if let (true, Some(io)) = (working, i.io) {
             if !i.live.contains_key(&a.appid) && !live_taken {
                 // Under way since before the launcher looked: start from what is known.
-                let (bd, bs) = match l.started.filter(|s| s.done > a.downloaded) {
-                    Some(s) => (s.done, if s.staged != 0.0 { s.staged } else { a.staged }),
-                    None => (a.downloaded, a.staged),
+                let (bd, bs, bt) = match l.started.filter(|s| s.done > a.downloaded) {
+                    Some(s) => (s.done, if s.staged != 0.0 { s.staged } else { a.staged }, s.at),
+                    None => (a.downloaded, a.staged, now),
                 };
-                i.live.insert(a.appid.clone(), Live { done: bd, staged: bs, other: io.other, write: io.write, pid: io.pid });
+                i.live.insert(a.appid.clone(), Live { done: bd, staged: bs, other: io.other, write: io.write, pid: io.pid, t: bt });
             }
         }
         if !working {
@@ -787,6 +822,16 @@ fn items(app: &AppHandle) -> Vec<Value> {
                 done = done.max(lv.done + (io.other - lv.other));
                 staged = staged.max(lv.staged + (io.write - lv.write));
                 bps = if status == "downloading" { io_speed } else { 0.0 };
+                // Cross-check with the rate Steam itself logs about once a
+                // minute: counters crawling far under it mean the traffic
+                // is not in the counter being read, so Steam's own rate
+                // drives the speed and the count from the anchor instead.
+                let log_rate = rate.filter(|r| now - r.1 < 120000).map(|r| r.0).unwrap_or(0.0);
+                if status == "downloading" && log_rate > 0.0 && bps < log_rate * 0.5 {
+                    bps = log_rate;
+                    let by_rate = lv.done + log_rate * (now - lv.t).max(0) as f64 / 1000.0;
+                    done = done.max(by_rate.min(if total > 0.0 { total } else { by_rate }));
+                }
                 sp.shown = 0.0;
             }
             _ if status == "downloading" => {

@@ -11,9 +11,15 @@
 //    much this download fetches.
 //  - "event Download.Started / Paused / Ended ... attempt_id=.. bytes_transferred=N".
 //
-// The launcher doesn't log a running byte count, so progress in between comes
-// from EpicGamesLauncher.exe's network I/O (the helper's procIo, read about
-// once a second while something downloads), as for Steam.
+// The launcher doesn't log a running byte count. The exact numbers come
+// from its own loopback Install API (api.json in the same folder names the
+// port; GET /operations reports downloadedBytes/downloadSize per running
+// operation — the same numbers its Downloads screen shows). The machine
+// secret from api.json is only ever sent back to 127.0.0.1 and never
+// logged. If the API doesn't answer (an older launcher), progress falls
+// back to EpicGamesLauncher.exe's I/O counters (the helper's procIo, summed
+// over every process with that name, read about once a second while
+// something downloads), as for Steam.
 // (Port: src-tauri/src/epicdownloads.rs.)
 
 const fs = require('fs');
@@ -89,9 +95,13 @@ class EpicDownloads {
     this.pos = 0;
     this.products = new Map(); // app key -> { state, total, install, preparedAt, attempt, since }
     this.attempts = new Map(); // attempt id -> { key, bytes }: Paused / Ended events of this log
-    this.io = null; // { t, pid, other }
+    this.io = null; // { t, pid, other } summed over every EpicGamesLauncher process
+    this.ioPids = new Map(); // pid -> last counters seen
+    this.ioVirtual = null; // { other, write, read } monotonic totals across pids
     this.samples = [];
     this.speed = 0;
+    this.ops = new Map(); // app key -> { done, total, state, at } from the Install API
+    this.opSamples = new Map(); // app key -> [{ t, done }] for the speed
     this.live = new Map(); // app key -> { done, other, pid, total, last }
     this.notified = new Map(); // appid -> { status, gameId, name, install }
     this.lastSig = '';
@@ -116,6 +126,8 @@ class EpicDownloads {
       try {
         await this.readLog();
         busy = this.running() && [...this.products.values()].some((p) => ['downloading', 'installing', 'queued'].includes(statusOf(p.state)));
+        // The exact numbers also while paused, so the row never goes stale.
+        if (this.running() && [...this.products.values()].some((p) => statusOf(p.state))) await this.sampleOperations();
         if (busy) await this.sampleIo();
         else {
           this.samples = [];
@@ -240,18 +252,102 @@ class EpicDownloads {
   /* Progress                                                          */
   /* ---------------------------------------------------------------- */
 
+  /**
+   * The exact progress from the launcher's loopback Install API: the same
+   * downloadedBytes/downloadSize its Downloads screen shows. Only ever
+   * talks to 127.0.0.1; the machine secret from api.json goes in the
+   * header the API asks for and nowhere else.
+   */
+  async sampleOperations() {
+    try {
+      const api = JSON.parse(await fsp.readFile(path.join(base(), 'api.json'), 'utf8'));
+      const port = Number(api.port);
+      if (!port || !api.machineSecret) return;
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/installation/operations`, {
+        headers: { 'x-epic-machine-secret': String(api.machineSecret) },
+        signal: AbortSignal.timeout(2500),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const now = Date.now();
+      const seen = new Set();
+      for (const bucket of ['running', 'queued', 'suspended']) {
+        for (const op of data[bucket] || []) {
+          const actions = (op.request && op.request.body && op.request.body.actions) || op.actions || [];
+          const stats = (op.progress && op.progress.bpsOngoingStats) || {};
+          for (const a of actions) {
+            if (!a || !a.sandboxId || !a.itemId) continue;
+            // The log keys a product "namespace:item:appName"; the API
+            // names the same namespace and item (artifactId may be a hash).
+            const key = [...this.products.keys()].find((k) => {
+              const [ns, item, app] = k.split(':');
+              return (ns === a.sandboxId && item === a.itemId) || (a.artifactId && app === a.artifactId);
+            });
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            const done = Number(stats.downloadedBytes) || 0;
+            this.ops.set(key, { done, total: Number(stats.downloadSize) || 0, state: String(stats.state || ''), bucket, at: now });
+            const samples = (this.opSamples.get(key) || []).filter((x) => now - x.t <= 30000);
+            if (!samples.length || samples[samples.length - 1].done !== done) samples.push({ t: now, done });
+            this.opSamples.set(key, samples);
+          }
+        }
+      }
+      for (const key of [...this.ops.keys()]) {
+        if (!seen.has(key) && now - this.ops.get(key).at > 15000) {
+          this.ops.delete(key);
+          this.opSamples.delete(key);
+        }
+      }
+    } catch {}
+  }
+
+  /** Speed from the Install API's own byte count over the last few seconds. */
+  opSpeed(key) {
+    const samples = this.opSamples.get(key) || [];
+    const now = Date.now();
+    const recent = samples.filter((x) => now - x.t <= 6000);
+    if (recent.length < 2) return 0;
+    const first = recent[0];
+    const last = recent[recent.length - 1];
+    if (last.t - first.t < 900 || last.done < first.done) return 0;
+    return (last.done - first.done) / ((last.t - first.t) / 1000);
+  }
+
   async sampleIo() {
     if (!this.system.available()) return;
     try {
       const list = await this.system.request('procIo', { name: PROCESS }, 3000);
-      const p = (list || []).sort((x, y) => y.other - x.other)[0];
-      if (!p) return;
-      const now = { t: Date.now(), pid: p.pid, other: Number(p.other) };
-      if (this.io && this.io.pid !== now.pid) {
-        // The launcher restarted: its counters started again from zero.
-        this.samples = [];
-        this.live.clear();
+      if (!list || !list.length) return;
+      // Sum every EpicGamesLauncher process: picking the one with the
+      // biggest counter can land on an idle window while another process
+      // does the downloading, and the numbers crawl (95 MB shown for a
+      // 14.6 GB download, 2026-12-19). A virtual counter adds each pid's
+      // growth, so a process starting or exiting never jumps it backwards.
+      if (!this.ioVirtual) {
+        this.ioVirtual = { other: 0, write: 0, read: 0 };
+        for (const p of list) {
+          this.ioPids.set(p.pid, { other: Number(p.other) || 0, write: Number(p.write) || 0, read: Number(p.read) || 0 });
+          this.ioVirtual.other += Number(p.other) || 0;
+          this.ioVirtual.write += Number(p.write) || 0;
+          this.ioVirtual.read += Number(p.read) || 0;
+        }
+      } else {
+        const alive = new Set();
+        for (const p of list) {
+          alive.add(p.pid);
+          const cur = { other: Number(p.other) || 0, write: Number(p.write) || 0, read: Number(p.read) || 0 };
+          const was = this.ioPids.get(p.pid);
+          if (was) {
+            this.ioVirtual.other += Math.max(0, cur.other - was.other);
+            this.ioVirtual.write += Math.max(0, cur.write - was.write);
+            this.ioVirtual.read += Math.max(0, cur.read - was.read);
+          }
+          this.ioPids.set(p.pid, cur);
+        }
+        for (const pid of [...this.ioPids.keys()]) if (!alive.has(pid)) this.ioPids.delete(pid);
       }
+      const now = { t: Date.now(), pid: 1, other: this.ioVirtual.other, write: this.ioVirtual.write, read: this.ioVirtual.read };
       this.samples = this.samples.filter((x) => now.t - x.t <= 30000);
       this.samples.push(now);
       const first = this.samples.find((x) => now.t - x.t <= 4000);
@@ -302,9 +398,25 @@ class EpicDownloads {
       let done = 0;
       let bps = 0;
       let phase = '';
-      if (status === 'downloading' && !p.total) phase = 'preparing';
+      let total = p.total;
+      // The Install API's own numbers win over every estimate: they are
+      // what the Epic Downloads screen itself shows.
+      const op = this.ops.get(key);
+      const opFresh = op && Date.now() - op.at < 10000 && (op.total > 0 || op.done > 0);
+      if (opFresh) {
+        total = op.total || total;
+        done = Math.min(op.done, total || op.done);
+        if (status === 'downloading') bps = this.opSpeed(key);
+        if (status === 'downloading' && total > 0 && done >= total) {
+          status = 'installing';
+          phase = 'committing';
+          bps = 0;
+        }
+        taken = true;
+      }
+      if (status === 'downloading' && !total) phase = 'preparing';
       const io = this.io && Date.now() - this.io.t < 10000 ? this.io : null;
-      if (status === 'downloading' && p.total > 0 && !taken && io) {
+      if (!opFresh && status === 'downloading' && p.total > 0 && !taken && io) {
         const l = this.live.get(key);
         if (!l || l.pid !== io.pid || l.total !== p.total) this.live.set(key, this.anchor(key, p, io));
         const lv = this.live.get(key);
@@ -319,7 +431,7 @@ class EpicDownloads {
         }
         done = Math.min(done, p.total);
         lv.last = done;
-      } else {
+      } else if (!opFresh) {
         // Paused or queued again: where it got to.
         const lv = this.live.get(key);
         if (lv && lv.total === p.total) done = Math.min(lv.last, p.total);
@@ -332,12 +444,12 @@ class EpicDownloads {
         status,
         phase,
         install: p.install || game.installed === false,
-        total: p.total,
+        total,
         done,
         stageTotal: 0,
         staged: 0,
         speed: Math.round(bps),
-        eta: bps > 0 && p.total > done ? Math.round((p.total - done) / bps) : null,
+        eta: bps > 0 && total > done ? Math.round((total - done) / bps) : null,
         error: '',
         scheduled: 0,
         launcherRunning: running,

@@ -441,11 +441,11 @@ test('What\'s New keeps 60 big non-indie deals in Steam order', async () => {
 
 test('download info line carries %, size, speed and time left', async () => {
   const { infoLine } = await import('../renderer/js/ui/downloads.js');
-  const d = { status: 'downloading', total: 150 * 1024 ** 3, done: 63 * 1024 ** 3, speed: 10625000, eta: 8820 };
+  const d = { status: 'downloading', total: 150_000_000_000, done: 63_000_000_000, speed: 10625000, eta: 8820 };
   const line = infoLine(d);
   assert.match(line, /^42% · /);
-  assert.match(line, /63 GB\/150 GB/);
-  assert.match(line, /85\.0 Mb\/s/);
+  assert.match(line, /63\.0 GB\/150\.0 GB/);
+  assert.match(line, /10\.6 MB\/s/);
   assert.match(line, /2 h 27 min/);
   // Parts a source doesn't report are left out, not shown as zeroes.
   assert.equal(infoLine({ status: 'queued', total: 0, done: 0, speed: 0, eta: null }), '');
@@ -2146,4 +2146,150 @@ test('V50: Steam minimize keeps trying through a slow game launch', async () => 
   assert.match(helper, /if \(!IsIconic\(h\)\)/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.50.0'), /A Steam minimiza de verdade quando o jogo abre/);
+});
+
+test('V51: download numbers match the store, Epic and Steam', async () => {
+  const { readFile, mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createRequire } = await import('node:module');
+  const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+  const require = createRequire(import.meta.url);
+  // Photo, 2026-12-19: the launcher showed Marvel's Midnight Suns at 0%,
+  // 95 MB/53 GB, 78h16 left, 1.6 Mb/s while Epic showed 27%, 14.6/53.2 GB,
+  // 20min34 left at 34.5 MB/s. Progress was estimated from one Epic
+  // process's "other" I/O counter, and the download was not in the
+  // process picked. Epic's numbers now come from its loopback Install
+  // API (the same bytes its Downloads screen shows); Steam's counters
+  // are summed over every steam.exe and cross-checked against the rate
+  // Steam itself logs; speed shows in MB/s like both stores.
+  const { EpicDownloads } = require('../main/epicdownloads.js');
+  const now = Date.now();
+  const epic = new EpicDownloads({
+    library: { games: [{ id: 'epic-MarvelMidnightSuns', name: "Marvel's Midnight Suns", installed: false }] },
+    system: { available: () => false, request: async () => [] },
+    monitor: { procNames: new Map([['epicgameslauncher', [1]]]) },
+    send: () => {},
+    state: () => ({}),
+  });
+  epic.log = 'log';
+  epic.products.set('ns1:item1:MarvelMidnightSuns', { state: 'Installing', total: 53_200_000_000, install: true, preparedAt: now, attempt: '', since: now });
+  // The crawling counter estimate, still present as the fallback.
+  epic.io = { t: now, pid: 1, other: 95_000_000 };
+  epic.speed = 200_000;
+  // The store's own numbers.
+  epic.ops.set('ns1:item1:MarvelMidnightSuns', { done: 14_600_000_000, total: 53_200_000_000, state: 'Downloading', bucket: 'running', at: now });
+  epic.opSamples.set('ns1:item1:MarvelMidnightSuns', [
+    { t: now - 4000, done: 14_600_000_000 - 34_500_000 * 4 },
+    { t: now, done: 14_600_000_000 },
+  ]);
+  const [item] = epic.items();
+  assert.equal(item.done, 14_600_000_000);
+  assert.equal(item.total, 53_200_000_000);
+  assert.equal(item.speed, 34_500_000);
+  assert.ok(Math.abs(item.eta - 1119) <= 2, `eta ${item.eta}`);
+  // The Install API is read from api.json and only ever asked on loopback,
+  // with the machine secret in its header and nowhere else.
+  const dir = await mkdtemp(join(tmpdir(), 'epic-api-'));
+  await mkdir(join(dir, 'com.epicgames.eglv2'), { recursive: true });
+  await writeFile(join(dir, 'com.epicgames.eglv2', 'api.json'), JSON.stringify({ version: '1', machineSecret: 'f'.repeat(64), port: 45678 }));
+  const oldLocal = process.env.LOCALAPPDATA;
+  const oldFetch = globalThis.fetch;
+  let asked = null;
+  process.env.LOCALAPPDATA = dir;
+  globalThis.fetch = async (url, opts) => {
+    asked = { url, header: opts.headers['x-epic-machine-secret'] };
+    return {
+      ok: true,
+      json: async () => ({
+        running: [{
+          request: { body: { actions: [{ type: 'InstallOrUpdate', sandboxId: 'ns1', itemId: 'item1', artifactId: 'a'.repeat(32) }] } },
+          progress: { bpsOngoingStats: { state: 'Downloading', updateProgress: 0.27, downloadSize: 53_200_000_000, downloadedBytes: 15_000_000_000 } },
+        }],
+        queued: [],
+        suspended: [],
+      }),
+    };
+  };
+  try {
+    await epic.sampleOperations();
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldLocal === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = oldLocal;
+  }
+  assert.equal(asked.url, 'http://127.0.0.1:45678/api/v1/installation/operations');
+  assert.equal(asked.header, 'f'.repeat(64));
+  assert.equal(epic.ops.get('ns1:item1:MarvelMidnightSuns').done, 15_000_000_000);
+  // Counters sum every process with the name: growth in the second
+  // process counts even when the first is the biggest and idle.
+  const lists = [
+    [{ pid: 10, other: 9_000_000_000, write: 0, read: 0 }, { pid: 11, other: 100, write: 0, read: 0 }],
+    [{ pid: 10, other: 9_000_000_000, write: 0, read: 0 }, { pid: 11, other: 100 + 34_500_000, write: 0, read: 0 }],
+  ];
+  epic.system = { available: () => true, request: async () => lists.shift() };
+  await epic.sampleIo();
+  const before = epic.io.other;
+  await epic.sampleIo();
+  assert.equal(epic.io.other - before, 34_500_000);
+  // Steam: same summing, and counters crawling far under the rate Steam
+  // logs hand the speed and the count over to Steam's own rate.
+  // steamdownloads.js reaches for Electron's shell at load; stub it here.
+  const Module = require('node:module');
+  const load = Module._load;
+  Module._load = function (name, ...rest) {
+    if (name === 'electron') return { shell: { openExternal: async () => {} } };
+    return load.call(this, name, ...rest);
+  };
+  let SteamDownloads;
+  try {
+    ({ SteamDownloads } = require('../main/steamdownloads.js'));
+  } finally {
+    Module._load = load;
+  }
+  const steamLists = [
+    [{ pid: 20, other: 5_000_000_000, write: 0, read: 0 }, { pid: 21, other: 0, write: 0, read: 0 }],
+    [{ pid: 20, other: 5_000_000_000, write: 0, read: 0 }, { pid: 21, other: 20_000_000, write: 0, read: 0 }],
+  ];
+  const steam = new SteamDownloads({
+    library: { games: [{ id: 'steam-123', name: 'Game', source: 'steam', steamAppId: '123' }] },
+    system: { available: () => true, request: async () => steamLists.shift() || steamLists[0] },
+    monitor: { procNames: new Map([['steam', [20]]]) },
+    settings: { data: {} },
+    send: () => {},
+  });
+  await steam.sampleIo();
+  const steamBefore = steam.io.other;
+  await steam.sampleIo();
+  assert.equal(steam.io.other - steamBefore, 20_000_000);
+  const t0 = Date.now();
+  steam.apps.set('123', { appid: '123', name: 'Game', flags: 2 | 256 | 1024, toDownload: 40_000_000_000, downloaded: 0, toStage: 0, staged: 0, result: 0, mtime: t0 });
+  steam.logs.set('123', {
+    state: new Set(), update: new Set(['Running Update', 'Downloading']), steps: new Set(['Downloading']), at: t0,
+    started: { done: 10_000_000_000, total: 40_000_000_000, staged: 0, stageTotal: 0, at: t0 - 100_000 },
+  });
+  steam.rate = { bps: 30_000_000, at: t0 };
+  steam.io = { t: t0, pid: 1, other: steam.io.other, write: 0, read: 0 };
+  steam.ioSpeed = 200_000; // the crawling counter
+  const [sItem] = steam.items();
+  assert.equal(sItem.status, 'downloading');
+  assert.equal(sItem.speed, 30_000_000);
+  assert.ok(sItem.done >= 12_900_000_000 && sItem.done <= 13_100_000_000, `done ${sItem.done}`);
+  // Both Rust backends carry the same fixes, and speed is MB/s.
+  const epicRs = await read('src-tauri/src/epicdownloads.rs');
+  assert.match(epicRs, /api\.json/);
+  assert.match(epicRs, /x-epic-machine-secret/);
+  assert.match(epicRs, /downloadedBytes/);
+  assert.match(epicRs, /io_virtual/);
+  const steamRs = await read('src-tauri/src/steamdownloads.rs');
+  assert.match(steamRs, /io_virtual/);
+  assert.match(steamRs, /log_rate \* 0\.5/);
+  const { fmtSpeed, fmtDownloadBytes, infoLine } = await import('../renderer/js/ui/downloads.js');
+  assert.equal(fmtSpeed(34_500_000), '34.5 MB/s');
+  // Sizes in the store's decimal GB too: 14.6/53.2, not binary 14/50.
+  assert.equal(fmtDownloadBytes(14_600_000_000), '14.6 GB');
+  assert.match(infoLine({ status: 'downloading', total: 53_200_000_000, done: 14_600_000_000, speed: 34_500_000, eta: 1119 }), /^27% · 14\.6 GB\/53\.2 GB · 34\.5 MB\/s · 19 min/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.51.0'), /Novidades da V51/);
+  assert.match(releaseNotes('2.51.0'), /Números de download batendo com a loja/);
 });

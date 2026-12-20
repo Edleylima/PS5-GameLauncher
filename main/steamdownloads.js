@@ -37,10 +37,15 @@
 // live, though: Steam writes the manifest's byte counts only when an update
 // stops or pauses, and logs its download rate once a minute. So while a
 // download runs, progress comes from steam.exe's I/O counters (read by the
-// helper from the system process list, about once a second): its network
-// traffic ("other" I/O) is the download, its disk writes are the update being
-// staged. They are added to the exact numbers Steam logs when the download
-// starts or resumes ("update started : download X/Y … stage A/B").
+// helper from the system process list, about once a second, summed over
+// every steam.exe process): its network traffic ("other" I/O) is the
+// download, its disk writes are the update being staged. They are added to
+// the exact numbers Steam logs when the download starts or resumes
+// ("update started : download X/Y … stage A/B"). The counters are
+// cross-checked against the rate Steam itself logs: if they crawl far
+// under it (the wrong process was being read, or the traffic lands in a
+// different counter), Steam's own rate drives the speed and the count
+// instead, so the numbers stay with the store's.
 
 const fs = require('fs');
 const fsp = fs.promises;
@@ -141,7 +146,9 @@ class SteamDownloads {
     this.watchers = [];
     this.logFile = null;
     // Live progress from steam.exe's I/O counters (see the top of this file).
-    this.io = null; // last sample { t, pid, other, write }
+    this.io = null; // last sample { t, pid, other, write }, summed over every steam.exe
+    this.ioPids = new Map(); // pid -> last counters seen
+    this.ioVirtual = null; // monotonic totals across pids
     this.ioSamples = [];
     this.ioSpeed = 0; // bytes/s over the last few seconds
     this.live = new Map(); // appid -> { done, staged, other, write, pid }: exact counts and the counters at that moment
@@ -389,7 +396,7 @@ class SteamDownloads {
       await this.sampleIo();
       for (const appid of this.anchorDue) {
         const l = this.logs.get(appid);
-        if (l && l.started && this.io) this.live.set(appid, { done: l.started.done, staged: l.started.staged, other: this.io.other, write: this.io.write, pid: this.io.pid });
+        if (l && l.started && this.io) this.live.set(appid, { done: l.started.done, staged: l.started.staged, other: this.io.other, write: this.io.write, pid: this.io.pid, t: l.started.at });
       }
       this.anchorDue.clear();
     }
@@ -423,14 +430,35 @@ class SteamDownloads {
     if (!this.system.available()) return;
     try {
       const list = await this.system.request('procIo', { name: 'steam' }, 3000);
-      const p = (list || []).sort((x, y) => y.other - x.other)[0];
-      if (!p) return;
-      const now = { t: Date.now(), pid: p.pid, other: Number(p.other), write: Number(p.write) };
-      if (this.io && this.io.pid !== now.pid) {
-        // Steam restarted: its counters started again from zero.
-        this.ioSamples = [];
-        this.live.clear();
+      if (!list || !list.length) return;
+      // Sum every steam.exe process into a monotonic virtual counter:
+      // picking the biggest one can land on an idle process while
+      // another does the downloading, and a restart must not jump the
+      // totals backwards. Each pid contributes its growth.
+      if (!this.ioVirtual) {
+        this.ioVirtual = { other: 0, write: 0, read: 0 };
+        for (const p of list) {
+          this.ioPids.set(p.pid, { other: Number(p.other) || 0, write: Number(p.write) || 0, read: Number(p.read) || 0 });
+          this.ioVirtual.other += Number(p.other) || 0;
+          this.ioVirtual.write += Number(p.write) || 0;
+          this.ioVirtual.read += Number(p.read) || 0;
+        }
+      } else {
+        const alive = new Set();
+        for (const p of list) {
+          alive.add(p.pid);
+          const cur = { other: Number(p.other) || 0, write: Number(p.write) || 0, read: Number(p.read) || 0 };
+          const was = this.ioPids.get(p.pid);
+          if (was) {
+            this.ioVirtual.other += Math.max(0, cur.other - was.other);
+            this.ioVirtual.write += Math.max(0, cur.write - was.write);
+            this.ioVirtual.read += Math.max(0, cur.read - was.read);
+          }
+          this.ioPids.set(p.pid, cur);
+        }
+        for (const pid of [...this.ioPids.keys()]) if (!alive.has(pid)) this.ioPids.delete(pid);
       }
+      const now = { t: Date.now(), pid: 1, other: this.ioVirtual.other, write: this.ioVirtual.write, read: this.ioVirtual.read };
       this.ioSamples = this.ioSamples.filter((x) => now.t - x.t <= 4000);
       this.ioSamples.push(now);
       const first = this.ioSamples[0];
@@ -508,7 +536,7 @@ class SteamDownloads {
       if (working && this.io && !this.live.has(a.appid) && !liveTaken) {
         // Under way since before the launcher looked: start from what is known.
         const base = l.started && l.started.done > a.downloaded ? l.started : { done: a.downloaded, staged: a.staged };
-        this.live.set(a.appid, { done: base.done, staged: base.staged || a.staged, other: this.io.other, write: this.io.write, pid: this.io.pid });
+        this.live.set(a.appid, { done: base.done, staged: base.staged || a.staged, other: this.io.other, write: this.io.write, pid: this.io.pid, t: base.at || now });
       }
       if (!working) this.live.delete(a.appid);
       const lv = working && !liveTaken ? this.live.get(a.appid) : null;
@@ -519,6 +547,16 @@ class SteamDownloads {
         done = Math.max(done, lv.done + (this.io.other - lv.other));
         staged = Math.max(staged, lv.staged + (this.io.write - lv.write));
         bps = status === 'downloading' ? this.ioSpeed : 0;
+        // Cross-check with the rate Steam itself logs about once a
+        // minute: counters crawling far under it mean the traffic is
+        // not in the counter being read, so Steam's own rate drives
+        // the speed and the count from the anchor instead.
+        const logRate = this.rate && now - this.rate.at < 120000 ? this.rate.bps : 0;
+        if (status === 'downloading' && logRate > 0 && bps < logRate * 0.5) {
+          bps = logRate;
+          const byRate = lv.done + (logRate * Math.max(0, now - (lv.t || now))) / 1000;
+          done = Math.max(done, Math.min(byRate, total || byRate));
+        }
         sp.shown = 0;
       } else if (status === 'downloading') {
         const fresh = sp.samples && sp.samples.length > 1 && now - sp.samples[sp.samples.length - 1].t < 15000;
