@@ -123,6 +123,7 @@
   "exploreNews": true,
   "exploreGameNews": true,
   "gameTrailers": true,
+  "trailerVolume": 100,
   "explorePc": true,
   "exploreAutoCards": true,
   "avatar3d": true,

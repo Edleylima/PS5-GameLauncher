@@ -537,6 +537,11 @@ export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancel
           if (nav.move(action === 'left' ? -1 : 1)) sfx.move();
           return true;
         }
+        if (action === 'up' || action === 'down') {
+          const msg = root.querySelector('.dlg-msg');
+          if (msg) msg.scrollTop += action === 'down' ? 240 : -240;
+          return true;
+        }
         if (action === 'confirm') {
           done(nav.index === 0);
           return true;

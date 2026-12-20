@@ -73,6 +73,7 @@ const DEFAULT_SETTINGS = {
   themeMusicNewGames: true,
   exploreGameNews: true,
   gameTrailers: true,
+  trailerVolume: 100,
   // Screen
   hardwareAcceleration: true,
   fullscreen: true,

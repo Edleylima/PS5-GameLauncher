@@ -765,9 +765,9 @@ function favoriteItem(game) {
 
 function homePinItem(game) {
   return {
-    label: game.homePin ? 'Remove from Home Screen' : 'Add to Home Screen',
+    label: game.homePin ? 'Unpin from Home Screen' : 'Pin to Home Screen',
     icon: 'fHome',
-    run: () => api.updateGame(game.id, game.homePin ? { homePin: false } : { homePin: true, hidden: false }),
+    run: () => api.updateGame(game.id, game.homePin ? { homePin: false } : { homePin: true, hidden: false, offHome: false }),
   };
 }
 
@@ -929,7 +929,7 @@ async function notInstalledOptions(game, anchor, dl) {
   });
 }
 
-/** Options › Manage: Open File Location, Rename, Move to Media, Hide from Home, Launch Options, Delete, Remove from Library. */
+/** Options › Manage: Open File Location, Rename, Move to Media, Take off Home Screen, Hide Game, Launch Options, Delete, Remove from Library. */
 async function manageGame(game, anchor) {
   const id = game.id;
   const installed = isInstalled(game);
@@ -957,8 +957,17 @@ async function manageGame(game, anchor) {
         ? { label: 'Move to Games', icon: 'gamepad', run: () => api.updateGame(id, { category: 'game', appTab: false }) }
         : { label: 'Move to Media', icon: 'music', run: () => api.updateGame(id, { category: 'media', appTab: false }) },
       {
-        label: game.hidden ? 'Show on Home' : 'Hide from Home',
+        // Off the Home Screen only: the game stays in Your Collection and
+        // does not go to the Hidden tab (that is Hide Game, below).
+        label: game.offHome ? 'Show on Home Screen' : 'Take off Home Screen',
+        icon: 'fHome',
+        hint: game.offHome ? 'Off the Home Screen · stays in Your Collection' : 'Stays in Your Collection',
+        run: () => api.updateGame(id, game.offHome ? { offHome: false } : { offHome: true, homePin: false }),
+      },
+      {
+        label: game.hidden ? 'Unhide Game' : 'Hide Game',
         icon: game.hidden ? 'eye' : 'eyeOff',
+        hint: game.hidden ? 'In the Hidden tab' : 'Goes to the Hidden tab',
         run: () => api.updateGame(id, { hidden: !game.hidden }),
       },
       hasArgs

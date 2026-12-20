@@ -192,6 +192,7 @@ fn new_game(r: &Value) -> Value {
         ("launchCount", json!(0)),
         ("favorite", json!(false)),
         ("hidden", json!(false)),
+        ("offHome", json!(false)),
         ("category", json!("game")),
         ("art", json!({})),
         ("artVersion", json!(0)),
@@ -521,7 +522,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             // Already in the library as a shortcut to the emulator: keep its history.
             let old = if s(r, "source") == "emulator" { list.iter().find(|o| rom_shortcut(o) == Some(fi)).cloned() } else { None };
             if let (Some(old), Some(m)) = (&old, ng.as_object_mut()) {
-                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "homePin", "pauseMode", "controllerMode", "padEmulation"] {
+                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "offHome", "homePin", "pauseMode", "controllerMode", "padEmulation"] {
                     if let Some(v) = old.get(k) {
                         m.insert(k.into(), v.clone());
                     }
@@ -1059,7 +1060,7 @@ pub async fn set_custom_art(app: &AppHandle, id: &str, kind: &str, file: &Path) 
 pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
     let Some(p) = patch.as_object() else { return Value::Null };
     let done = with_game(app, id, |g| {
-        for k in ["name", "favorite", "hidden", "homePin", "category", "appTab", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "themeMusicVolume"] {
+        for k in ["name", "favorite", "hidden", "offHome", "homePin", "category", "appTab", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "themeMusicVolume"] {
             if let Some(v) = p.get(k) {
                 g.insert(k.into(), v.clone());
             }

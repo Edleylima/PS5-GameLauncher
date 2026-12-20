@@ -47,6 +47,11 @@
 }
 
 .dlg-msg {
+  /* Long confirmations (several games, folders, warnings) scroll inside
+     the card instead of pushing the buttons off the screen. */
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
   margin-top: 2rem;
   font-size: 2.3rem;
   line-height: 1.55;
@@ -55,6 +60,7 @@
 }
 
 .dlg-btns {
+  flex: none;
   display: flex;
   justify-content: flex-end;
   gap: 1.6rem;
@@ -2976,6 +2982,11 @@ html.font-sst .pom-profile .pom-item {
 .gv-progress { height: 0.7rem; border-radius: 99rem; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
 .gv-progress i { display: block; height: 100%; width: 0; border-radius: inherit; background: #fff; }
 .gv-time { font-size: 2rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.gv-meta { display: flex; align-items: center; justify-content: space-between; gap: 3rem; }
+.gv-volume { display: inline-flex; align-items: center; gap: 1.2rem; font-size: 2rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.gv-volume .ic { width: 2.6rem; height: 2.6rem; }
+.gv-volume-bar { width: 22rem; height: 0.7rem; border-radius: 99rem; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.gv-volume-bar i { display: block; height: 100%; width: 100%; border-radius: inherit; background: #fff; transition: width 0.15s ease; }
 .gv-controls { display: flex; flex-wrap: wrap; gap: 1.4rem; }
 .gv-btn {
   display: inline-flex;

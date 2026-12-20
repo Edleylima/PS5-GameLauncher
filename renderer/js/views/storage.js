@@ -127,59 +127,84 @@ function blockedText(g) {
 
 const canDelete = (g) => g.deletable && !g.running;
 
+const deleteKind = (g) => g.deleteKind || g.source;
+
+/** One entry per install: duplicate rows (Limbo PC + Limbo Epic) count once. */
+function uniqueInstalls(list) {
+  const seen = new Set();
+  return list.filter((g) => {
+    const key = g.root ? g.root.toLowerCase() : g.id;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
  * Confirm and delete games (from the Games and Apps screen or a game's
  * Options). Says what happens: Steam restarts quietly, PC folders go for good.
  */
 export async function deleteGames(list) {
   if (!list.length) return false;
-  const steam = list.filter((g) => g.source === 'steam');
-  const epic = list.filter((g) => g.source === 'epic');
-  const pc = list.filter((g) => g.source !== 'steam' && g.source !== 'epic' && g.source !== 'emulator');
+  const installs = uniqueInstalls(list);
+  const steam = installs.filter((g) => deleteKind(g) === 'steam');
+  const epic = installs.filter((g) => deleteKind(g) === 'epic');
+  const pc = installs.filter((g) => deleteKind(g) !== 'steam' && deleteKind(g) !== 'epic' && deleteKind(g) !== 'emulator');
   // Emulated games: their ROM file (saves stay with the emulator).
-  const roms = list.filter((g) => g.source === 'emulator');
-  const allEpic = epic.length === list.length;
-  const names = list.slice(0, 5).map((g) => `• ${g.name}`);
-  if (list.length > 5) names.push(t('and {n} more', { n: list.length - 5 }));
+  const roms = installs.filter((g) => deleteKind(g) === 'emulator');
+  const allEpic = epic.length === installs.length;
+  const names = installs.slice(0, 5).map((g) => `• ${g.name}`);
+  if (installs.length > 5) names.push(t('and {n} more', { n: installs.length - 5 }));
   const lines = [names.join('\n')];
-  const knownSize = list.reduce((n, g) => n + (g.size || 0), 0);
+  const knownSize = installs.reduce((n, g) => n + (g.size || 0), 0);
+  const rootLine = (g) => (g.size ? `${g.root} — ${fmtSize(g.size)}` : g.root);
   if (knownSize) lines.push(t('{size} of space will be freed.', { size: fmtSize(knownSize) }));
   if (steam.length) lines.push(t('Steam closes and starts again in the background to remove its games. Saves in Steam Cloud stay.'));
   if (epic.length) {
     lines.push(
       `${t('Uninstalled here, without opening the Epic Games Launcher. Only the game folder below is deleted for good, not moved to the Recycle Bin. Saves and settings outside it — in Documents, AppData and Epic cloud — stay, and the game stays in your Epic library to install again:')}\n${epic
-        .map((g) => g.root)
+        .map(rootLine)
         .join('\n')}`
     );
+    if (epic.some((g) => g.orphan))
+      lines.push(
+        t(
+          'Epic’s install record for this game was not found, so only the folder above will be deleted. The game stays in your Epic library; if Epic still shows it as installed, verify or repair it there.'
+        )
+      );
     lines.push(t('If the Epic Games Launcher is open, it closes first and stays closed. A download in progress pauses and continues when it opens again.'));
   }
-  if (pc.length) lines.push(`${t('These folders are deleted for good, not moved to the Recycle Bin:')}\n${pc.map((g) => g.root).join('\n')}`);
-  if (roms.length) lines.push(`${t('These game files are deleted for good, not moved to the Recycle Bin. Saves stay in the emulator:')}\n${roms.map((g) => g.root).join('\n')}`);
+  if (pc.length) {
+    lines.push(`${t('These folders are deleted for good, not moved to the Recycle Bin:')}\n${pc.map(rootLine).join('\n')}`);
+    lines.push(t('Saves and settings inside these folders will be deleted too.'));
+  }
+  if (roms.length) lines.push(`${t('These game files are deleted for good, not moved to the Recycle Bin. Saves stay in the emulator:')}\n${roms.map(rootLine).join('\n')}`);
   const ok = await confirmDialog({
     title: allEpic
-      ? list.length === 1
-        ? t('Uninstall {name}?', { name: list[0].name })
-        : t('Uninstall {n} games?', { n: list.length })
-      : list.length === 1
-        ? t('Delete {name}?', { name: list[0].name })
-        : t('Delete {n} games?', { n: list.length }),
+      ? installs.length === 1
+        ? t('Uninstall {name}?', { name: installs[0].name })
+        : t('Uninstall {n} games?', { n: installs.length })
+      : installs.length === 1
+        ? t('Delete {name}?', { name: installs[0].name })
+        : t('Delete {n} games?', { n: installs.length }),
     message: lines.join('\n\n'),
     confirmLabel: allEpic ? 'Uninstall' : 'Delete',
     danger: true,
   });
   if (!ok) return false;
   const res = await api.storageDelete(list.map((g) => g.id)).catch((err) => ({ deleted: [], failed: list.map((g) => ({ id: g.id, error: String((err && err.message) || err) })) }));
-  const freed = list.filter((g) => res.deleted.includes(g.id)).reduce((n, g) => n + (g.size || 0), 0);
+  const deletedInstalls = uniqueInstalls(list.filter((g) => res.deleted.includes(g.id)));
+  const freed = deletedInstalls.reduce((n, g) => n + (g.size || 0), 0);
   if (res.deleted.length) {
     pushNotification({
       title:
-        res.deleted.length === 1
-          ? list.find((g) => g.id === res.deleted[0]).source === 'epic'
-            ? t('Uninstalled {name}', { name: list.find((g) => g.id === res.deleted[0]).name })
-            : t('Deleted {name}', { name: list.find((g) => g.id === res.deleted[0]).name })
+        deletedInstalls.length === 1
+          ? deleteKind(deletedInstalls[0]) === 'epic'
+            ? t('Uninstalled {name}', { name: deletedInstalls[0].name })
+            : t('Deleted {name}', { name: deletedInstalls[0].name })
           : allEpic
-            ? t('Uninstalled {n} games', { n: res.deleted.length })
-            : t('Deleted {n} games', { n: res.deleted.length }),
+            ? t('Uninstalled {n} games', { n: deletedInstalls.length })
+            : t('Deleted {n} games', { n: deletedInstalls.length }),
       body: freed ? t('{size} free again', { size: fmtSize(freed) }) : '',
       icon: 'trash',
       kind: 'system',
@@ -189,7 +214,7 @@ export async function deleteGames(list) {
     const g = list.find((x) => x.id === f.id);
     pushNotification({
       error: true,
-      title: g && g.source === 'epic' ? t('Couldn’t uninstall {name}', { name: g.name }) : t('Couldn’t delete {name}', { name: g ? g.name : '' }),
+      title: g && deleteKind(g) === 'epic' ? t('Couldn’t uninstall {name}', { name: g.name }) : t('Couldn’t delete {name}', { name: g ? g.name : '' }),
       body: t(f.error),
       icon: 'info',
       kind: 'system',
@@ -370,7 +395,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   function paint() {
     rowEls.forEach((el) => el.classList.toggle('on', picked.has(el._game.id)));
     const d = current();
-    const sel = games.filter((g) => picked.has(g.id)).reduce((n, g) => n + (g.size || 0), 0);
+    const sel = uniqueInstalls(games.filter((g) => picked.has(g.id))).reduce((n, g) => n + (g.size || 0), 0);
     sortBtn.innerHTML = `<span>${escapeHtml(t(SORTS.find((s) => s.value === sort).label))}</span>${icon('chevronDown')}`;
     if (d) {
       meterName.textContent = t('{drive} storage', { drive: driveName(d) });

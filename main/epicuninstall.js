@@ -83,18 +83,37 @@ function epicRootRefusal(root, { guard = [], insideGuard = [], others = [] } = {
   return null;
 }
 
+const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** The catalog item id inside an Epic launch link (namespace:item:app). */
+function launchItemId(game) {
+  const target = String((game && game.launch && game.launch.target) || '');
+  const m = target.match(/apps\/(.+?)(?:\?|$)/i);
+  if (!m) return '';
+  let decoded = m[1];
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {}
+  const parts = decoded.split(':');
+  return parts.length >= 3 ? parts[1] : '';
+}
+
 /**
  * The uninstall plan for one Epic game, or the reason it is refused.
- * manifests: Epic's classic .item records ({ file, appName, mainGameAppName,
- * installLocation }); v2: the new launcher's installations.jsonl entries
- * ({ installationId, artifactId, dir, complete, parentInstallationId });
- * legendaryPath: Legendary's installed.json install_path for this app, when
- * the game was installed through Legendary (null in the Electron build,
- * which has no Legendary). Proof is required: a record naming this app and
- * this exact folder. Without one — or with one naming a different folder —
- * nothing is deleted and the user is told to use the Epic Games Launcher.
- * DLC records of this game go too; a DLC folder outside the game's folder
- * is only deleted when it passes the same checks as the game's own.
+ * manifests: Epic's .item records, classic and the new launcher's imported
+ * copies ({ file, appName, mainGameAppName, installLocation, displayName,
+ * categories }); v2: the new launcher's installations.jsonl entries
+ * ({ installationId, artifactId, itemId, dir, complete, parentInstallationId });
+ * legendaryPath: Legendary's installed.json install_path for this app.
+ * Proof is a record naming this app (or its catalog item, or its exact
+ * display name) and this exact folder. A record naming this app in a
+ * different folder refuses outright. With no record at all — the folder is
+ * an orphan Epic no longer lists — only the folder goes, and only when it
+ * is clearly this game's (named like it, holding its program, or sitting in
+ * an Epic Games folder); the plan says orphan so the confirmation can warn
+ * that Epic may still show it as installed. DLC records of this game go
+ * too; a DLC folder outside the game's folder is only deleted when it
+ * passes the same checks as the game's own.
  */
 function planEpicUninstall({ game, manifests = [], v2 = [], legendaryPath = null, guard = [], insideGuard = [], others = [] }) {
   const refuse = (reason) => ({ ok: false, reason });
@@ -104,23 +123,41 @@ function planEpicUninstall({ game, manifests = [], v2 = [], legendaryPath = null
   const root = normPath(game.installDir);
   const bad = epicRootRefusal(root, { guard, insideGuard, others });
   if (bad) return refuse(bad);
+  const itemId = launchItemId(game);
 
   const manifestFiles = [];
   let proof = false;
   for (const m of manifests) {
     const isMain = m.appName === appName && (!m.mainGameAppName || m.mainGameAppName === appName);
     const isDlc = m.appName !== appName && m.mainGameAppName === appName;
-    if (!isMain && !isDlc) continue;
-    if (isMain && !samePath(m.installLocation, root)) return refuse('epic-mismatch');
-    manifestFiles.push(m.file);
-    if (isMain) proof = true;
+    if (isMain || isDlc) {
+      if (isMain && !samePath(m.installLocation, root)) return refuse('epic-mismatch');
+      if (!manifestFiles.includes(m.file)) manifestFiles.push(m.file);
+      if (isMain) proof = true;
+      continue;
+    }
+    // A record under another app name (an edition alias) that names this
+    // exact folder and this exact game is proof too — never a DLC record.
+    const cats = Array.isArray(m.categories) ? m.categories : [];
+    if (
+      samePath(m.installLocation, root) &&
+      (!m.mainGameAppName || m.mainGameAppName === m.appName) &&
+      (!cats.length || cats.includes('games')) &&
+      normName(m.displayName) &&
+      normName(m.displayName) === normName(game.name)
+    ) {
+      if (!manifestFiles.includes(m.file)) manifestFiles.push(m.file);
+      proof = true;
+    }
   }
 
   const v2Ids = [];
   const extraRoots = [];
   const mainIds = new Set();
   for (const e of v2) {
-    if (e.artifactId !== appName || e.parentInstallationId) continue;
+    if (e.parentInstallationId) continue;
+    const namesApp = e.artifactId === appName || (itemId && e.itemId === itemId);
+    if (!namesApp) continue;
     if (e.complete && !samePath(e.dir, root)) return refuse('epic-mismatch');
     if (!samePath(e.dir, root)) continue;
     v2Ids.push(e.installationId);
@@ -128,12 +165,24 @@ function planEpicUninstall({ game, manifests = [], v2 = [], legendaryPath = null
     if (e.complete) proof = true;
   }
 
-  const legendary = !!(game.launch && game.launch.type === 'legendary' && game.launch.app === appName);
-  if (legendary && legendaryPath) {
+  // Legendary's record is proof whoever starts the game now (an install
+  // Legendary made can later be listed through the Epic launcher).
+  let legendary = false;
+  if (legendaryPath) {
     if (!samePath(legendaryPath, root)) return refuse('epic-mismatch');
     proof = true;
+    legendary = true;
   }
-  if (!proof) return refuse('epic-no-manifest');
+  if (!proof) {
+    const exe = game.exe && isAbsoluteWin(game.exe) ? normPath(game.exe) : '';
+    const parent = segments(root).slice(0, -1).pop() || '';
+    const clearlyOwn =
+      normName(basename(root)) === normName(game.name) ||
+      parent.toLowerCase() === 'epic games' ||
+      (exe && contains(root, exe) && normName(basename(exe).replace(/\.[^.]+$/, '')) === normName(game.name));
+    if (!clearlyOwn) return refuse('epic-no-manifest');
+    return { ok: true, appName, root, extraRoots: [], manifestFiles: [], v2Ids: [], legendary: false, orphan: true };
+  }
 
   // DLC folders outside the game's own: each must pass the same checks.
   const extra = (dir) => {
@@ -155,7 +204,7 @@ function planEpicUninstall({ game, manifests = [], v2 = [], legendaryPath = null
     if (why) return refuse(why);
   }
 
-  return { ok: true, appName, root, extraRoots, manifestFiles, v2Ids, legendary };
+  return { ok: true, appName, root, extraRoots, manifestFiles, v2Ids, legendary, orphan: false };
 }
 
 /**

@@ -4,6 +4,22 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.53.0': {
+    from: '2.52.0',
+    sections: [
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Duplicate Entries No Longer Block Uninstalling", "Limbo showed twice in Storage — once as PC, once as Epic, for the same install — and each entry blocked the other: one said its folder wasn't clear, the other that it shares its program. Now the launcher knows both entries are one install: either one uninstalls it through Epic, record and folder together, both entries go, and the size counts once. The same goes for a local copy of a Steam game."],
+          ["Local Games Delete Their Own Folder", "A local game like God of War Ragnarok refused to delete with \"its folder isn't clear\", even sitting in its own folder inside the games folder. Now the launcher also takes the program's own folder when it is clearly the game's, and skips a broader folder that holds a different game for the narrower own one. The confirmation shows the exact folder and its size, and warns that saves inside it go too. A program shared by different games, like an emulator, is still refused."],
+          ["Epic Games With No Record Found", "HOT WHEELS UNLEASHED said no Epic install record was found and sent you to the Epic Games Launcher. The launcher now also reads the new Epic launcher's imported records and Legendary's record, whoever starts the game. When there is truly no record but the folder is clearly the game's own, only that folder is deleted — the confirmation says so, and the game stays in your Epic library."],
+          ["Trailer Volume on Up and Down", "While a trailer plays — from the library or from either store — up and down on the pad now change its volume, with the level shown beside the time. Left and right move between the buttons. The level is remembered, and Settings › Library and Artwork › Game Pages › Trailer Volume sets it too."],
+          ["Volume and Mute on Top in Sound", "In the quick menu's Sound screen, Volume and Mute now sit at the top of the list, before Output Device and Input Device."],
+          ["Take off Home Screen, Without Hiding", "Options › Manage now has two separate choices. Take off Home Screen only removes the game from the Home Screen: it stays normal in Your Collection and does not go to Hidden. Hide Game is the old hiding, kept as it was: the game goes to the Hidden tab and leaves Your Collection until you unhide it. Pin to Home Screen brings a game back and keeps it there."],
+        ],
+      },
+    ],
+  },
   '2.52.0': {
     from: '2.51.0',
     sections: [

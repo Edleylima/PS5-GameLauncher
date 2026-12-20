@@ -4,7 +4,9 @@
 //! does it (steamdownloads.rs); Epic games are uninstalled here too, without
 //! opening the Epic Games Launcher (the plan half mirrors
 //! main/epicuninstall.js); a PC game's folder is only deleted when it is
-//! clearly that game's own.
+//! clearly that game's own (mirroring main/storageplan.js). Two entries
+//! for one install (Limbo PC + Limbo Epic) never block each other: either
+//! one uninstalls the install, and both entries go.
 
 use crate::util::{basename, dirname, normalize, now_ms, send, truthy};
 use crate::{launcher, library, scanner, steamdownloads};
@@ -81,12 +83,15 @@ struct EpicManifest {
     app: String,
     main: String,
     loc: String,
+    display: String,
+    categories: Vec<String>,
 }
 
 #[derive(Clone)]
 struct EpicV2 {
     id: String,
     artifact: String,
+    item: String,
     dir: String,
     complete: bool,
     parent: String,
@@ -114,6 +119,7 @@ struct EpicPlan {
     manifest_files: Vec<String>,
     v2_ids: Vec<String>,
     legendary: bool,
+    orphan: bool,
 }
 
 fn norm_path(p: &str) -> String {
@@ -160,13 +166,31 @@ fn epic_root_refusal(root: &str, guard: &[String], inside_guard: &[String], othe
     None
 }
 
+fn norm_name(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+/// The catalog item id inside an Epic launch link (namespace:item:app).
+fn launch_item_id(g: &Value) -> String {
+    let target = g["launch"]["target"].as_str().unwrap_or("");
+    let Some(rest) = target.split("apps/").nth(1) else { return String::new() };
+    let raw = rest.split('?').next().unwrap_or("");
+    // Percent-decode enough for the separators (%3A) Epic writes.
+    let decoded = raw.replace("%3A", ":").replace("%3a", ":");
+    let parts: Vec<&str> = decoded.split(':').collect();
+    if parts.len() >= 3 { parts[1].to_string() } else { String::new() }
+}
+
 /// The uninstall plan for one Epic game, or the reason it is refused. Proof
-/// is required: an Epic record (classic manifest, new launcher entry, or
-/// Legendary's installed.json) naming this app and this exact folder.
-/// Without one — or with one naming a different folder — nothing is deleted.
-/// DLC records go too; a DLC folder outside the game's own is only deleted
-/// when it passes the same checks. Saves outside the install folder
-/// (Documents, AppData, Epic cloud) are never touched.
+/// is an Epic record (classic or imported .item manifest, new launcher
+/// entry, or Legendary's installed.json) naming this app — or its catalog
+/// item, or its exact display name — and this exact folder. A record naming
+/// this app in a different folder refuses outright. With no record at all
+/// (an orphan folder Epic no longer lists) only the folder goes, and only
+/// when it is clearly this game's; the plan says orphan so the confirmation
+/// can warn that Epic may still show it as installed. DLC records go too; a
+/// DLC folder outside the game's own is only deleted when it passes the
+/// same checks. Saves outside the install folder are never touched.
 fn plan_epic_uninstall(g: &Value, ctx: &EpicContext, guard: &[String], others: &[String]) -> Result<EpicPlan, &'static str> {
     let install_dir = g["installDir"].as_str().unwrap_or("");
     if g["source"] != "epic" || install_dir.is_empty() {
@@ -179,24 +203,44 @@ fn plan_epic_uninstall(g: &Value, ctx: &EpicContext, guard: &[String], others: &
     if let Some(why) = epic_root_refusal(&root, guard, &ctx.inside_guard, others) {
         return Err(why);
     }
-    let mut manifest_files = Vec::new();
+    let item_id = launch_item_id(g);
+    let mut manifest_files: Vec<String> = Vec::new();
     let mut proof = false;
     for m in &ctx.records.manifests {
         let is_main = m.app == app && (m.main.is_empty() || m.main == app);
         let is_dlc = m.app != app && m.main == app;
-        if !is_main && !is_dlc {
+        if is_main || is_dlc {
+            if is_main && !same_path(&m.loc, &root) {
+                return Err("epic-mismatch");
+            }
+            if !manifest_files.contains(&m.file) {
+                manifest_files.push(m.file.clone());
+            }
+            proof = proof || is_main;
             continue;
         }
-        if is_main && !same_path(&m.loc, &root) {
-            return Err("epic-mismatch");
+        // A record under another app name (an edition alias) naming this
+        // exact folder and this exact game is proof too — never a DLC record.
+        if same_path(&m.loc, &root)
+            && (m.main.is_empty() || m.main == m.app)
+            && (m.categories.is_empty() || m.categories.iter().any(|c| c == "games"))
+            && !norm_name(&m.display).is_empty()
+            && norm_name(&m.display) == norm_name(g["name"].as_str().unwrap_or(""))
+        {
+            if !manifest_files.contains(&m.file) {
+                manifest_files.push(m.file.clone());
+            }
+            proof = true;
         }
-        manifest_files.push(m.file.clone());
-        proof = proof || is_main;
     }
     let mut v2_ids = Vec::new();
     let mut main_ids: HashSet<String> = HashSet::new();
     for e in &ctx.records.v2 {
-        if e.artifact != app || !e.parent.is_empty() {
+        if !e.parent.is_empty() {
+            continue;
+        }
+        let names_app = e.artifact == app || (!item_id.is_empty() && e.item == item_id);
+        if !names_app {
             continue;
         }
         if e.complete && !same_path(&e.dir, &root) {
@@ -209,17 +253,26 @@ fn plan_epic_uninstall(g: &Value, ctx: &EpicContext, guard: &[String], others: &
         main_ids.insert(e.id.clone());
         proof = proof || e.complete;
     }
-    let legendary = g["launch"]["type"] == "legendary" && g["launch"]["app"].as_str() == Some(app);
-    if legendary {
-        if let Some(p) = ctx.legendary.get(app) {
-            if !same_path(p, &root) {
-                return Err("epic-mismatch");
-            }
-            proof = true;
+    // Legendary's record is proof whoever starts the game now.
+    let mut legendary = false;
+    if let Some(p) = ctx.legendary.get(app) {
+        if !same_path(p, &root) {
+            return Err("epic-mismatch");
         }
+        proof = true;
+        legendary = true;
     }
     if !proof {
-        return Err("epic-no-manifest");
+        let exe = g["exe"].as_str().unwrap_or("");
+        let parent = root.rsplit('\\').nth(1).unwrap_or("");
+        let exe_stem = basename(exe).rsplit_once('.').map(|(stem, _)| stem.to_string()).unwrap_or_else(|| basename(exe));
+        let clearly_own = norm_name(&basename(&root)) == norm_name(g["name"].as_str().unwrap_or(""))
+            || parent.eq_ignore_ascii_case("epic games")
+            || (!exe.is_empty() && contains(&root, exe) && norm_name(&exe_stem) == norm_name(g["name"].as_str().unwrap_or("")));
+        if !clearly_own {
+            return Err("epic-no-manifest");
+        }
+        return Ok(EpicPlan { app: app.to_string(), root, extra_roots: Vec::new(), manifest_files: Vec::new(), v2_ids: Vec::new(), legendary: false, orphan: true });
     }
     let mut extra_roots: Vec<String> = Vec::new();
     let extra = |dir: &str, extra_roots: &mut Vec<String>| -> Option<&'static str> {
@@ -251,7 +304,7 @@ fn plan_epic_uninstall(g: &Value, ctx: &EpicContext, guard: &[String], others: &
             }
         }
     }
-    Ok(EpicPlan { app: app.to_string(), root, extra_roots, manifest_files, v2_ids, legendary })
+    Ok(EpicPlan { app: app.to_string(), root, extra_roots, manifest_files, v2_ids, legendary, orphan: false })
 }
 
 /// installations.jsonl without the given installations: the header and every
@@ -280,6 +333,204 @@ fn epic_running_from_tasklist(stdout: &str) -> bool {
         let s = line.trim_start();
         s.starts_with("epicgameslauncher.exe") && (s.len() == 21 || s[21..].starts_with(char::is_whitespace))
     })
+}
+
+/* ------------------------------------------------------------------ */
+/* Duplicates and local folders (mirror of main/storageplan.js)        */
+/* ------------------------------------------------------------------ */
+
+fn is_absolute_win(p: &str) -> bool {
+    let n = norm_path(p);
+    (n.len() >= 3 && n.as_bytes()[1] == b':' && n.as_bytes()[2] == b'\\') || n.starts_with("\\\\")
+}
+
+/// The file that starts a local game: its .exe, or its .bat/.cmd launcher.
+fn program_of(g: &Value) -> String {
+    let exe = exe_of(g);
+    if !exe.is_empty() {
+        return exe;
+    }
+    for t in [g["launch"]["target"].as_str().unwrap_or(""), g["path"].as_str().unwrap_or("")] {
+        let lower = t.to_lowercase();
+        if is_absolute_win(t) && (lower.ends_with(".exe") || lower.ends_with(".bat") || lower.ends_with(".cmd")) {
+            return norm_path(t);
+        }
+    }
+    String::new()
+}
+
+fn install_dir_of(g: &Value) -> String {
+    let d = g["installDir"].as_str().unwrap_or("");
+    if is_absolute_win(d) { norm_path(d) } else { String::new() }
+}
+
+/// Two entries for one install: the same install folder, the same program
+/// under the same name, or a duplicate entry (no folder of its own) whose
+/// program sits inside the other's install folder under the same name. A
+/// different game nested inside the folder and an emulator shared by
+/// several ROMs are not duplicates.
+fn same_install(a: &Value, b: &Value) -> bool {
+    if a["id"] == b["id"] {
+        return false;
+    }
+    let (a_dir, b_dir) = (install_dir_of(a), install_dir_of(b));
+    if !a_dir.is_empty() && !b_dir.is_empty() && same_path(&a_dir, &b_dir) {
+        return true;
+    }
+    let a_exe = {
+        let e = exe_of(a);
+        if e.is_empty() { program_of(a) } else { e }
+    };
+    let b_exe = {
+        let e = exe_of(b);
+        if e.is_empty() { program_of(b) } else { e }
+    };
+    let same_name = scanner::similarity(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")) >= 0.5;
+    if !a_exe.is_empty() && !b_exe.is_empty() && same_path(&a_exe, &b_exe) {
+        if same_name {
+            return true;
+        }
+        if !a_dir.is_empty() && contains(&a_dir, &b_exe) && (b_dir.is_empty() || same_path(&a_dir, &b_dir)) {
+            return true;
+        }
+        if !b_dir.is_empty() && contains(&b_dir, &a_exe) && (a_dir.is_empty() || same_path(&a_dir, &b_dir)) {
+            return true;
+        }
+        return false;
+    }
+    if !same_name {
+        return false;
+    }
+    (!a_dir.is_empty() && !b_exe.is_empty() && contains(&a_dir, &b_exe) && b_dir.is_empty())
+        || (!b_dir.is_empty() && !a_exe.is_empty() && contains(&b_dir, &a_exe) && a_dir.is_empty())
+}
+
+/// The other entries that are this same install.
+fn duplicate_games<'a>(g: &Value, games: &'a [Value]) -> Vec<&'a Value> {
+    games.iter().filter(|o| o["id"] != g["id"] && o["installed"] != false && same_install(g, o)).collect()
+}
+
+/// Folders and programs of other, different games. Duplicates of this
+/// install don't block it: deleting the install takes both entries with it.
+fn distinct_other_paths(g: &Value, games: &[Value]) -> Vec<String> {
+    let dup: HashSet<String> = duplicate_games(g, games).iter().filter_map(|o| o["id"].as_str().map(str::to_string)).collect();
+    games
+        .iter()
+        .filter(|o| o["id"] != g["id"] && o["installed"] != false && !dup.contains(o["id"].as_str().unwrap_or("")))
+        .flat_map(|o| {
+            let exe = exe_of(o);
+            [install_dir_of(o), if exe.is_empty() { program_of(o) } else { exe }]
+        })
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+struct PcPlan {
+    ok: bool,
+    root: Option<String>,
+    reason: Option<&'static str>,
+    duplicates: Vec<String>,
+}
+
+/// The folder a local/PC game may delete, or why not. Candidates, best
+/// proof first: the recorded install folder, then folders above the
+/// program named like the game (outermost first, skipping one that holds a
+/// different game for a narrower one), then the program's own folder when
+/// it is clearly the game's.
+fn plan_pc_uninstall(g: &Value, games: &[Value], guard: &[String], inside_guard: &[String]) -> PcPlan {
+    let duplicates: Vec<String> = duplicate_games(g, games).iter().filter_map(|o| o["id"].as_str().map(str::to_string)).collect();
+    let program = program_of(g);
+    let install_dir = install_dir_of(g);
+    let others = distinct_other_paths(g, games);
+    // One program starting different games (an emulator and its ROMs).
+    if !program.is_empty()
+        && games.iter().any(|o| {
+            o["id"] != g["id"] && o["installed"] != false && !duplicates.iter().any(|d| Some(d.as_str()) == o["id"].as_str()) && same_path(&program_of(o), &program)
+        })
+    {
+        return PcPlan { ok: false, root: if install_dir.is_empty() { None } else { Some(install_dir) }, reason: Some("shared"), duplicates };
+    }
+    let mut candidates: Vec<String> = Vec::new();
+    let add = |root: &str, candidates: &mut Vec<String>| {
+        if is_absolute_win(root) && !candidates.iter().any(|c| same_path(c, root)) {
+            candidates.push(norm_path(root));
+        }
+    };
+    if !install_dir.is_empty() {
+        add(&install_dir, &mut candidates);
+    }
+    let path = g["path"].as_str().unwrap_or("");
+    if is_absolute_win(path) && !basename(path).contains('.') {
+        add(path, &mut candidates);
+    }
+    let mut ancestors: Vec<String> = Vec::new();
+    if !program.is_empty() {
+        let mut dir = dirname(&program);
+        loop {
+            ancestors.push(dir.clone());
+            let parent = dirname(&dir);
+            if parent == dir {
+                break;
+            }
+            dir = parent;
+        }
+    }
+    for dir in ancestors.iter().rev() {
+        if scanner::similarity(&basename(dir), g["name"].as_str().unwrap_or("")) >= 0.5 {
+            add(dir, &mut candidates);
+        }
+    }
+    if !program.is_empty() {
+        const GENERIC: [&str; 16] = [
+            "bin", "binaries", "win64", "win32", "x64", "x86", "shipping", "content", "engine", "redist", "_commonredist", "support", "tools", "game", "games", "jogos",
+        ];
+        let mut dir = dirname(&program);
+        while GENERIC.contains(&basename(&dir).to_lowercase().as_str()) && dirname(&dir) != dir {
+            dir = dirname(&dir);
+        }
+        // "common"/"steamapps"/"epic games" as the program's folder is a
+        // library, never the game's own (epic_root_refusal refuses it too).
+        let parent = dirname(&dir);
+        let stem = basename(&program).rsplit_once('.').map(|(stem, _)| stem.to_string()).unwrap_or_else(|| basename(&program));
+        let clearly_own = scanner::similarity(&basename(&dir), &stem) >= 0.5
+            || scanner::similarity(&stem, g["name"].as_str().unwrap_or("")) >= 0.5
+            || ["jogos", "games", "epic games", "steamapps", "common", "program files", "program files (x86)"].contains(&basename(&parent).to_lowercase().as_str())
+            || guard.iter().any(|p| same_path(p, &parent));
+        if clearly_own {
+            add(&dir, &mut candidates);
+        }
+    }
+    if candidates.is_empty() {
+        return PcPlan { ok: false, root: None, reason: Some("unknown"), duplicates };
+    }
+    // Launch arguments pointing outside the folder (a ROM for an emulator
+    // shortcut) mean the folder is the tool's, not the game's.
+    let args = g["launch"]["args"].as_str().unwrap_or("");
+    let arg_paths: Vec<String> = args
+        .split(|c: char| c.is_whitespace() || c == '"')
+        .filter(|w| w.len() >= 3 && w.as_bytes()[1] == b':' && w.as_bytes()[2] == b'\\')
+        .map(str::to_string)
+        .collect();
+    let mut first: Option<(&'static str, String)> = None;
+    for root in &candidates {
+        let mut why = epic_root_refusal(root, guard, inside_guard, &others).map(|w| if w == "epic-path" { "unknown" } else { w });
+        if why.is_none() && !program.is_empty() && !contains(root, &program) {
+            why = Some("unknown");
+        }
+        if why.is_none() && arg_paths.iter().any(|p| !contains(root, p)) {
+            why = Some("shared");
+        }
+        match why {
+            None => return PcPlan { ok: true, root: Some(root.clone()), reason: None, duplicates },
+            Some(w) => {
+                if first.is_none() {
+                    first = Some((w, root.clone()));
+                }
+            }
+        }
+    }
+    let (reason, root) = first.unwrap();
+    PcPlan { ok: false, root: Some(root), reason: Some(reason), duplicates }
 }
 
 /// Bytes in a folder (files only; links and NTFS junctions aren't followed), or in one file.
@@ -378,35 +629,47 @@ fn inside_guard_paths() -> Vec<String> {
     list.into_iter().filter(|p| !p.is_empty()).collect()
 }
 
-/// Epic's own install records: the classic .item manifests and the new
-/// launcher's installations.jsonl (latest entry per installation, as
-/// scanner.rs reads it). Cached by the files' stamps; Storage asks often
-/// (every size that comes in), Epic's records change rarely. Blocking.
+/// Epic's own install records: the classic .item manifests, the new
+/// launcher's imported copies of them (import-scan/v1-items) and its
+/// installations.jsonl (latest entry per installation, as scanner.rs
+/// reads it). Cached by the files' stamps; Storage asks often (every size
+/// that comes in), Epic's records change rarely. Blocking.
 fn epic_records(app: &AppHandle) -> EpicRecords {
     let manifests_dir = scanner::epic_manifests_dir();
     let v2_base = crate::util::join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2"]);
     let v2_file = crate::util::join(&[&v2_base, "installations.jsonl"]);
+    let imported_dir = crate::util::join(&[&v2_base, "import-scan", "v1-items"]);
     let stamp_of = |f: &str| match fs::metadata(f) {
         Ok(m) => format!("{:?}:{}", m.modified().ok(), m.len()),
         Err(_) => "-".to_string(),
     };
-    let mut names: Vec<String> = fs::read_dir(&manifests_dir)
-        .map(|rd| rd.flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|f| f.to_lowercase().ends_with(".item")).collect())
-        .unwrap_or_default();
-    names.sort();
-    let stamp = format!("{manifests_dir}|{}|{}|{}", names.join(","), stamp_of(&manifests_dir), stamp_of(&v2_file));
+    let item_files = |dir: &str| -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .map(|rd| rd.flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|f| f.to_lowercase().ends_with(".item")).collect())
+            .unwrap_or_default();
+        names.sort();
+        names.iter().map(|f| crate::util::join(&[dir, f])).collect()
+    };
+    let files: Vec<String> = item_files(&manifests_dir).into_iter().chain(item_files(&imported_dir)).collect();
+    let stamp = format!("{}|{}", files.iter().map(|f| format!("{f}:{}", stamp_of(f))).collect::<Vec<_>>().join("|"), stamp_of(&v2_file));
     if let Some((s, rec)) = st(app).epic_cache.lock().unwrap().as_ref() {
         if *s == stamp {
             return rec.clone();
         }
     }
     let mut manifests = Vec::new();
-    for f in &names {
-        let file = crate::util::join(&[&manifests_dir, f]);
-        let Ok(text) = fs::read_to_string(&file) else { continue };
+    for file in &files {
+        let Ok(text) = fs::read_to_string(file) else { continue };
         let Ok(j) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { continue };
         let s = |k: &str| j[k].as_str().unwrap_or("").to_string();
-        manifests.push(EpicManifest { file, app: s("AppName"), main: s("MainGameAppName"), loc: s("InstallLocation") });
+        manifests.push(EpicManifest {
+            file: file.clone(),
+            app: s("AppName"),
+            main: s("MainGameAppName"),
+            loc: s("InstallLocation"),
+            display: s("DisplayName"),
+            categories: j["AppCategories"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        });
     }
     let mut latest: Vec<(String, Value)> = Vec::new();
     let mut idx: HashMap<String, usize> = HashMap::new();
@@ -433,6 +696,7 @@ fn epic_records(app: &AppHandle) -> EpicRecords {
         .map(|(id, e)| EpicV2 {
             id,
             artifact: e["artifactId"].as_str().unwrap_or("").to_string(),
+            item: e["itemId"].as_str().unwrap_or("").to_string(),
             dir: e["dir"].as_str().unwrap_or("").to_string(),
             complete: truthy(&e["complete"]),
             parent: crate::util::js_str(&e["parentInstallationId"]),
@@ -450,11 +714,19 @@ fn epic_context(app: &AppHandle) -> EpicContext {
 /// The program a shortcut or manually added game starts.
 fn exe_of(g: &Value) -> String {
     let t = g["exe"].as_str().filter(|e| !e.is_empty()).or_else(|| (g["launch"]["type"] == "exe").then(|| g["launch"]["target"].as_str().unwrap_or(""))).unwrap_or("");
-    if Path::new(t).is_absolute() {
-        t.to_string()
+    if is_absolute_win(t) {
+        norm_path(t)
     } else {
         String::new()
     }
+}
+
+/// Folders a PC game's folder may not sit inside: Windows and ProgramData.
+fn pc_inside_guard_paths() -> Vec<String> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let mut list = vec![env("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())];
+    list.extend(env("ProgramData"));
+    list
 }
 
 struct At {
@@ -463,25 +735,38 @@ struct At {
     deletable: bool,
     reason: Option<&'static str>,
     launcher: Option<&'static str>,
+    delete_kind: &'static str,
+    orphan: bool,
+    duplicate_ids: Vec<String>,
 }
 
-/// Where a game lives and whether the launcher may delete it. PC games added
-/// as shortcuts point at their program; their folder is the outermost folder
-/// above it named like the game. It is not deletable when that can't be told,
-/// when the program is shared (one emulator for several games), or when the
-/// folder holds other games or a system or library folder.
+/// Where a game lives and whether the launcher may delete it, and how
+/// (delete_kind). A duplicate entry for a store install deletes through
+/// that store, so its record goes with the folder; a local game's folder
+/// is plan_pc_uninstall's call. duplicate_ids are the other entries for
+/// this same install: they never block it, and they go with it.
 fn locate(g: &Value, games: &[Value], guard: &[String], epic: &EpicContext) -> Option<At> {
-    let ok = |root: String| Some(At { root: Some(root), drive: None, deletable: true, reason: None, launcher: None });
     if g["installed"] == false {
         return None;
     }
     let s = |k: &str| g[k].as_str().unwrap_or("").to_string();
+    let duplicate_ids: Vec<String> = duplicate_games(g, games).iter().filter_map(|o| o["id"].as_str().map(str::to_string)).collect();
+    let at = |root: Option<String>, deletable: bool, reason: Option<&'static str>, delete_kind: &'static str| At {
+        root,
+        drive: None,
+        deletable,
+        reason,
+        launcher: None,
+        delete_kind,
+        orphan: false,
+        duplicate_ids: duplicate_ids.clone(),
+    };
     if g["source"] == "steam" {
         let d = s("installDir");
         if d.is_empty() || basename(&d).to_lowercase() == "common" || !Path::new(&d).exists() {
             return None;
         }
-        return ok(d);
+        return Some(at(Some(d), true, None, "steam"));
     }
     // An emulated game is its ROM file (the emulator is shared, never deleted).
     if g["source"] == "emulator" {
@@ -489,24 +774,17 @@ fn locate(g: &Value, games: &[Value], guard: &[String], epic: &EpicContext) -> O
         if p.is_empty() || !Path::new(&p).exists() {
             return None;
         }
-        return ok(p);
+        return Some(at(Some(p), true, None, "emulator"));
     }
-    // Epic: deletable only with a plan plan_epic_uninstall accepts (a
-    // matching Epic install record and a folder clearly the game's own).
     if g["source"] == "epic" {
         let d = s("installDir");
         if d.is_empty() || !Path::new(&d).exists() {
             return None;
         }
-        let others: Vec<String> = games
-            .iter()
-            .filter(|o| o["id"] != g["id"] && o["installed"] != false)
-            .flat_map(|o| [o["installDir"].as_str().unwrap_or("").to_string(), exe_of(o)])
-            .filter(|p| !p.is_empty())
-            .collect();
+        let others = distinct_other_paths(g, games);
         return Some(match plan_epic_uninstall(g, epic, guard, &others) {
-            Ok(_) => At { root: Some(d), drive: None, deletable: true, reason: None, launcher: None },
-            Err(why) => At { root: Some(d), drive: None, deletable: false, reason: Some(why), launcher: None },
+            Ok(plan) => At { orphan: plan.orphan, ..at(Some(d), true, None, "epic") },
+            Err(why) => at(Some(d), false, Some(why), "epic"),
         });
     }
     if let Some(name) = launcher_name(g["source"].as_str().unwrap_or("")) {
@@ -514,36 +792,41 @@ fn locate(g: &Value, games: &[Value], guard: &[String], epic: &EpicContext) -> O
         if d.is_empty() || !Path::new(&d).exists() {
             return None;
         }
-        return Some(At { root: Some(d), drive: None, deletable: false, reason: Some("launcher"), launcher: Some(name) });
+        return Some(At { launcher: Some(name), ..at(Some(d), false, Some("launcher"), "launcher") });
     }
-    let exe = exe_of(g);
-    let mut root: Option<String> = None;
-    if g["source"] == "folder" && !s("installDir").is_empty() && !SHORTCUT.is_match(&s("path")) {
-        root = Some(s("installDir"));
-    } else if !exe.is_empty() {
-        let mut dir = dirname(&exe);
-        while dir != dirname(&dir) {
-            if scanner::similarity(&basename(&dir), &s("name")) >= 0.5 {
-                root = Some(dir.clone());
+    // A local entry that is really a store install (Limbo PC beside Limbo
+    // Epic): uninstall through the store, record and folder together.
+    if let Some(store) = duplicate_games(g, games).into_iter().find(|o| o["source"] == "epic" || o["source"] == "steam" || launcher_name(o["source"].as_str().unwrap_or("")).is_some()) {
+        if let Some(mut store_at) = locate(store, games, guard, epic) {
+            let mut ids = vec![store["id"].as_str().unwrap_or("").to_string()];
+            for id in duplicate_ids {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
             }
-            dir = dirname(&dir);
+            store_at.duplicate_ids = ids;
+            return Some(store_at);
         }
     }
-    if exe.is_empty() && root.is_none() {
-        return None; // a link to a website or a store: nothing on disk
-    }
-    let where_ = root.clone().unwrap_or_else(|| exe.clone());
-    if !Path::new(&where_).exists() {
+    let plan = plan_pc_uninstall(g, games, guard, &pc_inside_guard_paths());
+    let where_ = plan.root.clone().unwrap_or_else(|| {
+        let d = s("installDir");
+        if !d.is_empty() {
+            d
+        } else if !exe_of(g).is_empty() {
+            exe_of(g)
+        } else {
+            g["launch"]["target"].as_str().unwrap_or("").to_string()
+        }
+    });
+    if where_.is_empty() || !Path::new(&where_).exists() {
         return None;
     }
-    let same = |o: &Value| std::ptr::eq(o, g) || (o["id"] == g["id"]);
-    if !exe.is_empty() && games.iter().any(|o| !same(o) && lower(&exe_of(o)) == lower(&exe)) {
-        return Some(At { root: None, drive: Some(where_), deletable: false, reason: Some("shared"), launcher: None });
-    }
-    let Some(root) = root else { return Some(At { root: None, drive: Some(where_), deletable: false, reason: Some("unknown"), launcher: None }) };
-    let others: Vec<String> = games.iter().filter(|o| !same(o) && o["installed"] != false).flat_map(|o| [o["installDir"].as_str().unwrap_or("").to_string(), exe_of(o)]).filter(|p| !p.is_empty()).collect();
-    let unsafe_ = drive_root(&root).to_lowercase() == format!("{}\\", lower(&root)) || guard.iter().any(|p| contains(&root, p) || lower(p) == lower(&root)) || others.iter().any(|p| contains(&root, p));
-    Some(At { root: Some(root), drive: None, deletable: !unsafe_, reason: if unsafe_ { Some("unknown") } else { None }, launcher: None })
+    Some(At {
+        drive: if plan.root.is_none() { Some(where_) } else { None },
+        duplicate_ids: plan.duplicates,
+        ..at(plan.root, plan.ok, plan.reason, "pc")
+    })
 }
 
 pub async fn drives(app: &AppHandle) -> Value {
@@ -606,6 +889,7 @@ pub async fn info(app: &AppHandle) -> Value {
                     "lastUsed": crate::util::num(&g["lastPlayed"]).max(crate::util::num(&g["steamLastPlayed"])),
                     "addedAt": if truthy(&g["addedAt"]) { g["addedAt"].clone() } else { json!(0) },
                     "running": false, "deletable": at.deletable, "reason": at.reason, "launcher": at.launcher,
+                    "deleteKind": at.delete_kind, "orphan": at.orphan, "duplicateIds": at.duplicate_ids,
                 });
                 if let Some(root) = &at.root {
                     if !(g["source"] == "steam" && truthy(&item["size"])) {
@@ -622,7 +906,8 @@ pub async fn info(app: &AppHandle) -> Value {
     let items: Vec<Value> = items
         .into_iter()
         .map(|mut it| {
-            it["running"] = json!(running.contains(it["id"].as_str().unwrap_or("")));
+            let dup_running = it["duplicateIds"].as_array().is_some_and(|ids| ids.iter().any(|id| running.contains(id.as_str().unwrap_or(""))));
+            it["running"] = json!(running.contains(it["id"].as_str().unwrap_or("")) || dup_running);
             it
         })
         .collect();
@@ -636,7 +921,14 @@ pub async fn info(app: &AppHandle) -> Value {
             let on: Vec<&Value> = items.iter().filter(|it| it["drive"] == d["letter"]).collect();
             let mut m = d.as_object().cloned().unwrap_or_default();
             m.insert("count".into(), json!(on.len()));
-            m.insert("games".into(), json!(on.iter().map(|it| crate::util::num(&it["size"])).sum::<f64>()));
+            // A duplicated install counts once.
+            let mut seen_roots: HashSet<String> = HashSet::new();
+            let games_bytes: f64 = on
+                .iter()
+                .filter(|it| seen_roots.insert(it["root"].as_str().map(lower).unwrap_or_else(|| it["id"].as_str().unwrap_or("").to_string())))
+                .map(|it| crate::util::num(&it["size"]))
+                .sum();
+            m.insert("games".into(), json!(games_bytes));
             Value::Object(m)
         })
         .collect();
@@ -710,12 +1002,7 @@ fn close_epic() -> bool {
 async fn remove_epic(app: &AppHandle, g: &Value, games: &[Value], guard: &[String]) -> Result<(), String> {
     *st(app).epic_cache.lock().unwrap() = None; // Epic just closed: read its records as they now stand
     let ctx = epic_context(app);
-    let others: Vec<String> = games
-        .iter()
-        .filter(|o| o["id"] != g["id"] && o["installed"] != false)
-        .flat_map(|o| [o["installDir"].as_str().unwrap_or("").to_string(), exe_of(o)])
-        .filter(|p| !p.is_empty())
-        .collect();
+    let others = distinct_other_paths(g, games);
     let plan = plan_epic_uninstall(g, &ctx, guard, &others).map_err(|why| epic_refusal(why).to_string())?;
     // A junction or link where the folder should be: deleting through it
     // could take the real folder elsewhere with it.
@@ -803,7 +1090,9 @@ async fn remove_epic(app: &AppHandle, g: &Value, games: &[Value], guard: &[Strin
 /// Delete games: Steam ones through one quiet Steam restart, Epic ones by
 /// removing Epic's install record and the game's folder (remove_epic), PC
 /// ones by deleting their folder (for good) and putting their shortcut in
-/// the Recycle Bin so the library forgets them. Returns what went and what
+/// the Recycle Bin so the library forgets them. Entries for the same
+/// install are one operation: selecting Limbo PC, Limbo Epic, or both
+/// uninstalls it once and both entries go. Returns what went and what
 /// didn't.
 pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
     let s = st(app);
@@ -822,106 +1111,151 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
         .filter_map(|i| i["gameId"].as_str().map(str::to_string))
         .collect();
     let epic_ctx = epic_context(app);
+    struct Op {
+        kind: &'static str,
+        game: Value,
+        root: String,
+        aliases: Vec<String>,
+        selected: Vec<Value>,
+    }
     let (mut deleted, mut failed): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
-    let mut steam: Vec<Value> = Vec::new();
-    let mut epic: Vec<Value> = Vec::new();
-    let mut pc: Vec<(Value, String)> = Vec::new();
+    let mut ops: Vec<Op> = Vec::new();
+    let mut op_by_key: HashMap<String, usize> = HashMap::new();
     for id in ids {
         let g = library::find(app, &crate::util::js_str(&id));
         let at = g.as_ref().and_then(|g| locate(g, &games, &guard, &epic_ctx));
-        match (g, at) {
-            (Some(g), Some(at)) if at.deletable => {
-                if running.contains(g["id"].as_str().unwrap_or("")) {
-                    failed.push(json!({ "id": id, "error": "Close the game first." }));
-                } else if g["source"] == "epic" && busy.contains(g["id"].as_str().unwrap_or("")) {
-                    failed.push(json!({ "id": id, "error": "Stop its download in Epic first." }));
-                } else if g["source"] == "steam" {
-                    steam.push(g);
-                } else if g["source"] == "epic" {
-                    epic.push(g);
-                } else {
-                    pc.push((g, at.root.unwrap_or_default()));
-                }
-            }
-            (Some(g), Some(at)) if g["source"] == "epic" && at.reason.is_some() => {
-                failed.push(json!({ "id": id, "error": epic_refusal(at.reason.unwrap_or("")) }));
-            }
-            _ => failed.push(json!({ "id": id, "error": "It can’t be deleted here." })),
+        let (Some(g), Some(at)) = (g, at) else {
+            failed.push(json!({ "id": id, "error": "It can’t be deleted here." }));
+            continue;
+        };
+        if !at.deletable {
+            let error = if at.delete_kind == "epic" { epic_refusal(at.reason.unwrap_or("")) } else { "It can’t be deleted here." };
+            failed.push(json!({ "id": id, "error": error }));
+            continue;
         }
+        let mut aliases = vec![g["id"].as_str().unwrap_or("").to_string()];
+        for dup in &at.duplicate_ids {
+            if !aliases.contains(dup) {
+                aliases.push(dup.clone());
+            }
+        }
+        if aliases.iter().any(|a| running.contains(a)) {
+            failed.push(json!({ "id": id, "error": "Close the game first." }));
+            continue;
+        }
+        // The store entry behind a duplicate local entry does the uninstall.
+        let store = if at.delete_kind == "epic" || at.delete_kind == "steam" {
+            games.iter().find(|o| aliases.iter().any(|a| Some(a.as_str()) == o["id"].as_str()) && o["source"] == at.delete_kind).cloned().unwrap_or_else(|| g.clone())
+        } else {
+            g.clone()
+        };
+        if at.delete_kind == "epic" && busy.contains(store["id"].as_str().unwrap_or("")) {
+            failed.push(json!({ "id": id, "error": "Stop its download in Epic first." }));
+            continue;
+        }
+        let root = at.root.clone().unwrap_or_default();
+        let key = format!("{}:{}", at.delete_kind, if at.delete_kind == "steam" { crate::util::js_str(&store["steamAppId"]) } else { lower(&root) });
+        let idx = *op_by_key.entry(key).or_insert_with(|| {
+            ops.push(Op { kind: at.delete_kind, game: store, root, aliases: Vec::new(), selected: Vec::new() });
+            ops.len() - 1
+        });
+        for a in aliases {
+            if !ops[idx].aliases.contains(&a) {
+                ops[idx].aliases.push(a);
+            }
+        }
+        ops[idx].selected.push(id);
     }
+    let fail_op = |op: &Op, error: &str, failed: &mut Vec<Value>| {
+        for id in &op.selected {
+            failed.push(json!({ "id": id, "error": error }));
+        }
+    };
     s.deleting.store(true, Ordering::SeqCst);
     send(app, "storage:changed", Value::Null);
+    let steam: Vec<&Op> = ops.iter().filter(|o| o.kind == "steam").collect();
     if !steam.is_empty() {
-        let appids: Vec<String> = steam.iter().map(|g| crate::util::js_str(&g["steamAppId"])).collect();
+        let appids: Vec<String> = steam.iter().map(|o| crate::util::js_str(&o.game["steamAppId"])).collect();
         match steamdownloads::uninstall(app, appids).await {
             Ok(gone) => {
-                for g in &steam {
-                    if gone.contains(&crate::util::js_str(&g["steamAppId"])) {
-                        deleted.push(g["id"].clone());
+                for op in &steam {
+                    if gone.contains(&crate::util::js_str(&op.game["steamAppId"])) {
+                        deleted.extend(op.aliases.iter().map(|a| json!(a)));
                     } else {
-                        failed.push(json!({ "id": g["id"], "error": "Steam kept it." }));
+                        fail_op(op, "Steam kept it.", &mut failed);
                     }
                 }
             }
             Err(e) => {
-                for g in &steam {
-                    failed.push(json!({ "id": g["id"], "error": e }));
+                for op in &steam {
+                    fail_op(op, &e, &mut failed);
                 }
             }
         }
     }
+    let epic: Vec<&Op> = ops.iter().filter(|o| o.kind == "epic").collect();
     if !epic.is_empty() {
         let closed = tauri::async_runtime::spawn_blocking(close_epic).await.unwrap_or(false);
         if !closed {
-            for g in &epic {
-                failed.push(json!({ "id": g["id"], "error": "Close the Epic Games Launcher first, then try again." }));
+            for op in &epic {
+                fail_op(op, "Close the Epic Games Launcher first, then try again.", &mut failed);
             }
         } else {
-            for g in &epic {
-                match remove_epic(app, g, &games, &guard).await {
-                    Ok(()) => deleted.push(g["id"].clone()),
-                    Err(e) => failed.push(json!({ "id": g["id"], "error": e })),
+            for op in &epic {
+                match remove_epic(app, &op.game, &games, &guard).await {
+                    Ok(()) => deleted.extend(op.aliases.iter().map(|a| json!(a))),
+                    Err(e) => fail_op(op, &e, &mut failed),
                 }
             }
         }
     }
-    for (g, root) in pc {
-        let r = {
-            let root = root.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                for _ in 0..4 {
-                    let gone = if Path::new(&root).is_dir() { fs::remove_dir_all(&root) } else { fs::remove_file(&root) };
-                    if gone.is_ok() || !Path::new(&root).exists() {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+    for op in ops.iter().filter(|o| o.kind != "steam" && o.kind != "epic") {
+        let root = op.root.clone();
+        let r = tauri::async_runtime::spawn_blocking(move || {
+            // A junction or link where the folder should be: deleting
+            // through it could take the real folder elsewhere with it.
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            match fs::symlink_metadata(&root) {
+                Ok(m) if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => {}
+                _ => return Err("Its folder isn’t clear: delete it yourself".to_string()),
+            }
+            for _ in 0..4 {
+                let gone = if Path::new(&root).is_dir() { fs::remove_dir_all(&root) } else { fs::remove_file(&root) };
+                if gone.is_ok() || !Path::new(&root).exists() {
+                    break;
                 }
-                if Path::new(&root).exists() {
-                    Err("Some files are in use.".to_string())
-                } else {
-                    Ok(())
-                }
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()))
-        };
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            if Path::new(&root).exists() {
+                Err("Some files are in use.".to_string())
+            } else {
+                Ok(())
+            }
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
         match r {
             Ok(()) => {
-                let p = g["path"].as_str().unwrap_or("");
-                if SHORTCUT.is_match(p) && Path::new(p).exists() {
-                    crate::winapi::trash(p);
+                for alias in &op.aliases {
+                    if let Some(g) = games.iter().find(|o| o["id"].as_str() == Some(alias.as_str())) {
+                        let p = g["path"].as_str().unwrap_or("");
+                        if SHORTCUT.is_match(p) && Path::new(p).exists() {
+                            crate::winapi::trash(p);
+                        }
+                        if g["source"] == "manual" {
+                            library::forget(app, alias);
+                        }
+                        // Installed through Legendary: it forgets the install too.
+                        if g["launch"]["type"] == "legendary" {
+                            crate::legendary::forget_install(app, g["launch"]["app"].as_str().unwrap_or("")).await;
+                        }
+                    }
                 }
-                if g["source"] == "manual" {
-                    library::forget(app, g["id"].as_str().unwrap_or(""));
-                }
-                // Installed through Legendary: it forgets the install too.
-                if g["launch"]["type"] == "legendary" {
-                    crate::legendary::forget_install(app, g["launch"]["app"].as_str().unwrap_or("")).await;
-                }
-                s.sizes.lock().unwrap().remove(&lower(&root));
-                deleted.push(g["id"].clone());
+                s.sizes.lock().unwrap().remove(&lower(&op.root));
+                deleted.extend(op.aliases.iter().map(|a| json!(a)));
             }
-            Err(e) => failed.push(json!({ "id": g["id"], "error": e })),
+            Err(e) => fail_op(op, &e, &mut failed),
         }
     }
     s.deleting.store(false, Ordering::SeqCst);
@@ -929,6 +1263,8 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
         library::scan(app, true).await;
     }
     send(app, "storage:changed", Value::Null);
+    let mut seen = HashSet::new();
+    deleted.retain(|id| seen.insert(crate::util::js_str(id)));
     Ok(json!({ "deleted": deleted, "failed": failed }))
 }
 
@@ -945,11 +1281,18 @@ mod tests {
     }
 
     fn game(dir: &str) -> Value {
-        json!({ "id": "epic-GameApp", "source": "epic", "installDir": dir, "launch": { "type": "uri" } })
+        json!({ "id": "epic-GameApp", "name": "Jogo", "source": "epic", "installDir": dir, "launch": { "type": "uri", "target": "com.epicgames.launcher://apps/ns%3Aitem1%3AGameApp?action=launch" } })
     }
 
     fn manifest(loc: &str) -> EpicManifest {
-        EpicManifest { file: "C:\\ProgramData\\Epic\\Manifests\\a.item".into(), app: "GameApp".into(), main: String::new(), loc: loc.into() }
+        EpicManifest {
+            file: "C:\\ProgramData\\Epic\\Manifests\\a.item".into(),
+            app: "GameApp".into(),
+            main: String::new(),
+            loc: loc.into(),
+            display: "Jogo".into(),
+            categories: vec!["games".into()],
+        }
     }
 
     #[test]
@@ -959,8 +1302,16 @@ mod tests {
         let plan = plan_epic_uninstall(&game("D:\\Epic Games\\Jogo"), &ctx(vec![manifest("D:\\Epic Games\\Jogo")], vec![]), &guard, &[]).unwrap();
         assert_eq!(plan.root, "D:\\Epic Games\\Jogo");
         assert_eq!(plan.manifest_files.len(), 1);
-        // No record at all: refused, never forced.
-        assert_eq!(plan_epic_uninstall(&game("D:\\Epic Games\\Jogo"), &ctx(vec![], vec![]), &guard, &[]).err(), Some("epic-no-manifest"));
+        // No record at all, but the folder is clearly the game's own (named
+        // like it, in an Epic Games folder): only the folder goes, as an
+        // orphan the confirmation warns about.
+        let orphan = plan_epic_uninstall(&game("D:\\Epic Games\\Jogo"), &ctx(vec![], vec![]), &guard, &[]).unwrap();
+        assert!(orphan.orphan);
+        assert!(orphan.manifest_files.is_empty() && orphan.v2_ids.is_empty());
+        // No record and a folder that could be anything: refused.
+        let mut stray = game("D:\\Pasta\\Coisa");
+        stray["name"] = json!("Outro Jogo");
+        assert_eq!(plan_epic_uninstall(&stray, &ctx(vec![], vec![]), &guard, &[]).err(), Some("epic-no-manifest"));
         // Record naming another folder: refused.
         assert_eq!(
             plan_epic_uninstall(&game("D:\\Epic Games\\Jogo"), &ctx(vec![manifest("E:\\Outro\\Jogo")], vec![]), &guard, &[]).err(),
@@ -977,7 +1328,7 @@ mod tests {
             Some("shared")
         );
         // The new launcher's entry alone is proof too, and its line is filtered out.
-        let v2 = vec![EpicV2 { id: "inst1".into(), artifact: "GameApp".into(), dir: "D:\\Epic Games\\Jogo".into(), complete: true, parent: String::new() }];
+        let v2 = vec![EpicV2 { id: "inst1".into(), artifact: "GameApp".into(), item: String::new(), dir: "D:\\Epic Games\\Jogo".into(), complete: true, parent: String::new() }];
         let plan = plan_epic_uninstall(&game("D:\\Epic Games\\Jogo"), &ctx(vec![], v2), &guard, &[]).unwrap();
         assert_eq!(plan.v2_ids, vec!["inst1".to_string()]);
         let (text, removed) = filter_installations("{\"header\":1}\n{\"installationId\":\"inst1\"}\n{\"installationId\":\"keep\"}\n", &plan.v2_ids);
@@ -985,5 +1336,42 @@ mod tests {
         assert!(text.contains("keep") && !text.contains("inst1"));
         assert!(epic_running_from_tasklist("EpicGamesLauncher.exe 123 Console\n"));
         assert!(!epic_running_from_tasklist("notepicgameslauncher.exe 123 Console\n"));
+    }
+    #[test]
+    fn v53_duplicates_and_local_folders() {
+        let guard = vec!["C:\\Windows".into(), "C:\\Program Files".into(), "C:\\Users\\Edley".into(), "D:\\Jogos".into()];
+        // The two Limbos: one install, two entries, neither blocks the other.
+        let limbo_pc = json!({ "id": "dir-limbo", "name": "Limbo", "source": "folder", "installDir": "D:\\Epic Games\\Limbo", "exe": "D:\\Epic Games\\Limbo\\Limbo.exe" });
+        let limbo_epic = json!({ "id": "epic-Limbo", "name": "Limbo", "source": "epic", "installDir": "D:\\Epic Games\\Limbo", "exe": "D:\\Epic Games\\Limbo\\Limbo.exe", "launch": { "type": "uri" } });
+        let games = vec![limbo_pc.clone(), limbo_epic.clone()];
+        assert!(same_install(&limbo_pc, &limbo_epic));
+        assert!(distinct_other_paths(&limbo_epic, &games).is_empty());
+        let mut limbo_ctx = ctx(vec![], vec![]);
+        limbo_ctx.records.manifests.push(EpicManifest {
+            file: "a.item".into(),
+            app: "Limbo".into(),
+            main: String::new(),
+            loc: "D:\\Epic Games\\Limbo".into(),
+            display: "Limbo".into(),
+            categories: vec!["games".into()],
+        });
+        assert!(plan_epic_uninstall(&limbo_epic, &limbo_ctx, &guard, &distinct_other_paths(&limbo_epic, &games)).is_ok());
+        // A local/pirated game whose folder name is an abbreviation still
+        // deletes its own folder inside the games folder.
+        let gow = json!({ "id": "manual-gow", "name": "God of War Ragnarok", "source": "manual", "exe": "D:\\Jogos\\GoWR\\GoWR.exe", "launch": { "type": "exe", "target": "D:\\Jogos\\GoWR\\GoWR.exe" } });
+        let plan = plan_pc_uninstall(&gow, std::slice::from_ref(&gow), &guard, &[]);
+        assert!(plan.ok, "{:?}", plan.reason);
+        assert_eq!(plan.root.as_deref(), Some("D:\\Jogos\\GoWR"));
+        // A broader named folder holding a different game is skipped for
+        // the narrower own folder.
+        let nested = json!({ "id": "manual-gow2", "name": "God of War Ragnarok", "source": "manual", "exe": "D:\\God of War\\God of War Ragnarok\\GoWR.exe", "launch": { "type": "exe", "target": "D:\\God of War\\God of War Ragnarok\\GoWR.exe" } });
+        let other = json!({ "id": "manual-gow2018", "name": "God of War", "source": "manual", "installDir": "D:\\God of War\\God of War 2018", "exe": "D:\\God of War\\God of War 2018\\GoW.exe" });
+        let plan = plan_pc_uninstall(&nested, &[nested.clone(), other], &guard, &[]);
+        assert!(plan.ok, "{:?}", plan.reason);
+        assert_eq!(plan.root.as_deref(), Some("D:\\God of War\\God of War Ragnarok"));
+        // An emulator shared by ROMs is never one game's folder.
+        let rom = json!({ "id": "manual-rom", "name": "Jogo PS2", "source": "manual", "exe": "D:\\Emuladores\\PCSX2\\pcsx2.exe", "launch": { "type": "exe", "target": "D:\\Emuladores\\PCSX2\\pcsx2.exe", "args": "\"D:\\ROMs\\jogo.iso\"" } });
+        let rom2 = json!({ "id": "manual-rom2", "name": "Outro PS2", "source": "manual", "exe": "D:\\Emuladores\\PCSX2\\pcsx2.exe", "launch": { "type": "exe", "target": "D:\\Emuladores\\PCSX2\\pcsx2.exe", "args": "\"D:\\ROMs\\outro.iso\"" } });
+        assert_eq!(plan_pc_uninstall(&rom, &[rom.clone(), rom2], &guard, &[]).reason, Some("shared"));
     }
 }

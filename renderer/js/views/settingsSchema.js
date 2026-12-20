@@ -1162,6 +1162,7 @@ export function buildSchema(router) {
           label: 'Game Pages',
           items: () => [
             onOff('gameTrailers', 'Game Trailers', 'A Watch Video button on a game’s page. The trailer only loads and plays when you press it.'),
+            { type: 'range', key: 'trailerVolume', label: 'Trailer Volume', desc: 'While a trailer plays, up and down on the pad change its volume.', min: 0, max: 100, step: 10, unit: '%' },
           ],
         },
       ],

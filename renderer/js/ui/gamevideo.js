@@ -13,7 +13,7 @@
 
 import { h, escapeHtml, fmtBytes } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, isAppEntry, pushNotification } from '../state.js';
+import { api, state, isAppEntry, pushNotification, setSetting } from '../state.js';
 import { mountOverlay, FocusList } from './overlay.js';
 import { confirmDialog } from './dialogs.js';
 import { themePause } from '../thememusic.js';
@@ -26,6 +26,12 @@ const https = (u) => (typeof u === 'string' && u.startsWith('https://') ? u : nu
 
 export function trailersEnabled() {
   return state.settings.gameTrailers !== false;
+}
+
+/** Trailer volume in percent, stepped by up/down on the pad (0–100). */
+export function trailerVolumeStep(current, delta) {
+  const now = Number.isFinite(Number(current)) ? Number(current) : 100;
+  return Math.max(0, Math.min(100, Math.round(now + delta)));
 }
 
 export function playableMovies(movies) {
@@ -346,9 +352,34 @@ export async function openGameVideo(game, preset = null) {
   let ctl = null;
   let video = null;
   let stopMse = null;
+  // Up/down are the trailer's volume (library and store share this screen);
+  // left/right move between the buttons. The level is kept in Settings.
+  let volume = trailerVolumeStep(state.settings.trailerVolume ?? 100, 0);
+  let volumeEl = null;
+  let volumeSave = 0;
+  const paintVolume = () => {
+    if (video) {
+      video.volume = volume / 100;
+      video.muted = volume === 0;
+    }
+    if (volumeEl) {
+      volumeEl.querySelector('i').style.width = `${volume}%`;
+      volumeEl.querySelector('span').textContent = `${t('Volume')} ${volume}%`;
+    }
+  };
+  const adjustVolume = (delta) => {
+    volume = trailerVolumeStep(volume, delta);
+    paintVolume();
+    clearTimeout(volumeSave);
+    volumeSave = setTimeout(() => setSetting('trailerVolume', volume).catch(() => {}), 400);
+  };
   const finish = () => {
     if (closed) return;
     closed = true;
+    if (volumeSave) {
+      clearTimeout(volumeSave);
+      setSetting('trailerVolume', volume).catch(() => {});
+    }
     if (stopMse) stopMse();
     if (video) { video.pause(); video.removeAttribute('src'); video.load(); video = null; }
     themePause(false);
@@ -361,8 +392,10 @@ export async function openGameVideo(game, preset = null) {
   let actions = [];
   ctl = mountOverlay(root, (action) => {
     if (action === 'back') { sfx.back(); finish(); }
-    else if (action === 'left' || action === 'up') nav.move(-1);
-    else if (action === 'right' || action === 'down') nav.move(1);
+    else if (action === 'up') adjustVolume(10);
+    else if (action === 'down') adjustVolume(-10);
+    else if (action === 'left') nav.move(-1);
+    else if (action === 'right') nav.move(1);
     else if (action === 'confirm') { const a = actions[nav.index]; if (a) a.run(); }
     else if (action === 'l1' || action === 'r1') {
       const a = actions.find((x) => x.id === (action === 'l1' ? 'prev' : 'next'));
@@ -408,9 +441,12 @@ export async function openGameVideo(game, preset = null) {
   const stage = h('div', { class: 'gv-stage' });
   const progress = h('div', { class: 'gv-progress' }, h('i'));
   const time = h('div', { class: 'gv-time', text: '0:00 / 0:00' });
+  volumeEl = h('div', { class: 'gv-volume', html: `${icon('volume')}<span></span><div class="gv-volume-bar"><i></i></div>` });
+  const meta = h('div', { class: 'gv-meta' }, time, volumeEl);
   const controls = h('div', { class: 'gv-controls' });
   body.innerHTML = '';
-  body.append(stage, progress, time, controls);
+  body.append(stage, progress, meta, controls);
+  paintVolume();
 
   const paint = async () => {
     const gen = ++generation;
@@ -431,6 +467,7 @@ export async function openGameVideo(game, preset = null) {
     video.addEventListener('ended', renderControls);
     video.addEventListener('error', () => { if (alive()) showMessage(t('The video could not be played.')); }, { once: true });
     stage.append(video);
+    paintVolume();
     renderControls();
     try {
       if (m.saved && m.saved.kind === 'hls') {

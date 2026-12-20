@@ -1694,7 +1694,18 @@ export class QuickMenu {
     const s = () => state.settings;
     const rows = [];
     if (sys.volume !== null) {
+      // Volume and Mute first (Edley's order): the two he reaches for,
+      // before the output/input device pickers.
       rows.push(
+        {
+          type: 'range',
+          icon: () => (sys.muted || sys.volume === 0 ? 'mute' : 'soundSpeaking'),
+          label: 'Volume',
+          step: 2,
+          value: () => sys.volume ?? 0,
+          set: (v) => setVolume(v),
+        },
+        { type: 'toggle', icon: 'mute', label: 'Mute', value: () => sys.muted, toggle: () => setMute(!sys.muted) },
         {
           icon: 'qmOutput',
           label: 'Output Device',
@@ -1712,17 +1723,7 @@ export class QuickMenu {
             return d ? d.name : sys.inputs === null ? 'Checking…' : 'No microphone';
           },
           run: (el) => pickInputDevice(el),
-        },
-        // (The PS5's Sound card: Output Device, then Volume with its speaking icon.)
-        {
-          type: 'range',
-          icon: () => (sys.muted || sys.volume === 0 ? 'mute' : 'soundSpeaking'),
-          label: 'Volume',
-          step: 2,
-          value: () => sys.volume ?? 0,
-          set: (v) => setVolume(v),
-        },
-        { type: 'toggle', icon: 'mute', label: 'Mute', value: () => sys.muted, toggle: () => setMute(!sys.muted) }
+        }
       );
     }
     rows.push(

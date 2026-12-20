@@ -3,7 +3,10 @@
 // Steam games are uninstalled the way Steam does it (main/steamdownloads.js);
 // Epic games are uninstalled here too, without opening the Epic Games
 // Launcher (main/epicuninstall.js decides when that is safe); a PC game's
-// folder is only deleted when it is clearly that game's own.
+// folder is only deleted when it is clearly that game's own
+// (main/storageplan.js). Two entries for one install (Limbo PC + Limbo
+// Epic) never block each other: either one uninstalls the install, and
+// both entries go.
 
 const fs = require('fs');
 const fsp = fs.promises;
@@ -11,8 +14,8 @@ const os = require('os');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const { shell } = require('electron');
-const { similarity } = require('./scanner');
 const { planEpicUninstall, filterInstallations, epicRunningFromTasklist, epicBusyItem } = require('./epicuninstall');
+const { duplicateGames, distinctOtherPaths, planPcUninstall } = require('./storageplan');
 
 // Still uninstalled in their own launcher: no safe record to remove here.
 const LAUNCHERS = { ubisoft: 'Ubisoft Connect', xbox: 'the Xbox app' };
@@ -73,6 +76,7 @@ class Storage {
     this.monitor = monitor;
     this.settings = settings;
     this.send = send;
+    this.dataDir = dataDir;
     this.cacheFile = path.join(dataDir, 'game-sizes.json');
     this.sizes = new Map(); // lower(root) -> bytes
     this.measured = new Set(); // roots measured since the launcher started
@@ -121,15 +125,19 @@ class Storage {
   }
 
   /**
-   * Epic's own install records: the classic .item manifests and the new
-   * launcher's installations.jsonl (latest entry per installation, as
-   * scanner.js reads it). Cached by the files' stamps; Storage asks often
-   * (every size that comes in), Epic's records change rarely.
+   * Epic's own install records: the classic .item manifests, the new
+   * launcher's imported copies of them (import-scan/v1-items) and its
+   * installations.jsonl (latest entry per installation, as scanner.js
+   * reads it), plus Legendary's installed.json. Cached by the files'
+   * stamps; Storage asks often (every size that comes in), Epic's records
+   * change rarely.
    */
   epicRecords() {
     const manifestsDir = this.epicManifestsDir();
     const v2Base = path.join(process.env.LOCALAPPDATA || '', 'com.epicgames.eglv2');
     const v2File = path.join(v2Base, 'installations.jsonl');
+    const importedDir = path.join(v2Base, 'import-scan', 'v1-items');
+    const legendaryFile = path.join(this.dataDir || '', 'legendary', 'installed.json');
     const stampOf = (f) => {
       try {
         const st = fs.statSync(f);
@@ -138,17 +146,28 @@ class Storage {
         return '-';
       }
     };
-    let names = [];
-    try {
-      names = fs.readdirSync(manifestsDir).filter((f) => /\.item$/i.test(f)).sort();
-    } catch {}
-    const stamp = `${manifestsDir}|${names.join(',')}|${stampOf(manifestsDir)}|${stampOf(v2File)}`;
+    const itemFiles = (dir) => {
+      try {
+        return fs.readdirSync(dir).filter((f) => /\.item$/i.test(f)).sort().map((f) => path.join(dir, f));
+      } catch {
+        return [];
+      }
+    };
+    const files = [...itemFiles(manifestsDir), ...itemFiles(importedDir)];
+    const stamp = `${files.map((f) => `${f}:${stampOf(f)}`).join('|')}|${stampOf(v2File)}|${stampOf(legendaryFile)}`;
     if (this._epicRecords && this._epicRecords.stamp === stamp) return this._epicRecords;
     const manifests = [];
-    for (const f of names) {
+    for (const file of files) {
       try {
-        const j = JSON.parse(fs.readFileSync(path.join(manifestsDir, f), 'utf8').replace(/^\uFEFF/, ''));
-        manifests.push({ file: path.join(manifestsDir, f), appName: j.AppName || '', mainGameAppName: j.MainGameAppName || '', installLocation: j.InstallLocation || '' });
+        const j = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+        manifests.push({
+          file,
+          appName: j.AppName || '',
+          mainGameAppName: j.MainGameAppName || '',
+          installLocation: j.InstallLocation || '',
+          displayName: j.DisplayName || '',
+          categories: Array.isArray(j.AppCategories) ? j.AppCategories : [],
+        });
       } catch {}
     }
     const latest = new Map();
@@ -164,79 +183,93 @@ class Storage {
     const v2 = [...latest.values()].map((e) => ({
       installationId: String(e.installationId),
       artifactId: e.artifactId || '',
+      itemId: e.itemId || '',
       dir: e.dir || '',
       complete: !!e.complete,
       parentInstallationId: e.parentInstallationId ? String(e.parentInstallationId) : '',
     }));
-    return (this._epicRecords = { stamp, manifests, v2, v2Base, v2File });
+    const legendaryPaths = {};
+    try {
+      const j = JSON.parse(fs.readFileSync(legendaryFile, 'utf8').replace(/^\uFEFF/, ''));
+      for (const [app, e] of Object.entries(j || {})) if (e && e.install_path) legendaryPaths[app] = e.install_path;
+    } catch {}
+    return (this._epicRecords = { stamp, manifests, v2, v2Base, v2File, legendaryFile, legendaryPaths });
   }
 
-  /** The uninstall plan for an Epic game (main/epicuninstall.js), against the other games. */
+  /** The uninstall plan for an Epic game (main/epicuninstall.js), against the other, different games. */
   epicPlan(g, games, guard) {
-    const others = games
-      .filter((o) => o !== g && o.id !== g.id && o.installed !== false)
-      .flatMap((o) => [o.installDir, Storage.exeOf(o)])
-      .filter(Boolean);
     const rec = this.epicRecords();
-    return planEpicUninstall({ game: g, manifests: rec.manifests, v2: rec.v2, guard, insideGuard: this.insideGuardPaths(), others });
+    const appName = String(g.id || '').replace(/^epic-/, '');
+    return planEpicUninstall({
+      game: g,
+      manifests: rec.manifests,
+      v2: rec.v2,
+      legendaryPath: rec.legendaryPaths[appName] || null,
+      guard,
+      insideGuard: this.insideGuardPaths(),
+      others: distinctOtherPaths(g, games),
+    });
   }
 
-  /** The program a shortcut or manually added game starts. */
-  static exeOf(g) {
-    const t = g.exe || (g.launch && g.launch.type === 'exe' ? g.launch.target : '');
-    return t && path.isAbsolute(t) ? t : '';
+  /** Folders a PC game's folder may not sit inside: Windows and ProgramData. */
+  pcInsideGuardPaths() {
+    return [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramData].filter(Boolean);
   }
 
   /**
-   * Where a game lives and whether the launcher may delete it.
-   * PC games added as shortcuts point at their program; their folder is the
-   * outermost folder above it named like the game (e.g. G:\Cyberpunk 2077 for
-   * G:\Cyberpunk 2077\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe). It is not
-   * deletable when that can't be told, when the program is shared (one
-   * emulator for several games), or when the folder holds other games or a
-   * system or library folder.
+   * Where a game lives and whether the launcher may delete it, and how
+   * (deleteKind). A duplicate entry for a store install deletes through
+   * that store, so its record goes with the folder; a local game's folder
+   * is storageplan.js's call. duplicateIds are the other entries for this
+   * same install: they never block it, and they go with it.
    */
   locate(g, games, guard) {
     if (g.installed === false) return null;
+    const duplicates = duplicateGames(g, games);
+    const duplicateIds = duplicates.map((o) => o.id);
     if (g.source === 'steam') {
       if (!g.installDir || path.basename(g.installDir).toLowerCase() === 'common' || !fs.existsSync(g.installDir)) return null;
-      return { root: g.installDir, deletable: true };
+      return { root: g.installDir, deletable: true, deleteKind: 'steam', duplicateIds };
     }
     // An emulated game is its ROM file (the emulator is shared, never deleted).
     if (g.source === 'emulator') {
       if (!g.path || !fs.existsSync(g.path)) return null;
-      return { root: g.path, deletable: true };
+      return { root: g.path, deletable: true, deleteKind: 'emulator', duplicateIds };
     }
-    // Epic: deletable only with a plan epicuninstall.js accepts (a matching
-    // Epic install record and a folder that is clearly the game's own).
     if (g.source === 'epic') {
       if (!g.installDir || !fs.existsSync(g.installDir)) return null;
       const plan = this.epicPlan(g, games, guard);
-      return { root: g.installDir, deletable: plan.ok, reason: plan.ok ? null : plan.reason };
+      return {
+        root: g.installDir,
+        deletable: plan.ok,
+        reason: plan.ok ? null : plan.reason,
+        deleteKind: 'epic',
+        orphan: !!plan.orphan,
+        duplicateIds,
+      };
     }
     if (LAUNCHERS[g.source]) {
       if (!g.installDir || !fs.existsSync(g.installDir)) return null;
-      return { root: g.installDir, deletable: false, reason: 'launcher', launcher: LAUNCHERS[g.source] };
+      return { root: g.installDir, deletable: false, reason: 'launcher', launcher: LAUNCHERS[g.source], deleteKind: 'launcher', duplicateIds };
     }
-    const exe = Storage.exeOf(g);
-    let root = null;
-    if (g.source === 'folder' && g.installDir && !SHORTCUT.test(g.path || '')) root = g.installDir;
-    else if (exe) {
-      for (let dir = path.dirname(exe); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-        if (similarity(path.basename(dir), g.name) >= 0.5) root = dir;
-      }
+    // A local entry that is really a store install (Limbo PC beside Limbo
+    // Epic): uninstall through the store, record and folder together.
+    const store = duplicates.find((o) => o.source === 'epic' || o.source === 'steam' || LAUNCHERS[o.source]);
+    if (store) {
+      const at = this.locate(store, games, guard);
+      if (at) return { ...at, duplicateIds: [...new Set([store.id, ...duplicateIds])] };
     }
-    if (!exe && !root) return null; // a link to a website or a store: nothing on disk
-    const where = root || exe;
-    if (!fs.existsSync(where)) return null;
-    if (exe && games.some((o) => o !== g && lower(Storage.exeOf(o)) === lower(exe))) return { root: null, drive: where, deletable: false, reason: 'shared' };
-    if (!root) return { root: null, drive: where, deletable: false, reason: 'unknown' };
-    const others = games.filter((o) => o !== g && o.installed !== false).flatMap((o) => [o.installDir, Storage.exeOf(o)]).filter(Boolean);
-    const unsafe =
-      path.parse(root).root.toLowerCase() === lower(root) + path.sep ||
-      guard.some((p) => contains(root, p) || lower(p) === lower(root)) ||
-      others.some((p) => contains(root, p));
-    return unsafe ? { root, deletable: false, reason: 'unknown' } : { root, deletable: true };
+    const plan = planPcUninstall({ game: g, games, guard, insideGuard: this.pcInsideGuardPaths() });
+    const where = plan.root || g.installDir || g.exe || (g.launch && g.launch.target) || '';
+    if (!where || !fs.existsSync(where)) return null;
+    return {
+      root: plan.root,
+      drive: plan.root ? null : where,
+      deletable: plan.ok,
+      reason: plan.ok ? null : plan.reason,
+      deleteKind: 'pc',
+      duplicateIds: plan.duplicates,
+    };
   }
 
   async drives() {
@@ -280,16 +313,26 @@ class Storage {
         size,
         lastUsed: Math.max(g.lastPlayed || 0, g.steamLastPlayed || 0),
         addedAt: g.addedAt || 0,
-        running: running.has(g.id),
+        running: running.has(g.id) || (at.duplicateIds || []).some((id) => running.has(id)),
         deletable: at.deletable,
         reason: at.reason || null,
         launcher: at.launcher || null,
+        deleteKind: at.deleteKind || g.source,
+        orphan: !!at.orphan,
+        duplicateIds: at.duplicateIds || [],
       });
     }
     this.measure(items);
     const drives = (await this.drives()).map((d) => {
       const on = items.filter((it) => it.drive === d.letter);
-      return { ...d, count: on.length, games: on.reduce((n, it) => n + (it.size || 0), 0) };
+      const seenRoots = new Set();
+      const gamesBytes = on.reduce((n, it) => {
+        const key = it.root ? lower(it.root) : it.id;
+        if (seenRoots.has(key)) return n;
+        seenRoots.add(key);
+        return n + (it.size || 0);
+      }, 0);
+      return { ...d, count: on.length, games: gamesBytes };
     });
     return { drives, games: items, deleting: this.deleting };
   }
@@ -360,9 +403,11 @@ class Storage {
     const rec = this.epicRecords();
     const renamed = [];
     let v2Original = null;
+    let legendaryOriginal = null;
     const restore = async () => {
       for (const [from, to] of renamed.reverse()) await fsp.rename(to, from).catch(() => {});
       if (v2Original !== null) await fsp.writeFile(rec.v2File, v2Original).catch(() => {});
+      if (legendaryOriginal !== null) await fsp.writeFile(rec.legendaryFile, legendaryOriginal).catch(() => {});
       this._epicRecords = null;
     };
     try {
@@ -380,6 +425,16 @@ class Storage {
           await fsp.writeFile(tmp, text);
           await fsp.rename(tmp, rec.v2File);
         } else v2Original = null;
+      }
+      if (plan.legendary) {
+        legendaryOriginal = await fsp.readFile(rec.legendaryFile, 'utf8');
+        const j = JSON.parse(legendaryOriginal.replace(/^\uFEFF/, ''));
+        if (j && Object.prototype.hasOwnProperty.call(j, plan.appName)) {
+          delete j[plan.appName];
+          const tmp = `${rec.legendaryFile}.ps5launcher-tmp`;
+          await fsp.writeFile(tmp, JSON.stringify(j, null, 2));
+          await fsp.rename(tmp, rec.legendaryFile);
+        } else legendaryOriginal = null;
       }
     } catch (err) {
       await restore();
@@ -407,8 +462,10 @@ class Storage {
    * Delete games: Steam ones through one quiet Steam restart, Epic ones by
    * removing Epic's install record and the game's folder (removeEpic), PC
    * ones by deleting their folder (for good) and putting their shortcut in
-   * the Recycle Bin so the library forgets them. Returns what went and
-   * what didn't.
+   * the Recycle Bin so the library forgets them. Entries for the same
+   * install are one operation: selecting Limbo PC, Limbo Epic, or both
+   * uninstalls it once and both entries go. Returns what went and what
+   * didn't.
    */
   async remove(ids) {
     if (this.deleting) throw new Error('Games are being deleted already.');
@@ -418,54 +475,89 @@ class Storage {
     const downloads = this.steam && this.steam.publicState ? this.steam.publicState().items : [];
     const deleted = [];
     const failed = [];
-    const steam = [];
-    const epic = [];
-    const pc = [];
+    const ops = [];
+    const opByKey = new Map();
     for (const id of ids || []) {
       const g = this.library.find(String(id));
       const at = g && this.locate(g, games, guard);
-      if (!g || !at || !at.deletable) failed.push({ id, error: (g && g.source === 'epic' && at && EPIC_REFUSALS[at.reason]) || 'It can’t be deleted here.' });
-      else if (running.has(g.id)) failed.push({ id, error: 'Close the game first.' });
-      else if (g.source === 'epic' && epicBusyItem(downloads, g.id)) failed.push({ id, error: 'Stop its download in Epic first.' });
-      else if (g.source === 'steam') steam.push(g);
-      else if (g.source === 'epic') epic.push(g);
-      else pc.push({ g, root: at.root });
+      if (!g || !at || !at.deletable) {
+        failed.push({ id, error: (at && at.deleteKind === 'epic' && EPIC_REFUSALS[at.reason]) || 'It can’t be deleted here.' });
+        continue;
+      }
+      const aliases = [...new Set([g.id, ...(at.duplicateIds || [])])];
+      if (aliases.some((a) => running.has(a))) {
+        failed.push({ id, error: 'Close the game first.' });
+        continue;
+      }
+      // The store entry behind a duplicate local entry does the uninstall.
+      const store =
+        at.deleteKind === 'epic' || at.deleteKind === 'steam'
+          ? games.find((o) => aliases.includes(o.id) && o.source === at.deleteKind) || g
+          : g;
+      if (at.deleteKind === 'epic' && epicBusyItem(downloads, store.id)) {
+        failed.push({ id, error: 'Stop its download in Epic first.' });
+        continue;
+      }
+      const key = `${at.deleteKind}:${at.deleteKind === 'steam' ? store.steamAppId : lower(at.root || '')}`;
+      let op = opByKey.get(key);
+      if (!op) {
+        op = { kind: at.deleteKind, game: store, root: at.root, aliases: [], selected: [] };
+        opByKey.set(key, op);
+        ops.push(op);
+      }
+      for (const a of aliases) if (!op.aliases.includes(a)) op.aliases.push(a);
+      op.selected.push(id);
     }
+    const steam = ops.filter((o) => o.kind === 'steam');
+    const epic = ops.filter((o) => o.kind === 'epic');
+    const pc = ops.filter((o) => o.kind !== 'steam' && o.kind !== 'epic');
+    const failOp = (op, error) => op.selected.forEach((id) => failed.push({ id, error }));
     this.deleting = true;
     this.send('storage:changed');
     try {
       if (steam.length) {
         try {
-          const gone = new Set(await this.steam.uninstall(steam.map((g) => g.steamAppId)));
-          for (const g of steam) (gone.has(String(g.steamAppId)) ? deleted : failed).push(gone.has(String(g.steamAppId)) ? g.id : { id: g.id, error: 'Steam kept it.' });
+          const gone = new Set(await this.steam.uninstall(steam.map((o) => o.game.steamAppId)));
+          for (const op of steam) {
+            if (gone.has(String(op.game.steamAppId))) deleted.push(...op.aliases);
+            else failOp(op, 'Steam kept it.');
+          }
         } catch (err) {
-          for (const g of steam) failed.push({ id: g.id, error: err.message });
+          for (const op of steam) failOp(op, err.message);
         }
       }
       if (epic.length) {
         if (!(await this.closeEpic())) {
-          for (const g of epic) failed.push({ id: g.id, error: 'Close the Epic Games Launcher first, then try again.' });
+          for (const op of epic) failOp(op, 'Close the Epic Games Launcher first, then try again.');
         } else {
-          for (const g of epic) {
+          for (const op of epic) {
             try {
-              await this.removeEpic(g, games, guard);
-              deleted.push(g.id);
+              await this.removeEpic(op.game, games, guard);
+              deleted.push(...op.aliases);
             } catch (err) {
-              failed.push({ id: g.id, error: err.message });
+              failOp(op, err.message);
             }
           }
         }
       }
-      for (const { g, root } of pc) {
+      for (const op of pc) {
         try {
-          await fsp.rm(root, { recursive: true, force: true, maxRetries: 3 });
-          if (fs.existsSync(root)) throw new Error('Some files are in use.');
-          if (SHORTCUT.test(g.path || '') && fs.existsSync(g.path)) await shell.trashItem(g.path).catch(() => {});
-          if (g.source === 'manual') this.library.forget(g.id);
-          this.sizes.delete(lower(root));
-          deleted.push(g.id);
+          // A junction or link where the folder should be: deleting
+          // through it could take the real folder elsewhere with it.
+          const st = await fsp.lstat(op.root).catch(() => null);
+          if (!st || st.isSymbolicLink()) throw new Error('Its folder isn’t clear: delete it yourself');
+          await fsp.rm(op.root, { recursive: true, force: true, maxRetries: 3 });
+          if (fs.existsSync(op.root)) throw new Error('Some files are in use.');
+          for (const alias of op.aliases) {
+            const g = games.find((o) => o.id === alias);
+            if (!g) continue;
+            if (SHORTCUT.test(g.path || '') && fs.existsSync(g.path)) await shell.trashItem(g.path).catch(() => {});
+            if (g.source === 'manual') this.library.forget(g.id);
+          }
+          this.sizes.delete(lower(op.root));
+          deleted.push(...op.aliases);
         } catch (err) {
-          failed.push({ id: g.id, error: err.message });
+          failOp(op, err.message);
         }
       }
     } finally {
@@ -473,7 +565,7 @@ class Storage {
     }
     if (deleted.length) await this.library.scan({ silent: true });
     this.send('storage:changed');
-    return { deleted, failed };
+    return { deleted: [...new Set(deleted)], failed };
   }
 }
 

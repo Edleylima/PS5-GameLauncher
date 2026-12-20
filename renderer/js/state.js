@@ -283,7 +283,7 @@ export function homeGames(category) {
   // A game pinned to Home (Options › Add to Home Screen) shows even when it
   // isn't installed and uninstalled games are otherwise hidden, and it keeps
   // its slot: the count limit trims unpinned games from the end first.
-  const list = gamesIn(category).filter((g) => !g.hidden && (showUninstalled || isInstalled(g) || g.homePin));
+  const list = gamesIn(category).filter((g) => !g.hidden && !g.offHome && (showUninstalled || isInstalled(g) || g.homePin));
   const sorted = sortGames(list, state.settings.homeSort || 'recent');
   const count = state.settings.homeCount || 12;
   const picked = sorted.slice(0, count);

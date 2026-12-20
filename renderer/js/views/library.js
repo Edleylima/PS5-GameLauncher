@@ -137,9 +137,11 @@ export class LibraryView {
   /** The covers a tab shows (with the filters that are set), in order. */
   list(tab = this.tab) {
     let list;
-    if (tab === 'favorites') list = state.games.filter((g) => g.favorite);
+    if (tab === 'favorites') list = state.games.filter((g) => g.favorite && !g.hidden);
     else if (tab === 'hidden') list = state.games.filter((g) => g.hidden);
-    else list = gamesIn(tab);
+    // Hidden games live only in the Hidden tab. A game taken off the Home
+    // Screen (offHome) is not hidden: it stays here in Your Collection.
+    else list = gamesIn(tab).filter((g) => !g.hidden);
     if (this.installFilter !== 'all') list = list.filter((g) => isInstalled(g) === (this.installFilter === 'installed'));
     if (this.source !== 'all') {
       list = list.filter((g) => {

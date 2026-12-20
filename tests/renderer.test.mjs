@@ -2307,7 +2307,7 @@ test('epic games uninstall from the launcher only with a matching Epic record an
 
   const guard = ['C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\ProgramData', 'C:\\Users\\Edley', 'D:\\Games'];
   const insideGuard = ['C:\\Windows', 'C:\\ProgramData', 'C:\\Users\\Edley\\Documents', 'C:\\Users\\Edley\\AppData'];
-  const game = { id: 'epic-GameApp', source: 'epic', installDir: 'D:\\Epic Games\\Jogo', launch: { type: 'uri' } };
+  const game = { id: 'epic-GameApp', name: 'Jogo', source: 'epic', installDir: 'D:\\Epic Games\\Jogo', launch: { type: 'uri', target: 'com.epicgames.launcher://apps/ns%3Aitem1%3AGameApp?action=launch' } };
   const manifest = (loc, extra = {}) => ({ file: 'C:\\ProgramData\\Epic\\Manifests\\a.item', appName: 'GameApp', mainGameAppName: '', installLocation: loc, ...extra });
   const plan = (over = {}) => planEpicUninstall({ game, manifests: [], v2: [], guard, insideGuard, others: [], ...over });
 
@@ -2326,14 +2326,26 @@ test('epic games uninstall from the launcher only with a matching Epic record an
   assert.match(filtered.text, /not json/);
   assert.match(filtered.text, /keep/);
   assert.doesNotMatch(filtered.text, /inst1/);
-  // Legendary's own install record is proof when it names the same folder.
-  const legendaryGame = { ...game, launch: { type: 'legendary', app: 'GameApp' } };
-  assert.equal(plan({ game: legendaryGame, legendaryPath: 'D:\\Epic Games\\Jogo' }).ok, true);
-  assert.equal(plan({ game: legendaryGame, legendaryPath: 'E:\\Outro\\Jogo' }).reason, 'epic-mismatch');
+  // Legendary's own install record is proof when it names the same folder,
+  // whoever starts the game now.
+  assert.equal(plan({ legendaryPath: 'D:\\Epic Games\\Jogo' }).ok, true);
+  assert.equal(plan({ legendaryPath: 'D:\\Epic Games\\Jogo' }).legendary, true);
+  assert.equal(plan({ legendaryPath: 'E:\\Outro\\Jogo' }).reason, 'epic-mismatch');
+  // A record under an edition alias naming this folder and this exact game,
+  // and a new-launcher entry naming the catalog item, are proof too.
+  const alias = manifest(game.installDir, { file: 'alias.item', appName: 'GameAppEdition', displayName: 'Jogo', categories: ['games'] });
+  assert.equal(plan({ manifests: [alias] }).ok, true);
+  const v2Item = [{ installationId: 'inst2', artifactId: 'hash-xyz', itemId: 'item1', dir: game.installDir, complete: true, parentInstallationId: '' }];
+  assert.deepEqual(plan({ v2: v2Item }).v2Ids, ['inst2']);
 
-  // Refusals, never forced: no record, a record naming another folder, the
-  // library folder itself, a drive root, where saves live, a shared folder.
-  assert.equal(plan().reason, 'epic-no-manifest');
+  // No record at all, but the folder is clearly the game's own: only the
+  // folder goes, as an orphan. A folder that could be anything refuses.
+  assert.equal(plan().ok, true);
+  assert.equal(plan().orphan, true);
+  assert.deepEqual(plan().manifestFiles, []);
+  assert.equal(plan({ game: { ...game, name: 'Outro Jogo', installDir: 'D:\\Pasta\\Coisa' } }).reason, 'epic-no-manifest');
+  // Refusals, never forced: a record naming another folder, the library
+  // folder itself, a drive root, where saves live, a shared folder.
   assert.equal(plan({ manifests: [manifest('E:\\Outro\\Jogo')] }).reason, 'epic-mismatch');
   for (const dir of ['D:\\Epic Games', 'D:\\', 'C:\\Users\\Edley\\Documents\\Jogo', 'C:\\Users\\Edley\\AppData\\Local\\Jogo', 'C:\\Program Files', 'relative\\Jogo']) {
     const g = { ...game, installDir: dir };
@@ -2389,4 +2401,144 @@ test('V52: free-game countdown, fuller stores, Epic numbers, pt notes', async ()
   assert.match(releaseNotes('2.52.0'), /cronômetro/);
   assert.match(releaseNotes('2.52.0'), /Desinstalar jogos da Epic/);
   assert.doesNotMatch(releaseNotes('2.52.0'), /The Free Game|Fuller Stores|Uninstall Epic/);
+});
+
+test('V53: duplicate installs never block each other, local folders delete', async () => {
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const { sameInstall, duplicateGames, distinctOtherPaths, planPcUninstall } = req('../main/storageplan.js');
+  const { planEpicUninstall } = req('../main/epicuninstall.js');
+  const guard = ['C:\\Windows', 'C:\\Program Files', 'C:\\Users\\Edley', 'D:\\Jogos'];
+  const insideGuard = ['C:\\Windows', 'C:\\ProgramData', 'C:\\Users\\Edley\\Documents', 'C:\\Users\\Edley\\AppData'];
+  // The two Limbos from the TV photo: PC + Epic, one install.
+  const limboPc = { id: 'dir-limbo', name: 'Limbo', source: 'folder', installDir: 'D:\\Epic Games\\Limbo', exe: 'D:\\Epic Games\\Limbo\\Limbo.exe' };
+  const limboEpic = { id: 'epic-Limbo', name: 'Limbo', source: 'epic', installDir: 'D:\\Epic Games\\Limbo', exe: 'D:\\Epic Games\\Limbo\\Limbo.exe', launch: { type: 'uri' } };
+  const games = [limboPc, limboEpic];
+  assert.equal(sameInstall(limboPc, limboEpic), true);
+  assert.deepEqual(duplicateGames(limboPc, games).map((g) => g.id), ['epic-Limbo']);
+  assert.deepEqual(duplicateGames(limboEpic, games).map((g) => g.id), ['dir-limbo']);
+  assert.deepEqual(distinctOtherPaths(limboEpic, games), []);
+  const limboPlan = planEpicUninstall({
+    game: limboEpic,
+    manifests: [{ file: 'a.item', appName: 'Limbo', mainGameAppName: '', installLocation: 'D:\\Epic Games\\Limbo', displayName: 'Limbo', categories: ['games'] }],
+    v2: [],
+    guard,
+    insideGuard,
+    others: distinctOtherPaths(limboEpic, games),
+  });
+  assert.equal(limboPlan.ok, true);
+  // God of War (local/pirated, abbreviated folder inside the games folder).
+  const gow = { id: 'manual-gow', name: 'God of War Ragnarok', source: 'manual', exe: 'D:\\Jogos\\GoWR\\GoWR.exe', launch: { type: 'exe', target: 'D:\\Jogos\\GoWR\\GoWR.exe' } };
+  const gowPlan = planPcUninstall({ game: gow, games: [gow], guard, insideGuard: ['C:\\Windows', 'C:\\ProgramData'] });
+  assert.equal(gowPlan.ok, true);
+  assert.equal(gowPlan.root, 'D:\\Jogos\\GoWR');
+  // A broader named folder holding a different game is skipped for the
+  // narrower own folder instead of refusing.
+  const nested = { id: 'manual-gow2', name: 'God of War Ragnarok', source: 'manual', exe: 'D:\\God of War\\God of War Ragnarok\\GoWR.exe', launch: { type: 'exe', target: 'D:\\God of War\\God of War Ragnarok\\GoWR.exe' } };
+  const other = { id: 'manual-gow2018', name: 'God of War', source: 'manual', installDir: 'D:\\God of War\\God of War 2018', exe: 'D:\\God of War\\God of War 2018\\GoW.exe' };
+  const nestedPlan = planPcUninstall({ game: nested, games: [nested, other], guard, insideGuard: [] });
+  assert.equal(nestedPlan.ok, true);
+  assert.equal(nestedPlan.root, 'D:\\God of War\\God of War Ragnarok');
+  // Midnight Suns duplicated as PC + Epic: the PC entry's folder is the
+  // Epic install, so neither is "folder not clear" / "shared".
+  const msPc = { id: 'dir-ms', name: 'midnightsuns', source: 'folder', installDir: 'D:\\Epic Games\\midnightsuns', exe: 'D:\\Epic Games\\midnightsuns\\MidnightSuns.exe' };
+  const msEpic = { id: 'epic-MidnightSuns', name: "Marvel's Midnight Suns", source: 'epic', installDir: 'D:\\Epic Games\\midnightsuns', exe: 'D:\\Epic Games\\midnightsuns\\MidnightSuns.exe', launch: { type: 'uri' } };
+  assert.equal(sameInstall(msPc, msEpic), true);
+  assert.deepEqual(distinctOtherPaths(msEpic, [msPc, msEpic]), []);
+  // Hot Wheels: Epic entry, no record found, folder clearly its own.
+  const hw = { id: 'epic-HotWheels', name: 'HOT WHEELS UNLEASHED', source: 'epic', installDir: 'D:\\Epic Games\\HOTWHEELSUNLEASHED', exe: 'D:\\Epic Games\\HOTWHEELSUNLEASHED\\HotWheels.exe', launch: { type: 'uri' } };
+  const hwPlan = planEpicUninstall({ game: hw, manifests: [], v2: [], guard, insideGuard, others: [] });
+  assert.equal(hwPlan.ok, true);
+  assert.equal(hwPlan.orphan, true);
+  // An emulator shared by ROMs is never one game's folder.
+  const rom = { id: 'manual-rom', name: 'Jogo PS2', source: 'manual', exe: 'D:\\Emuladores\\PCSX2\\pcsx2.exe', launch: { type: 'exe', target: 'D:\\Emuladores\\PCSX2\\pcsx2.exe', args: '"D:\\ROMs\\jogo.iso"' } };
+  const rom2 = { id: 'manual-rom2', name: 'Outro PS2', source: 'manual', exe: 'D:\\Emuladores\\PCSX2\\pcsx2.exe', launch: { type: 'exe', target: 'D:\\Emuladores\\PCSX2\\pcsx2.exe', args: '"D:\\ROMs\\outro.iso"' } };
+  assert.equal(planPcUninstall({ game: rom, games: [rom, rom2], guard, insideGuard: [] }).reason, 'shared');
+  // Both backends carry the duplicate routing and the orphan path.
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const storageRs = await read('../src-tauri/src/storage.rs');
+  assert.match(storageRs, /fn same_install/);
+  assert.match(storageRs, /fn plan_pc_uninstall/);
+  assert.match(storageRs, /orphan: true/);
+  assert.match(storageRs, /import-scan/);
+  const storageJs = await read('../main/storage.js');
+  assert.match(storageJs, /duplicateGames/);
+  assert.match(storageJs, /deleteKind/);
+  const view = await read('../renderer/js/views/storage.js');
+  assert.match(view, /g\.orphan/);
+  assert.match(view, /uniqueInstalls/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.53.0'), /Novidades da V53/);
+  assert.match(releaseNotes('2.53.0'), /Limbo/);
+  assert.doesNotMatch(releaseNotes('2.53.0'), /Duplicate Entries|Local Games Delete/);
+});
+
+test('V53: trailer volume on up/down, kept in settings', async () => {
+  const { trailerVolumeStep } = await import('../renderer/js/ui/gamevideo.js');
+  assert.equal(trailerVolumeStep(100, 10), 100);
+  assert.equal(trailerVolumeStep(100, -10), 90);
+  assert.equal(trailerVolumeStep(0, -10), 0);
+  assert.equal(trailerVolumeStep(undefined, 0), 100);
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const gv = await read('../renderer/js/ui/gamevideo.js');
+  assert.match(gv, /action === 'up'\) adjustVolume\(10\)/);
+  assert.match(gv, /action === 'down'\) adjustVolume\(-10\)/);
+  assert.match(gv, /action === 'left'\) nav\.move\(-1\)/);
+  assert.match(gv, /video\.volume = volume \/ 100/);
+  assert.match(gv, /setSetting\('trailerVolume', volume\)/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.trailerVolume, 100);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /key: 'trailerVolume', label: 'Trailer Volume'/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.53.0'), /Volume do trailer na seta pra cima e pra baixo/);
+});
+
+test('V53: take off Home Screen keeps the collection, Hide Game goes to Hidden', async () => {
+  const { state, homeGames } = await import('../renderer/js/state.js');
+  const { LibraryView } = await import('../renderer/js/views/library.js');
+  const keep = state.games;
+  const keepSettings = state.settings;
+  try {
+    state.settings = { ...keepSettings, homeCount: 12, homeSort: 'name' };
+    state.games = [
+      { id: 'normal', name: 'Normal', category: 'game', source: 'pc', installed: true },
+      { id: 'off', name: 'Off Home', category: 'game', source: 'epic', installed: true, offHome: true },
+      { id: 'hid', name: 'Hidden One', category: 'game', source: 'pc', installed: true, hidden: true, favorite: true },
+    ];
+    assert.deepEqual(homeGames('game').map((g) => g.id), ['normal']);
+    const lib = Object.create(LibraryView.prototype);
+    lib.sort = 'name'; lib.source = 'all'; lib.installFilter = 'all';
+    assert.deepEqual(lib.list('game').map((g) => g.id), ['normal', 'off']);
+    assert.deepEqual(lib.list('hidden').map((g) => g.id), ['hid']);
+    assert.deepEqual(lib.list('favorites').map((g) => g.id), []);
+  } finally {
+    state.games = keep;
+    state.settings = keepSettings;
+  }
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const actions = await read('../renderer/js/ui/gameactions.js');
+  assert.match(actions, /'Take off Home Screen'/);
+  assert.match(actions, /'Hide Game'/);
+  assert.match(actions, /offHome: true, homePin: false/);
+  assert.match(actions, /homePin: true, hidden: false, offHome: false/);
+  assert.match(await read('../main/library.js'), /'hidden', 'offHome', 'homePin'/);
+  assert.match(await read('../src-tauri/src/library.rs'), /"hidden", "offHome", "homePin"/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.53.0'), /Tirar da tela inicial, sem ocultar/);
+});
+
+test('V53: quick menu Sound puts Volume and Mute on top', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const qm = await readFile(new URL('../renderer/js/views/quickmenu.js', import.meta.url), 'utf8');
+  const panel = qm.slice(qm.indexOf('soundPanel()'));
+  const order = ["label: 'Volume'", "label: 'Mute'", "label: 'Output Device'", "label: 'Input Device'", "label: 'Sound Effects'", "label: 'Interface Volume'"];
+  const at = order.map((x) => panel.indexOf(x));
+  assert.ok(at.every((v) => v >= 0), at.join(','));
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.53.0'), /Volume e Silenciar no topo do Som/);
 });
