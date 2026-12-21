@@ -2671,3 +2671,55 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
   assert.match(releaseNotes('2.54.0'), /Número do download para de pular/);
   assert.doesNotMatch(releaseNotes('2.54.0'), /Downloads Screen|Downloads Button|Download Numbers/);
 });
+
+test('V55: resuming a paused Steam download clears the paused mark; less delay', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const steamJs = await read('../main/steamdownloads.js');
+  const steamRs = await read('../src-tauri/src/steamdownloads.rs');
+  const epicJs = await read('../main/epicdownloads.js');
+  const epicRs = await read('../src-tauri/src/epicdownloads.rs');
+  // PUBG on the TV (2026-12-20): pause here paused in Steam, resume
+  // here restarted Steam and stayed paused at 81%, then the toast
+  // "Steam didn't start the update" with an English body. Resume must
+  // clear Update Paused (512), the mirror of pause setting it, in both
+  // backends, and a paused game must not take the validate shortcut.
+  assert.match(steamJs, /\(Number\(m\[2\]\) & ~S\.updatePaused\) \| S\.updateRequired \| S\.updateStarted/);
+  assert.match(steamRs, /\(old & !UPDATE_PAUSED\) \| UPDATE_REQUIRED \| UPDATE_STARTED/);
+  assert.match(steamJs, /a\.onDisk < QUICK_UPDATE_MIN && !\(a\.flags & S\.updatePaused\)/);
+  assert.match(steamRs, /a\.on_disk < QUICK_UPDATE_MIN && a\.flags & UPDATE_PAUSED == 0/);
+  // The flags arithmetic itself: paused+started+required+installed
+  // (512+1024+2+4) resumes to required+started+installed (2+1024+4),
+  // the state an install manifest is written in (1026 + installed).
+  assert.equal(((512 | 1024 | 2 | 4) & ~512) | 2 | 1024, 1030);
+  // The toast body is a template with vars, translated in pt, and the
+  // toast + notifications panel fill the vars instead of showing the
+  // raw English with the game's name glued on.
+  for (const src of [steamJs, steamRs]) {
+    assert.match(src, /\{name\} · Open Steam › Downloads to start it\./);
+    assert.match(src, /bodyVars/);
+  }
+  assert.match(await read('../renderer/js/locales/pt.js'), /"\{name\} · Open Steam › Downloads to start it\.": "\{name\} · Abra a Steam › Downloads para começar\."/);
+  assert.match(await read('../renderer/js/ui/toast.js'), /t\(sub, subVars\)/);
+  assert.match(await read('../renderer/js/views/quickmenu.js'), /t\(n\.body, n\.bodyVars\)/);
+  // Less delay (his other report): twice-a-second refresh while a
+  // download runs, shorter speed windows, sooner change detection,
+  // and speed/staged changes publish instead of waiting for the count.
+  for (const src of [steamJs, steamRs]) {
+    assert.match(src, /FAST_POLL(?:: u64)? = 1000/);
+    assert.match(src, /PUBLISH_MS(?:: u64)? = 500/);
+    assert.match(src, /now\.t - x\.t <= 2500/);
+  }
+  for (const src of [epicJs, epicRs]) {
+    assert.match(src, /BUSY_POLL(?:: u64)? = 500/);
+    assert.match(src, /now(?:\.t)? - x\.(?:t|0) <= 3000/);
+  }
+  assert.match(steamJs, /Math\.round\(\(i\.speed \|\| 0\) \/ 1e5\)/);
+  assert.match(epicJs, /Math\.round\(\(i\.speed \|\| 0\) \/ 1e5\)/);
+  assert.match(await read('../renderer/js/views/downloads.js'), /now - hist\[hist\.length - 1\]\.t >= 450/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.55.0'), /Novidades da V55/);
+  assert.match(releaseNotes('2.55.0'), /Retomar download da Steam funciona/);
+  assert.match(releaseNotes('2.55.0'), /Números de download com menos atraso/);
+  assert.doesNotMatch(releaseNotes('2.55.0'), /Resuming a Steam|Download Numbers With/);
+});

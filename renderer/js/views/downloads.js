@@ -294,7 +294,7 @@ export class DownloadsView {
     }
     if (!d) return;
     const hist = this.history.get(d.appid) || [];
-    if (!hist.length || now - hist[hist.length - 1].t >= 900) {
+    if (!hist.length || now - hist[hist.length - 1].t >= 450) {
       hist.push({ t: now, down: d.speed || 0, write: d.writeSpeed || 0 });
     }
     this.history.set(d.appid, hist);

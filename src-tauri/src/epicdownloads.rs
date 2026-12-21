@@ -38,7 +38,7 @@ use std::{
 };
 use tauri::AppHandle;
 
-const BUSY_POLL: u64 = 1000;
+const BUSY_POLL: u64 = 500; // twice a second while downloading, like Steam's screen refresh
 const IDLE_POLL: u64 = 5000;
 /// At most this much of a log is read when the launcher starts looking at it.
 const FIRST_READ: u64 = 32 * 1024 * 1024;
@@ -434,7 +434,12 @@ async fn sample_operations() {
 fn op_speed(s: &State, key: &str) -> f64 {
     let Some(samples) = s.op_samples.get(key) else { return 0.0 };
     let now = now_ms();
-    let recent: Vec<&(i64, f64)> = samples.iter().filter(|x| now - x.0 <= 6000).collect();
+    let mut recent: Vec<&(i64, f64)> = samples.iter().filter(|x| now - x.0 <= 3000).collect();
+    // Sparse samples (the API answering slowly): anchor on the newest
+    // older one instead of reporting no speed at all.
+    if recent.len() < 2 && samples.len() >= 2 {
+        recent = samples[samples.len() - 2..].iter().collect();
+    }
     if recent.len() < 2 {
         return 0.0;
     }
@@ -492,7 +497,7 @@ async fn sample_io(app: &AppHandle) {
     let now = Io { t: now_ms(), pid: 1, other: v.0.max(v.1), write: v.1 };
     s.samples.retain(|x| now.t - x.t <= 30000);
     s.samples.push(now);
-    let recent: Vec<Io> = s.samples.iter().copied().filter(|x| now.t - x.t <= 4000).collect();
+    let recent: Vec<Io> = s.samples.iter().copied().filter(|x| now.t - x.t <= 2500).collect();
     if let Some(first) = recent.first() {
         if now.t - first.t >= 900 {
             s.speed = ((now.other - first.other) / ((now.t - first.t) as f64 / 1000.0)).max(0.0);
@@ -639,7 +644,7 @@ fn publish(app: &AppHandle) {
         list.iter()
             .map(|i| {
                 let done = crate::util::num(&i["done"]);
-                json!([i["appid"], i["status"], i["phase"], i["total"], i["launcherRunning"], if busy { json!(crate::util::js_round(done / 1e5)) } else { i["done"].clone() }])
+                json!([i["appid"], i["status"], i["phase"], i["total"], i["launcherRunning"], if busy { json!(crate::util::js_round(done / 1e5)) } else { i["done"].clone() }, crate::util::js_round(crate::util::num(&i["staged"]) / 1e5), crate::util::js_round(crate::util::num(&i["speed"]) / 1e5), crate::util::js_round(crate::util::num(&i["writeSpeed"]) / 1e5)])
             })
             .collect(),
     )

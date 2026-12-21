@@ -4,6 +4,18 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.55.0': {
+    from: '2.54.0',
+    sections: [
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Resuming a Steam Download Works", "Pausing a Steam download here paused it in Steam, but resuming here did not: Steam restarted and the download stayed paused, then a message said Steam had not started the update. Resuming now clears Steam's paused mark, the mirror of how pausing sets it, so the download carries on from where it stopped. That message is in Portuguese now too."],
+          ["Download Numbers With Less Delay", "The Downloads screen lagged a few seconds behind the stores. While a download runs it now refreshes twice a second, the speed is averaged over a shorter window, and Steam restarting to pause or resume is noticed sooner, so the numbers stay with Steam's and Epic's side by side. Nothing extra runs when nothing is downloading."],
+        ],
+      },
+    ],
+  },
   '2.54.0': {
     from: '2.53.0',
     sections: [

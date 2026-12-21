@@ -95,8 +95,12 @@ const NOT_ERRORS = new Set([0, 2, 3, 4, 19]);
 
 const LOG_TAIL = 1024 * 1024; // read at most this much of the log at a time
 const SLOW_POLL = 20000;
-const FAST_POLL = 2000; // manifests, while something downloads
-const PUBLISH_MS = 1000;
+// While something downloads the screen is compared side by side with
+// Steam's own, so it refreshes twice a second and re-reads the
+// manifests/log every second (Edley felt a delay of a few seconds,
+// 2026-12-20). Both stop the moment nothing is downloading.
+const FAST_POLL = 1000; // manifests, while something downloads
+const PUBLISH_MS = 500;
 const START_TIMEOUT = 30000; // Steam should react to an update request within this
 
 function localTime(s) {
@@ -373,7 +377,7 @@ class SteamDownloads {
 
   changedSoon() {
     clearTimeout(this.changeTimer);
-    this.changeTimer = setTimeout(() => this.refresh().catch(() => {}), 400);
+    this.changeTimer = setTimeout(() => this.refresh().catch(() => {}), 120);
   }
 
   schedule() {
@@ -462,7 +466,7 @@ class SteamDownloads {
         for (const pid of [...this.ioPids.keys()]) if (!alive.has(pid)) this.ioPids.delete(pid);
       }
       const now = { t: Date.now(), pid: 1, other: this.ioVirtual.other, write: this.ioVirtual.write, read: this.ioVirtual.read };
-      this.ioSamples = this.ioSamples.filter((x) => now.t - x.t <= 4000);
+      this.ioSamples = this.ioSamples.filter((x) => now.t - x.t <= 2500);
       this.ioSamples.push(now);
       const first = this.ioSamples[0];
       if (now.t - first.t >= 900) {
@@ -727,7 +731,7 @@ class SteamDownloads {
       }
       const st = this.publicState();
       const busy = st.items.some((i) => i.status === 'downloading' || i.status === 'installing');
-      const sig = JSON.stringify(st.items.map((i) => [i.appid, i.status, i.phase, i.error, i.total, busy ? Math.round(i.done / 1e5) : i.done]));
+      const sig = JSON.stringify(st.items.map((i) => [i.appid, i.status, i.phase, i.error, i.total, busy ? Math.round(i.done / 1e5) : i.done, Math.round((i.staged || 0) / 1e5), Math.round((i.speed || 0) / 1e5), Math.round((i.writeSpeed || 0) / 1e5)]));
       if (sig !== this.lastSig) {
         this.lastSig = sig;
         this.lastSent = Date.now();
@@ -824,7 +828,10 @@ class SteamDownloads {
       if (!a || !(a.flags & S.installed) || this.monitor.hasGame()) return false;
       if ((a.flags & S.updateRunning) !== 0) return true; // already going
       const steamRunning = await this.steamProcess();
-      if (steamRunning && a.onDisk < QUICK_UPDATE_MIN) return false;
+      // A paused download always takes this route, however small the
+      // game: validate is not known to clear the paused mark, and
+      // resuming is exactly clearing it (below), the mirror of pause.
+      if (steamRunning && a.onDisk < QUICK_UPDATE_MIN && !(a.flags & S.updatePaused)) return false;
       this.restartingSteam = steamRunning;
       this.publish(true);
       try {
@@ -832,7 +839,11 @@ class SteamDownloads {
         const text = await fsp.readFile(a.file, 'utf8');
         const m = /("StateFlags"\s+")(\d+)(")/.exec(text);
         if (!m) return false;
-        const flags = Number(m[2]) | S.updateStarted;
+        // Resume means clearing Update Paused: only marking it started
+        // left a paused download paused after the restart, and Steam
+        // never took it up (PUBG on the TV, 2026-12-20). Required +
+        // started and not paused is the state an install is written in.
+        const flags = (Number(m[2]) & ~S.updatePaused) | S.updateRequired | S.updateStarted;
         if (flags !== Number(m[2])) await fsp.writeFile(a.file, text.slice(0, m.index) + m[1] + flags + m[3] + text.slice(m.index + m[0].length), 'utf8');
         await this.startSteam();
         await this.readManifest(a.file);
@@ -1039,8 +1050,8 @@ class SteamDownloads {
     if (!(await this.steamProcess())) return;
     await this.steamUrl('-shutdown');
     let closed = false;
-    for (let i = 0; i < 60 && !closed; i++) {
-      await new Promise((r) => setTimeout(r, 500));
+    for (let i = 0; i < 120 && !closed; i++) {
+      await new Promise((r) => setTimeout(r, 250));
       closed = !(await this.steamProcess());
     }
     if (!closed) throw new Error('Steam didn’t close. Close Steam, then try again.');
@@ -1050,10 +1061,10 @@ class SteamDownloads {
   async startSteam() {
     const since = Date.now() - 2000;
     await this.steamUrl('-silent');
-    for (let i = 0; i < 120; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 240; i++) {
+      await new Promise((r) => setTimeout(r, 500));
       if (await this.signedInSince(since)) {
-        await new Promise((r) => setTimeout(r, 3000)); // its library and downloads come up right after
+        await new Promise((r) => setTimeout(r, 1500)); // its library and downloads come up right after
         return;
       }
     }
@@ -1242,10 +1253,10 @@ class SteamDownloads {
     if (await this.steamProcess()) return;
     const since = Date.now() - 2000;
     await this.steamUrl('-silent');
-    for (let i = 0; i < 120; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 240; i++) {
+      await new Promise((r) => setTimeout(r, 500));
       if (await this.signedInSince(since)) {
-        await new Promise((r) => setTimeout(r, 3000)); // its library and downloads come up right after
+        await new Promise((r) => setTimeout(r, 1500)); // its library and downloads come up right after
         return;
       }
     }
@@ -1285,7 +1296,7 @@ class SteamDownloads {
       }
       if (this.waitingSteam.has(appid) || now - at < START_TIMEOUT) continue;
       this.requests.delete(appid);
-      this.notify({ title: `Steam didn't start the update`, body: `${i.name} · Open Steam › Downloads to start it.`, icon: 'info', gameId: i.gameId, error: true });
+      this.notify({ title: `Steam didn't start the update`, body: '{name} · Open Steam › Downloads to start it.', bodyVars: { name: i.name }, icon: 'info', gameId: i.gameId, error: true });
     }
   }
 

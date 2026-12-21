@@ -97,6 +97,7 @@ function iconHtml({ ic, image, art, kind }) {
 export function toast({
   title,
   body = '',
+  bodyVars = null,
   icon: ic = 'bell',
   image = null,
   art = null,
@@ -125,8 +126,12 @@ export function toast({
     msg = title;
     sub = body;
   }
-  const msgHtml = `<div class="toast-msg">${escapeHtml(t(msg))}</div>`;
-  const subHtml = sub ? `<div class="toast-sub">${escapeHtml(t(sub))}</div>` : '';
+  // A body sent as a template ("{name} · Open Steam …") is translated
+  // with its vars; plain text (a game's name) passes through t() as is.
+  const msgVars = msg === body ? bodyVars : null;
+  const subVars = sub === body ? bodyVars : null;
+  const msgHtml = `<div class="toast-msg">${escapeHtml(t(msg, msgVars))}</div>`;
+  const subHtml = sub ? `<div class="toast-sub">${escapeHtml(t(sub, subVars))}</div>` : '';
   const ps = interactive === null ? kind === 'discord' : !!interactive;
   const card = h('div', {
     class: `toast tpl-${tpl}${ps ? ' interactive' : ''}`,

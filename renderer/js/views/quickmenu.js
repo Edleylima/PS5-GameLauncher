@@ -2463,7 +2463,7 @@ export class QuickMenu {
       rows: list.length || dlRows.length
         ? [
             ...dlRows,
-            ...list.map((n) => ({ icon: n.icon || 'bell', label: n.title, sub: `${n.body ? `${t(n.body)} · ` : ''}${timeAgo(n.time)}`, run: () => {} })),
+            ...list.map((n) => ({ icon: n.icon || 'bell', label: n.title, sub: `${n.body ? `${t(n.body, n.bodyVars)} · ` : ''}${timeAgo(n.time)}`, run: () => {} })),
             list.length ? {
               icon: 'trash',
               label: 'Clear All',

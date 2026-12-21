@@ -76,8 +76,12 @@ const NOT_ERRORS: [i64; 5] = [0, 2, 3, 4, 19];
 
 const LOG_TAIL: u64 = 1024 * 1024; // read at most this much of the log at a time
 const SLOW_POLL: u64 = 20000;
-const FAST_POLL: u64 = 2000; // manifests, while something downloads
-const PUBLISH_MS: u64 = 1000;
+// While something downloads the screen is compared side by side with
+// Steam's own, so it refreshes twice a second and re-reads the
+// manifests/log every second (Edley felt a delay of a few seconds,
+// 2026-12-20). Both stop the moment nothing is downloading.
+const FAST_POLL: u64 = 1000; // manifests, while something downloads
+const PUBLISH_MS: u64 = 500;
 const START_TIMEOUT: i64 = 30000; // Steam should react to an update request within this
 
 /// "2026-10-09 00:05:45", local time.
@@ -539,7 +543,7 @@ fn changed_soon(app: &AppHandle) {
     let gen = d(app).change_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        sleep(400).await;
+        sleep(120).await;
         if d(&app).change_gen.load(Ordering::SeqCst) == gen {
             refresh(&app).await;
         }
@@ -688,7 +692,7 @@ async fn sample_io(app: &AppHandle) {
     }
     let v = i.io_virtual.unwrap();
     let now = Io { t: now_ms(), pid: 1, other: v.0, write: v.1 };
-    i.io_samples.retain(|x| now.t - x.t <= 4000);
+    i.io_samples.retain(|x| now.t - x.t <= 2500);
     i.io_samples.push(now);
     let first = i.io_samples[0];
     if now.t - first.t >= 900 {
@@ -1116,7 +1120,7 @@ fn publish(app: &AppHandle, now: bool) {
                 list.iter()
                     .map(|i| {
                         let done = crate::util::num(&i["done"]);
-                        json!([i["appid"], i["status"], i["phase"], i["error"], i["total"], if any_busy { json!(crate::util::js_round(done / 1e5)) } else { i["done"].clone() }])
+                        json!([i["appid"], i["status"], i["phase"], i["error"], i["total"], if any_busy { json!(crate::util::js_round(done / 1e5)) } else { i["done"].clone() }, crate::util::js_round(crate::util::num(&i["staged"]) / 1e5), crate::util::js_round(crate::util::num(&i["speed"]) / 1e5), crate::util::js_round(crate::util::num(&i["writeSpeed"]) / 1e5)])
                     })
                     .collect(),
             )
@@ -1132,7 +1136,7 @@ fn publish(app: &AppHandle, now: bool) {
             if changed {
                 crate::util::send_value(&app, "downloads:state", st);
             }
-            // Only keep Steam's 1s interpolation loop alive while a Steam download is active
+            // Only keep Steam's interpolation loop alive while a Steam download is active
             // (Epic, Legendary, and Xbox publish their own progress).
             if !steam_busy {
                 return;
@@ -1296,7 +1300,10 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
         return Ok(true); // already going
     }
     let running = steam_process();
-    if running && a.on_disk < QUICK_UPDATE_MIN {
+    // A paused download always takes this route, however small the game:
+    // validate is not known to clear the paused mark, and resuming is
+    // exactly clearing it (below), the mirror of how pause sets it.
+    if running && a.on_disk < QUICK_UPDATE_MIN && a.flags & UPDATE_PAUSED == 0 {
         return Ok(false);
     }
     d(app).restarting_steam.store(running, Ordering::SeqCst);
@@ -1307,7 +1314,11 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
         static FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"("StateFlags"\s+")(\d+)(")"#).unwrap());
         let Some(m) = FLAGS.captures(&text) else { return Ok(false) };
         let old: u32 = m[2].parse().unwrap_or(0);
-        let flags = old | UPDATE_STARTED;
+        // Resume means clearing Update Paused: only marking it started
+        // left a paused download paused after the restart, and Steam
+        // never took it up (PUBG on the TV, 2026-12-20). Required +
+        // started and not paused is the state an install is written in.
+        let flags = (old & !UPDATE_PAUSED) | UPDATE_REQUIRED | UPDATE_STARTED;
         if flags != old {
             let whole = m.get(0).unwrap();
             let new_text = format!("{}{}{}{}{}", &text[..whole.start()], &m[1], flags, &m[3], &text[whole.end()..]);
@@ -1676,8 +1687,8 @@ async fn stop_steam(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     steam_url(app, "-shutdown").await?;
-    for _ in 0..60 {
-        sleep(500).await;
+    for _ in 0..120 {
+        sleep(250).await;
         if !steam_process() {
             return Ok(());
         }
@@ -1689,10 +1700,10 @@ async fn stop_steam(app: &AppHandle) -> Result<(), String> {
 async fn start_steam(app: &AppHandle) -> Result<(), String> {
     let since = now_ms() - 2000;
     steam_url(app, "-silent").await?;
-    for _ in 0..120 {
-        sleep(1000).await;
+    for _ in 0..240 {
+        sleep(500).await;
         if signed_in_since(app, since) {
-            sleep(3000).await; // its library and downloads come up right after
+            sleep(1500).await; // its library and downloads come up right after
             return Ok(());
         }
     }
@@ -1977,7 +1988,7 @@ fn check_requests(app: &AppHandle) {
         i.requests.remove(&appid);
         drop(i);
         let it = it.unwrap();
-        notify(app, json!({ "title": "Steam didn't start the update", "body": format!("{} · Open Steam › Downloads to start it.", crate::util::js_str(&it["name"])), "icon": "info", "error": true, "gameId": it["gameId"] }));
+        notify(app, json!({ "title": "Steam didn't start the update", "body": "{name} · Open Steam › Downloads to start it.", "bodyVars": { "name": it["name"] }, "icon": "info", "error": true, "gameId": it["gameId"] }));
     }
 }
 

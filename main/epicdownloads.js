@@ -26,7 +26,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 
-const BUSY_POLL = 1000;
+const BUSY_POLL = 500; // twice a second while downloading, like Steam's screen refresh
 const IDLE_POLL = 5000;
 const FIRST_READ = 32 * 1024 * 1024; // at most this much of a log is read when we start looking at it
 const PROCESS = 'epicgameslauncher'; // lower case, no .exe, as the monitor and procIo name it
@@ -324,7 +324,10 @@ class EpicDownloads {
   opSpeed(key) {
     const samples = this.opSamples.get(key) || [];
     const now = Date.now();
-    const recent = samples.filter((x) => now - x.t <= 6000);
+    let recent = samples.filter((x) => now - x.t <= 3000);
+    // Sparse samples (the API answering slowly): anchor on the newest
+    // older one instead of reporting no speed at all.
+    if (recent.length < 2 && samples.length >= 2) recent = samples.slice(-2);
     if (recent.length < 2) return 0;
     const first = recent[0];
     const last = recent[recent.length - 1];
@@ -370,7 +373,7 @@ class EpicDownloads {
       const now = { t: Date.now(), pid: 1, other: Math.max(this.ioVirtual.other, this.ioVirtual.write), write: this.ioVirtual.write, read: this.ioVirtual.read };
       this.samples = this.samples.filter((x) => now.t - x.t <= 30000);
       this.samples.push(now);
-      const first = this.samples.find((x) => now.t - x.t <= 4000);
+      const first = this.samples.find((x) => now.t - x.t <= 2500);
       if (first && now.t - first.t >= 900) {
         this.speed = Math.max(0, (now.other - first.other) / ((now.t - first.t) / 1000));
         this.writeSpeed = Math.max(0, (now.write - first.write) / ((now.t - first.t) / 1000));
@@ -490,7 +493,7 @@ class EpicDownloads {
   publish() {
     const list = this.items();
     const busy = list.some((i) => i.status === 'downloading' || i.status === 'installing');
-    const sig = JSON.stringify(list.map((i) => [i.appid, i.status, i.phase, i.total, i.launcherRunning, busy ? Math.round(i.done / 1e5) : i.done]));
+    const sig = JSON.stringify(list.map((i) => [i.appid, i.status, i.phase, i.total, i.launcherRunning, busy ? Math.round(i.done / 1e5) : i.done, Math.round((i.staged || 0) / 1e5), Math.round((i.speed || 0) / 1e5), Math.round((i.writeSpeed || 0) / 1e5)]));
     if (sig === this.lastSig) return;
     this.lastSig = sig;
     this.send('downloads:state', this.state());
