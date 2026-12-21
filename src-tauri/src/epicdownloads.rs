@@ -76,8 +76,10 @@ struct Live {
 }
 
 /// Exact progress from the Install API for one app key.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Op {
+    /// The operation's id in Epic's Install API, for cancelling it there.
+    id: String,
     done: f64,
     total: f64,
     /// Written bytes, only when the service reports them (Epic's screen
@@ -416,7 +418,7 @@ async fn sample_operations() {
                 let total = crate::util::num(&stats["downloadSize"]);
                 let written = ["writtenBytes", "bytesWritten", "written"].iter().map(|k| crate::util::num(&stats[*k])).find(|v| *v > 0.0).unwrap_or(0.0);
                 let write_total = ["installSize", "writtenSize", "writeSize"].iter().map(|k| crate::util::num(&stats[*k])).find(|v| *v > 0.0).unwrap_or(0.0);
-                s.ops.insert(key.clone(), Op { done, total, written, write_total, at: now });
+                s.ops.insert(key.clone(), Op { id: op["id"].as_str().unwrap_or("").to_string(), done, total, written, write_total, at: now });
                 let samples = s.op_samples.entry(key).or_default();
                 samples.retain(|x| now - x.0 <= 30000);
                 if samples.last().is_none_or(|x| x.1 != done) {
@@ -562,8 +564,8 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
         let mut total = p.total;
         // The Install API's own numbers win over every estimate: they are
         // what the Epic Downloads screen itself shows.
-        let op = s.ops.get(&key).copied().filter(|op| now_ms() - op.at < 10000 && (op.total > 0.0 || op.done > 0.0));
-        if let Some(op) = op {
+        let op = s.ops.get(&key).cloned().filter(|op| now_ms() - op.at < 10000 && (op.total > 0.0 || op.done > 0.0));
+        if let Some(ref op) = op {
             if op.total > 0.0 {
                 total = op.total;
             }
@@ -619,8 +621,11 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
             "install": install,
             "total": total,
             "done": done,
-            "stageTotal": op.map(|op| op.write_total).unwrap_or(0.0),
-            "staged": op.map(|op| op.written.min(if op.write_total > 0.0 { op.write_total } else { op.written })).unwrap_or(0.0),
+            "stageTotal": op.as_ref().map(|op| op.write_total).unwrap_or(0.0),
+            "staged": op.as_ref().map(|op| op.written.min(if op.write_total > 0.0 { op.write_total } else { op.written })).unwrap_or(0.0),
+            // The Install API named this download's operation, so Cancel
+            // here can stop it there (progress preserved, resumable).
+            "epicOp": op.as_ref().is_some_and(|op| !op.id.is_empty()),
             "speed": crate::util::js_round(bps),
             "writeSpeed": if matches!(status, "downloading" | "installing") { crate::util::js_round(s.write_speed) } else { 0 },
             "eta": if bps > 0.0 && total > done { json!(crate::util::js_round((total - done) / bps)) } else { Value::Null },
@@ -632,6 +637,43 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
     }
     out
 }
+
+/// Cancel this game's download through Epic's loopback Install API
+/// (DELETE /operations/{{id}}; progress is preserved, so it can resume
+/// later). There is no pause/suspend route in that API — pausing an
+/// Epic download still happens in Epic itself.
+pub async fn cancel(app_name: &str) -> Result<(), String> {{
+    let (key, id) = {{
+        let s = STATE.lock().unwrap();
+        s.ops
+            .iter()
+            .find(|(k, op)| k.rsplit(':').next() == Some(app_name) && !op.id.is_empty())
+            .map(|(k, op)| (k.clone(), op.id.clone()))
+            .ok_or("Epic did not name this download, so it can only be cancelled in Epic.")?
+    }};
+    let text = fs::read_to_string(base().join("api.json")).map_err(|_| "Epic did not name this download, so it can only be cancelled in Epic.".to_string())?;
+    let api: Value = serde_json::from_str(&text).map_err(|_| "Epic did not name this download, so it can only be cancelled in Epic.".to_string())?;
+    let port = crate::util::num(&api["port"]) as u64;
+    let secret = api["machineSecret"].as_str().filter(|s| !s.is_empty()).ok_or("Epic did not name this download, so it can only be cancelled in Epic.")?;
+    if port == 0 {{
+        return Err("Epic did not name this download, so it can only be cancelled in Epic.".into());
+    }}
+    let url = format!("http://127.0.0.1:{{port}}/api/v1/installation/operations/{{id}}");
+    let res = crate::metadata::client()
+        .delete(&url)
+        .header("x-epic-machine-secret", secret)
+        .timeout(Duration::from_millis(5000))
+        .send()
+        .await
+        .map_err(|_| "Epic did not cancel this download.".to_string())?;
+    if !res.status().is_success() {{
+        return Err("Epic did not cancel this download.".into());
+    }}
+    let mut s = STATE.lock().unwrap();
+    s.ops.remove(&key);
+    s.op_samples.remove(&key);
+    Ok(())
+}}
 
 /* ---------------------------------------------------------------- */
 /* Telling the interface                                             */

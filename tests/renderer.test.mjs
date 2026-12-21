@@ -2723,3 +2723,65 @@ test('V55: resuming a paused Steam download clears the paused mark; less delay',
   assert.match(releaseNotes('2.55.0'), /Números de download com menos atraso/);
   assert.doesNotMatch(releaseNotes('2.55.0'), /Resuming a Steam|Download Numbers With/);
 });
+
+test('V56: resuming a paused fresh install takes the restart route, not validate', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const steamJs = await read('../main/steamdownloads.js');
+  const steamRs = await read('../src-tauri/src/steamdownloads.rs');
+  // PUBG on the TV again (2026-12-20, V55): Steam closed, resume here
+  // started Steam, stayed "Pausado 81%", toast in Portuguese now. The
+  // V55 paused-mark clearing never ran: PUBG is a fresh install, and
+  // a game still installing has no FullyInstalled mark (1026 while
+  // downloading, 1538 paused), so updateByRestart's installed gate
+  // refused and update() fell back to steam://validate, which does
+  // nothing for a paused install. The gate now also lets an install
+  // or update already started/paused through, in both backends.
+  assert.match(steamJs, /!\(a\.flags & S\.installed\) && !\(a\.flags & \(S\.updatePaused \| S\.updateStarted\)\)/);
+  assert.match(steamRs, /a\.flags & INSTALLED == 0 && a\.flags & \(UPDATE_PAUSED \| UPDATE_STARTED\) == 0/);
+  assert.doesNotMatch(steamJs, /if \(!a \|\| !\(a\.flags & S\.installed\)/);
+  assert.doesNotMatch(steamRs, /if a\.flags & INSTALLED == 0 \|\|/);
+  // The flags arithmetic for the paused install: 1538 resumes to
+  // 1026, the state Steam downloads an install from.
+  assert.equal(((1026 | 512) & ~512) | 2 | 1024, 1026);
+  // After Steam starts, an install under way is told to carry on now
+  // (steam://install, the installTo nudge), not left to the schedule.
+  for (const src of [steamJs, steamRs]) {
+    assert.match(src, /steam:\/\/install\/\$?\{appid\}/);
+  }
+  // And the button recognises a download already under way: it says
+  // Resume Download (never Download as if from zero) on the game
+  // page, in Options, in the store and on the Downloads screen, and
+  // opening the game resumes instead of reinstalling.
+  const dlUi = await read('../renderer/js/ui/downloads.js');
+  assert.match(dlUi, /export const resumable = \(d\) => !!d && \(d\.status === 'paused'/);
+  for (const f of ['../renderer/js/ui/gamehub.js', '../renderer/js/ui/gameactions.js', '../renderer/js/views/store.js', '../renderer/js/views/downloads.js']) {
+    assert.match(await read(f), /'Resume Download'/, f);
+  }
+  assert.match(await read('../renderer/js/ui/gameactions.js'), /resumable\(downloadFor\(game\)\) \? startUpdate\(game\) : startInstall\(game\)/);
+  assert.match(await read('../renderer/js/locales/pt.js'), /"Resume Download": "Retomar download"/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.56.0'), /Novidades da V56/);
+  // Epic too (Edley asked whether all of this serves Epic): Resume
+  // Download sends Epic's own action=install link for that game, which
+  // starts Epic if closed and resumes the paused download where it
+  // stopped — not just opening Epic's window. Installed Epic games
+  // carry epicInstall now, in both scanners.
+  assert.match(dlUi, /game\.epicInstall/);
+  assert.match(dlUi, /api\.openExternal\(uri\)/);
+  assert.match(await read('../main/scanner.js'), /epicInstall: epicInstallUri\(namespace, itemId, appName\)/);
+  assert.match(await read('../src-tauri/src/scanner.rs'), /"epicInstall": epic_install_uri\(e\.namespace, e\.item_id, e\.app_name\)/);
+  // Cancelling an Epic download goes through Epic's loopback Install
+  // API (DELETE /operations/{id}, progress preserved) in both
+  // backends; pausing has no route there and opens Epic instead.
+  const epicDlJs = await read('../main/epicdownloads.js');
+  const epicDlRs = await read('../src-tauri/src/epicdownloads.rs');
+  assert.match(epicDlJs, /method: 'DELETE'/);
+  assert.match(epicDlRs, /\.delete\(&url\)/);
+  assert.match(epicDlJs, /epicOp/);
+  assert.match(epicDlRs, /"epicOp"/);
+  assert.match(await read('../renderer/js/views/downloads.js'), /epicLauncherOf\(d\) && \(e\.action === 'pause' \|\| !d\.epicOp\)/);
+  assert.match(releaseNotes('2.56.0'), /Retomar download da Epic também funciona/);
+  assert.match(releaseNotes('2.56.0'), /Retomar instalação pausada da Steam funciona/);
+  assert.doesNotMatch(releaseNotes('2.56.0'), /Resuming a Paused|still installing/);
+});

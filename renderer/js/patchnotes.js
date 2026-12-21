@@ -4,6 +4,18 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.56.0': {
+    from: '2.55.0',
+    sections: [
+      {
+        id: 'fixes', icon: 'check', title: 'Fixes',
+        items: [
+          ["Resuming an Epic Download Works Too", "Resume Download now works for Epic like it does for Steam: pressing it sends Epic's own install link for that game, which starts Epic if it's closed and carries the paused download on from where it stopped, all automatic. Cancelling an Epic download works here too, through Epic's own local service, and Epic keeps what was downloaded so it can resume later. Pausing one still opens Epic, since Epic gives other programs no way to pause its own downloads."],
+          ["Resuming a Paused Install Works", "Resuming a Steam download that is still installing the game — PUBG paused at 81% — started Steam but left the download paused, then said Steam had not started the update. A game still installing is not marked installed yet, and resuming only took the right route for installed games, so it fell back to a check that does nothing for a paused install. Resuming now clears the paused mark and tells Steam to carry on for installs under way too, even with Steam closed, continuing from where it stopped. And a game with a download already under way now says Resume Download on its button — on the game page, in Options and in the store — instead of Download as if from zero."],
+        ],
+      },
+    ],
+  },
   '2.55.0': {
     from: '2.54.0',
     sections: [

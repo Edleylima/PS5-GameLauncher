@@ -14,7 +14,7 @@ import { preparePicture } from './pictures.js';
 import { sliderHtml, setSlider, dragSlider } from './slider.js';
 import { sys, mediaCommand, mediaPosition, seekLocal, selectSession, appName, fmtTime } from '../system.js';
 import { t, language } from '../i18n.js';
-import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, startUpdate, startInstall, pulsing } from './downloads.js';
+import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, startUpdate, startInstall, pulsing, resumable } from './downloads.js';
 import { ExploreHub } from './explore.js';
 import { hasAchievements, cachedAchievements, achievementsFor, trophyBoxHtml, trophyCardHtml, openAchievements } from './achievements.js';
 import { openGameVideo, trailersEnabled, localizedDetails } from './gamevideo.js';
@@ -263,9 +263,9 @@ export class HubPanel {
     const primary = running
       ? { label: isAppEntry(g) ? 'Open' : 'Continue', icon: 'play', primary: true, run: (el) => launchGame(findGame(g.id) || g, { from: el }) }
       : this.dlMode === 'update'
-        ? { label: dl.status === 'error' ? 'Try Again' : 'Update', icon: 'download', primary: true, run: () => (isInstalled(g) ? startUpdate : startInstall)(findGame(g.id) || g) }
+        ? { label: resumable(dl) && !isInstalled(g) ? 'Resume Download' : dl.status === 'error' ? 'Try Again' : 'Update', icon: 'download', primary: true, run: () => (isInstalled(g) || resumable(dl) ? startUpdate : startInstall)(findGame(g.id) || g) }
         : this.dlMode === 'active'
-          ? { label: dl.status === 'paused' ? 'Resume' : 'View Download', icon: 'download', primary: true, run: () => (dl.status === 'paused' ? startUpdate(findGame(g.id) || g) : this.host.openView('downloads')) }
+          ? { label: dl.status === 'paused' ? 'Resume Download' : 'View Download', icon: 'download', primary: true, run: () => (dl.status === 'paused' ? startUpdate(findGame(g.id) || g) : this.host.openView('downloads')) }
           : this.dlMode === 'download'
             ? { label: 'Download', icon: 'download', primary: true, run: () => startInstall(findGame(g.id) || g) }
             : { label: isAppEntry(g) ? 'Open' : 'Play', icon: 'play', primary: true, run: (el) => launchGame(findGame(g.id) || g, { from: el }) };

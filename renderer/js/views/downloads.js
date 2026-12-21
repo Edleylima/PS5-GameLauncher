@@ -178,7 +178,7 @@ export class DownloadsView {
     const paused = d.status === 'paused';
     const pauseBtn = h('button', {
       class: 'dl-round fx',
-      'aria-label': t(paused ? 'Resume' : 'Pause'),
+      'aria-label': t(paused ? 'Resume Download' : 'Pause'),
       html: icon(paused ? 'play' : 'pause'),
     });
     const cancelBtn = h('button', {
@@ -432,10 +432,13 @@ export class DownloadsView {
     const d = (state.downloads.items || []).find((x) => x.appid === e.d.appid) || e.d;
     const g = d.gameId ? findGame(d.gameId) : null;
     if (e.action === 'resume') return g && startUpdate(g);
-    if (epicLauncherOf(d)) {
+    // Epic gives other programs no way to pause its downloads, so
+    // pausing one opens Epic. Cancelling goes through Epic's local
+    // Install API when it named the operation (d.epicOp), below.
+    if (epicLauncherOf(d) && (e.action === 'pause' || !d.epicOp)) {
       const ok = await confirmDialog({
-        title: t('Pause or cancel in Epic'),
-        message: 'Epic downloads can only be paused or cancelled in the Epic Games Launcher itself. Open it now?',
+        title: t('Pause in Epic'),
+        message: 'Epic downloads can only be paused in the Epic Games Launcher itself. Open it now?',
         confirmLabel: 'Open Epic Games Launcher',
         cancelLabel: 'Cancel',
       });
@@ -445,7 +448,9 @@ export class DownloadsView {
     if (e.action === 'pause') return controlDownload(d, 'pause');
     // Cancelling an install deletes the partial download, so it always
     // asks first; cancelling an update keeps the game and its bytes.
-    const ok = d.install
+    const ok = epicLauncherOf(d)
+      ? await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'Epic keeps what has been downloaded so far, so it can resume later.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading' })
+      : d.install
       ? await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true })
       : await confirmDialog({ title: t('Cancel the update of {name}?', { name: d.name }), message: 'The game stays installed. The update can be downloaded again later.', confirmLabel: 'Cancel Update', cancelLabel: 'Keep Downloading' });
     if (ok) controlDownload(d, 'cancel');
@@ -467,7 +472,7 @@ export class DownloadsView {
       title: d.name,
       anchor,
       items: [
-        d.status === 'paused' || d.status === 'error' ? { label: d.status === 'error' ? 'Try Again' : 'Resume', icon: 'download', run: () => g && startUpdate(g) } : null,
+        d.status === 'paused' || d.status === 'error' ? { label: d.status === 'error' ? 'Try Again' : 'Resume Download', icon: 'download', run: () => g && startUpdate(g) } : null,
         controllable && busy ? { label: 'Pause', icon: 'pause', run: () => controlDownload(d, 'pause') } : null,
         controllable && d.status !== 'available'
           ? {
@@ -478,9 +483,16 @@ export class DownloadsView {
           : null,
         epicLauncher && busy
           ? {
-              label: 'Pause or Cancel in Epic',
+              label: 'Pause in Epic',
               icon: 'external',
               run: () => this.pressButton({ d, action: 'pause' }),
+            }
+          : null,
+        epicLauncher && d.epicOp && d.status !== 'available'
+          ? {
+              label: d.install ? 'Cancel Download' : 'Cancel Update',
+              icon: 'close',
+              run: () => this.pressButton({ d, action: 'cancel' }),
             }
           : null,
         g ? { label: 'Go to Game', icon: 'gamepad', run: () => this.router.open('hub', { id: g.id }) } : null,

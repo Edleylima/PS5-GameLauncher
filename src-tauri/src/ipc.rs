@@ -1213,12 +1213,24 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // Store's install queue ("xbox:<Store ID>"), or a Steam one (its
         // numeric appid; pause/cancel go through its manifest, see
         // steamdownloads::control). An Epic Games Launcher download
-        // ("epic:<app>") can't be changed from outside: the interface
-        // opens Epic instead.
+        // ("epic:<app>") can be cancelled through Epic's loopback
+        // Install API; pausing it has no route there, so the
+        // interface opens Epic for that.
         "downloads:control" => {
             let appid = s_or_empty(&arg(&args, 0));
             if let Some(product) = appid.strip_prefix("xbox:") {
                 crate::xboxinstalls::control(&app, product, &s_or_empty(&arg(&args, 1))).await?;
+                return Ok(steamdownloads::public_state(&app));
+            }
+            if let Some(app_name) = appid.strip_prefix("epic:") {
+                // An Epic Games Launcher download: cancel goes through
+                // Epic's loopback Install API (progress preserved).
+                // Pause has no route there, so the interface opens
+                // Epic for that instead of calling this.
+                if s_or_empty(&arg(&args, 1)) != "cancel" {
+                    return Err("Epic downloads can only be paused in Epic itself.".into());
+                }
+                crate::epicdownloads::cancel(app_name).await?;
                 return Ok(steamdownloads::public_state(&app));
             }
             if let Some(app_name) = appid.strip_prefix("legendary:") {

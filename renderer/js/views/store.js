@@ -21,7 +21,7 @@
 
 import { h, escapeHtml, bump } from '../util.js';
 import { icon } from '../icons.js';
-import { state, api, on, isInstalled, pushNotification } from '../state.js';
+import { state, api, on, isInstalled, pushNotification, downloadFor } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive, getDevice } from '../input.js';
 import { FocusList, mountOverlay } from '../ui/overlay.js';
@@ -31,7 +31,7 @@ import { createOSK } from '../ui/osk.js';
 import { renderHints } from '../ui/glyphs.js';
 import { launchGame } from '../ui/gameactions.js';
 import { openGameVideo, trailersEnabled, playableMovies } from '../ui/gamevideo.js';
-import { startInstall } from '../ui/downloads.js';
+import { startInstall, startUpdate, resumable } from '../ui/downloads.js';
 import { t, language } from '../i18n.js';
 
 /* ------------------------------------------------------------------ */
@@ -1318,7 +1318,7 @@ export function storeItemOptions(item, anchor, onRefresh = null) {
     wide: true,
     items: [
       g && isInstalled(g) ? { label: 'Play', icon: 'play', run: () => launchGame(g, { from: anchor }) } : null,
-      g && !isInstalled(g) ? { label: 'Download', icon: 'download', run: () => startInstall(g) } : null,
+      g && !isInstalled(g) ? (resumable(downloadFor(g)) ? { label: 'Resume Download', icon: 'download', run: () => startUpdate(g) } : { label: 'Download', icon: 'download', run: () => startInstall(g) }) : null,
       !epic && !g && item.price && item.price.free ? { label: 'Download', icon: 'download', run: () => installFree(item) } : null,
       epic
         ? { label: 'View in Epic Games', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(item.appid)}`) }
@@ -1433,7 +1433,7 @@ export class StoreAppView {
     const it = this.item;
     const g = ownedGame(it || this.appid);
     if (g && isInstalled(g)) return { label: 'Play', icon: 'play', run: (el) => launchGame(g, { from: el }) };
-    if (g) return { label: 'Download', icon: 'download', run: () => startInstall(g) };
+    if (g) return resumable(downloadFor(g)) ? { label: 'Resume Download', icon: 'download', run: () => startUpdate(g) } : { label: 'Download', icon: 'download', run: () => startInstall(g) };
     const free = (it && (it.freeNow || (it.price && it.price.free))) || (this.details && (this.details.free || this.details.freeNow));
     if (this.provider === 'epic') {
       // Claiming/buying happens in the Epic Games Launcher. Next week's

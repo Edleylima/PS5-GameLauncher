@@ -825,7 +825,14 @@ class SteamDownloads {
     const run = async () => {
       await this.refreshManifests().catch(() => {});
       const a = this.apps.get(appid);
-      if (!a || !(a.flags & S.installed) || this.monitor.hasGame()) return false;
+      // A fresh install still downloading has no installed mark yet
+      // (1026 while it downloads, 1538 paused — PUBG at 81% on the TV,
+      // 2026-12-20): gating on it sent its resume down the validate
+      // route, which does nothing for a paused install, so Steam
+      // started and the download stayed paused. An install or update
+      // already started/paused takes this route too; only a manifest
+      // with nothing under way falls back.
+      if (!a || this.monitor.hasGame() || (!(a.flags & S.installed) && !(a.flags & (S.updatePaused | S.updateStarted)))) return false;
       if ((a.flags & S.updateRunning) !== 0) return true; // already going
       const steamRunning = await this.steamProcess();
       // A paused download always takes this route, however small the
@@ -847,6 +854,15 @@ class SteamDownloads {
         if (flags !== Number(m[2])) await fsp.writeFile(a.file, text.slice(0, m.index) + m[1] + flags + m[3] + text.slice(m.index + m[0].length), 'utf8');
         await this.startSteam();
         await this.readManifest(a.file);
+        if (!(a.flags & S.installed)) {
+          // An install under way: tell Steam to carry on now, the same
+          // nudge installTo sends after writing a manifest, instead of
+          // leaving it to Steam's schedule. If Steam asks anyway (it
+          // didn't take the manifest), let the user answer it.
+          await this.quietly(() => this.steamUrl(`steam://install/${appid}`));
+          const dialog = (await this.steamWindows()).find((w) => w.title === 'Install');
+          if (dialog) await this.system.request('fgSet', { hwnd: dialog.hwnd }, 3000).catch(() => {});
+        }
         return true;
       } finally {
         this.restartingSteam = false;

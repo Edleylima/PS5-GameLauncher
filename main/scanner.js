@@ -489,6 +489,10 @@ function epicGame({ appName, namespace, itemId, name, dir, launchExe, launchComm
     installDir: dir,
     exe,
     launch: { type: 'uri', target: uri },
+    // Epic's install link for this game: action=install resumes a paused
+    // download (and starts Epic if it's closed), so Resume Download works
+    // for Epic like it does for Steam, not just opening Epic's window.
+    epicInstall: epicInstallUri(namespace, itemId, appName),
     // Started without the Epic launcher, the game gets the arguments Epic
     // would pass, minus the sign-in. Fine for games that run offline.
     direct: exe ? { target: exe, args: `${(launchCommand || '').trim()} -epicapp=${appName} -epicenv=Prod -EpicPortal`.trim(), cwd: path.dirname(exe) } : null,

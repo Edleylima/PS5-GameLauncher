@@ -5,7 +5,7 @@ import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, 
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog, sliderDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
-import { startUpdate, startInstall } from './downloads.js';
+import { startUpdate, startInstall, resumable } from './downloads.js';
 import { t } from '../i18n.js';
 import { deleteGame, offersDelete } from '../views/storage.js';
 import { pickImage, pickAudio, showGameLocation, gameExeChoice } from './filebrowser.js';
@@ -489,7 +489,7 @@ export async function launchGame(game, { from = null } = {}) {
   if (isAppEntry(game)) return openApp(game);
   if (launching || continuing) return;
   // Owned on Steam but not on this PC: download it instead.
-  if (!isInstalled(game)) return startInstall(game);
+  if (!isInstalled(game)) return resumable(downloadFor(game)) ? startUpdate(game) : startInstall(game);
   if (isRunningEntry(game)) return continueGame(game, { from });
   // Only one game at a time: offer to close the game that is running.
   // Apps-tab tools are background helpers: they never block a game, and
@@ -876,7 +876,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     running ? { label: isAppEntry(game) ? 'Close App' : 'Close Game', icon: 'close', danger: true, run: () => closeRunningGame(findGame(id) || game) } : null,
     // A Steam update waiting (or one that stopped): start it from here too.
     dl && (dl.status === 'available' || dl.status === 'error' || dl.status === 'paused')
-      ? { label: dl.status === 'paused' ? 'Resume Update' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
+      ? { label: dl.status === 'paused' ? 'Resume Download' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
       : null,
     favoriteItem(game),
     homePinItem(game),
@@ -909,7 +909,7 @@ async function notInstalledOptions(game, anchor, dl) {
     title: game.name,
     anchor,
     items: [
-      dl ? null : { label: 'Download', icon: 'download', run: () => startInstall(findGame(id) || game) },
+      resumable(dl) ? { label: 'Resume Download', icon: 'download', run: () => startUpdate(findGame(id) || game) } : dl ? null : { label: 'Download', icon: 'download', run: () => startInstall(findGame(id) || game) },
       favoriteItem(game),
       homePinItem(game),
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },

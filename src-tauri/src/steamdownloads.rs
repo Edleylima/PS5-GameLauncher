@@ -1293,7 +1293,14 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
     }
     let a = d(app).inner.lock().unwrap().apps.iter().find(|x| x.appid == appid).cloned();
     let Some(a) = a else { return Ok(false) };
-    if a.flags & INSTALLED == 0 || !launcher(app).monitor.is_empty() {
+    // A fresh install still downloading has no INSTALLED mark yet
+    // (1026 while it downloads, 1538 paused — PUBG at 81% on the TV,
+    // 2026-12-20): gating on INSTALLED sent its resume down the
+    // validate route, which does nothing for a paused install, so
+    // Steam started and the download stayed paused. An install or
+    // update already started/paused takes this route too; only a
+    // manifest with nothing under way falls back.
+    if !launcher(app).monitor.is_empty() || (a.flags & INSTALLED == 0 && a.flags & (UPDATE_PAUSED | UPDATE_STARTED) == 0) {
         return Ok(false);
     }
     if a.flags & UPDATE_RUNNING != 0 {
@@ -1326,6 +1333,17 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
         }
         start_steam(app).await?;
         read_manifest(app, &a.file);
+        if a.flags & INSTALLED == 0 {
+            // An install under way: tell Steam to carry on now, the
+            // same nudge install_to sends after writing a manifest,
+            // instead of leaving it to Steam's schedule. If Steam
+            // asks anyway (it didn't take the manifest), let the
+            // user answer it.
+            quietly(app, &format!("steam://install/{appid}")).await?;
+            if let Some(dialog) = steam_windows(app).await.into_iter().find(|w| w["title"] == "Install") {
+                let _ = launcher(app).system.request("fgSet", json!({ "hwnd": dialog["hwnd"] }), 3000).await;
+            }
+        }
         Ok(true)
     }
     .await;

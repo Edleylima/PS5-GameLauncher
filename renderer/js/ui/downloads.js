@@ -14,6 +14,14 @@ import { t } from '../i18n.js';
 
 export const ACTIVE = new Set(['starting', 'queued', 'downloading', 'installing', 'paused']);
 
+/**
+ * A download that already started and stopped (paused, errored, or
+ * waiting with bytes already down): its button says "Resume Download"
+ * and resumes where it stopped — never "Download" as if from zero
+ * (Edley, 2026-12-20, PUBG paused at 81%).
+ */
+export const resumable = (d) => !!d && (d.status === 'paused' || d.status === 'error' || (d.done > 0 && d.status === 'available'));
+
 /** Steam is working on it right now: the bar gets the PS5's moving glow. */
 export const pulsing = (d) => !!d && (d.status === 'downloading' || d.status === 'installing');
 
@@ -170,8 +178,19 @@ export async function startUpdate(game) {
     return;
   }
   if (game.source === 'epic') {
-    api.downloadsOpenEpic();
-    pushNotification({ title: 'Resume the download in the Epic Games Launcher', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    // Epic's own install link for this game: action=install resumes a
+    // paused download where it stopped and starts Epic if it's closed,
+    // so resuming is automatic like Steam's, not just opening Epic's
+    // window for him to find the button. Older library entries without
+    // epicInstall derive it from the launch link.
+    const uri = game.epicInstall || String((game.launch && game.launch.target) || '').replace(/\?action=launch.*$/, '?action=install');
+    if (/^com\.epicgames\.launcher:\/\/apps\//.test(uri)) {
+      api.openExternal(uri);
+      pushNotification({ title: 'Resuming the download in Epic', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    } else {
+      api.downloadsOpenEpic();
+      pushNotification({ title: 'Resume the download in the Epic Games Launcher', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    }
     return;
   }
   try {

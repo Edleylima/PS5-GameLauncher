@@ -571,6 +571,10 @@ fn epic_game(e: EpicItem) -> Value {
         "installDir": e.dir,
         "exe": exe,
         "launch": { "type": "uri", "target": uri },
+        // Epic's install link: action=install resumes a paused download
+        // (and starts Epic if it's closed), so Resume Download works for
+        // Epic like it does for Steam, not just opening Epic's window.
+        "epicInstall": epic_install_uri(e.namespace, e.item_id, e.app_name),
         "direct": direct,
         "directSafe": e.offline,
         // (Says so, so one that was listed as owned before turns installed.)

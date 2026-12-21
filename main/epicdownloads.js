@@ -304,7 +304,7 @@ class EpicDownloads {
             // the screen hides the line instead of inventing a number.
             const written = Number(stats.writtenBytes ?? stats.bytesWritten ?? stats.written) || 0;
             const writeTotal = Number(stats.installSize ?? stats.writtenSize ?? stats.writeSize) || 0;
-            this.ops.set(key, { done, total: Number(stats.downloadSize) || 0, written, writeTotal, state: String(stats.state || ''), bucket, at: now });
+            this.ops.set(key, { id: String(op.id || ''), done, total: Number(stats.downloadSize) || 0, written, writeTotal, state: String(stats.state || ''), bucket, at: now });
             const samples = (this.opSamples.get(key) || []).filter((x) => now - x.t <= 30000);
             if (!samples.length || samples[samples.length - 1].done !== done) samples.push({ t: now, done });
             this.opSamples.set(key, samples);
@@ -480,10 +480,36 @@ class EpicDownloads {
         error: '',
         scheduled: 0,
         launcherRunning: running,
+        // The Install API named this download's operation, so Cancel
+        // here can stop it there (progress preserved, resumable).
+        epicOp: !!(op && op.id),
         since: p.preparedAt || p.since,
       });
     }
     return out;
+  }
+
+  /**
+   * Cancel this game's download through Epic's loopback Install API
+   * (DELETE /operations/{id}; progress is preserved, so it can resume
+   * later). There is no pause/suspend route in that API — pausing an
+   * Epic download still happens in Epic itself.
+   */
+  async cancel(appName) {
+    const key = [...this.ops.keys()].find((k) => k.split(':').pop() === appName);
+    const op = key && this.ops.get(key);
+    if (!op || !op.id) throw new Error('Epic did not name this download, so it can only be cancelled in Epic.');
+    const api = JSON.parse(await fsp.readFile(path.join(base(), 'api.json'), 'utf8'));
+    const port = Number(api.port);
+    if (!port || !api.machineSecret) throw new Error('Epic did not name this download, so it can only be cancelled in Epic.');
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/installation/operations/${encodeURIComponent(op.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-epic-machine-secret': String(api.machineSecret) },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error('Epic did not cancel this download.');
+    this.ops.delete(key);
+    this.opSamples.delete(key);
   }
 
   /* ---------------------------------------------------------------- */
