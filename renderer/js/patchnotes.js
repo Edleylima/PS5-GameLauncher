@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.54.0': {
+    from: '2.53.0',
+    sections: [
+      {
+        id: 'downloads', icon: 'download', title: 'Downloads',
+        items: [
+          ["Downloads Screen Like Epic's", "The Downloads screen now looks like the Epic Games Launcher's, colours and all: the game's art washed across the big card with its cover on the left, Epic's yellow progress bar, percent, downloaded and written bytes and time left, square pause and cancel buttons on the right, the blue Download and magenta Write speed waves rising and falling with the speed, the storage bars under it, and the queue below. Sizes show in each store's own units, so they match side by side: Epic's decimal GB and Steam's binary GB. Pause, resume and cancel work right there with the pad; an Epic download still opens Epic for that, since only Epic can pause its own. Written bytes and write speed only show when the store reports them."],
+          ["Downloads Button on Top", "While a Steam or Epic game is downloading, a download button with its percent appears in Home\u2019s top bar, console-style; pressing it opens the Downloads screen on that game. When the download finishes, the button goes away on its own."],
+          ["Download Numbers Stop Jumping", "A Steam download could jump back and forth between two counts every second. Now the number settles near the one Steam itself shows and only moves forward."],
+        ],
+      },
+    ],
+  },
   '2.53.0': {
     from: '2.52.0',
     sections: [

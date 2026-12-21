@@ -152,6 +152,9 @@ class SteamDownloads {
     this.ioSamples = [];
     this.ioSpeed = 0; // bytes/s over the last few seconds
     this.live = new Map(); // appid -> { done, staged, other, write, pid }: exact counts and the counters at that moment
+    this.rateMode = new Map(); // appid -> latched log-rate counting (see items())
+    this.shownDone = new Map(); // appid -> { done, total } last count shown, never backwards
+    this.manifestObs = new Map(); // appid -> { downloaded, other } last exact manifest count + counter then
     this.anchorDue = new Set(); // appids whose "update started" line still needs its counters
     this.firstRead = true;
     this.logPos = 0;
@@ -462,7 +465,10 @@ class SteamDownloads {
       this.ioSamples = this.ioSamples.filter((x) => now.t - x.t <= 4000);
       this.ioSamples.push(now);
       const first = this.ioSamples[0];
-      if (now.t - first.t >= 900) this.ioSpeed = Math.max(0, (now.other - first.other) / ((now.t - first.t) / 1000));
+      if (now.t - first.t >= 900) {
+        this.ioSpeed = Math.max(0, (now.other - first.other) / ((now.t - first.t) / 1000));
+        this.ioWriteSpeed = Math.max(0, (now.write - first.write) / ((now.t - first.t) / 1000));
+      }
       this.io = now;
     } catch {}
   }
@@ -530,6 +536,7 @@ class SteamDownloads {
         done = Math.max(done, l.started.done);
       }
       const sp = this.speed.get(a.appid) || { bps: 0, shown: 0 };
+      let exactSnap = false; // the manifest just gave the exact count
       let bps = 0;
       let staged = a.staged;
       const working = status === 'downloading' || status === 'installing';
@@ -538,7 +545,7 @@ class SteamDownloads {
         const base = l.started && l.started.done > a.downloaded ? l.started : { done: a.downloaded, staged: a.staged };
         this.live.set(a.appid, { done: base.done, staged: base.staged || a.staged, other: this.io.other, write: this.io.write, pid: this.io.pid, t: base.at || now });
       }
-      if (!working) this.live.delete(a.appid);
+      if (!working) { this.live.delete(a.appid); this.rateMode.delete(a.appid); this.shownDone.delete(a.appid); this.manifestObs.delete(a.appid); }
       const lv = working && !liveTaken ? this.live.get(a.appid) : null;
       if (lv && this.io && this.io.pid === lv.pid) {
         // Steam downloads one game at a time: its traffic since the anchor is this game's.
@@ -548,14 +555,86 @@ class SteamDownloads {
         staged = Math.max(staged, lv.staged + (this.io.write - lv.write));
         bps = status === 'downloading' ? this.ioSpeed : 0;
         // Cross-check with the rate Steam itself logs about once a
-        // minute: counters crawling far under it mean the traffic is
-        // not in the counter being read, so Steam's own rate drives
-        // the speed and the count from the anchor instead.
+        // minute. The process counters can miss part of the traffic:
+        // PUBG on the TV counted 5.5 GB at 15.6 MB/s while Steam itself
+        // showed 9.1 GiB downloaded and a 29.3 MB/s peak -- the counter
+        // was seeing about half. Extrapolating that peak rate back to
+        // the anchor overshot to 13.7 GB, and the counter speed
+        // wobbling around half the log rate flipped between the two
+        // counts every second (10% <-> 27%, 2026-12-20). So: when the
+        // counter runs far under the log rate for a few seconds, scale
+        // its growth by the ratio between the rates and LATCH that for
+        // this anchor -- one stable count, close to Steam's own, that
+        // still slows down when the real download does. Only a counter
+        // barely moving at all falls back to extrapolating the log
+        // rate from the anchor.
+        // Steam's manifest is exact when it writes it: if it is ahead
+        // of the counter estimate, re-anchor there and start over.
+        if (a.downloaded > done + 100_000_000) {
+          lv.done = a.downloaded;
+          lv.other = this.io.other;
+          lv.t = now;
+          done = a.downloaded;
+          this.rateMode.delete(a.appid);
+        }
         const logRate = this.rate && now - this.rate.at < 120000 ? this.rate.bps : 0;
-        if (status === 'downloading' && logRate > 0 && bps < logRate * 0.5) {
-          bps = logRate;
-          const byRate = lv.done + (logRate * Math.max(0, now - (lv.t || now))) / 1000;
-          done = Math.max(done, Math.min(byRate, total || byRate));
+        let rm = this.rateMode.get(a.appid);
+        if (rm && (rm.anchorT !== (lv.t || 0) || rm.total !== total)) { this.rateMode.delete(a.appid); rm = null; }
+        // The manifest's BytesDownloaded is exact when Steam writes it.
+        // Each time it moves, calibrate the counter scale from the real
+        // growth since the last exact count and re-anchor there, so a
+        // latched scale from a peak log rate cannot drift past Steam's
+        // own number (PUBG later showed 13,6 GiB on Steam while the
+        // uncalibrated scale would have raced ahead of it).
+        if (a.downloaded > 0) {
+          const obs = this.manifestObs.get(a.appid);
+          if (!obs || a.downloaded !== obs.downloaded) {
+            if (obs && a.downloaded > obs.downloaded + 50_000_000 && this.io.other > obs.other) {
+              const kCal = Math.min(3, Math.max(1, (a.downloaded - obs.downloaded) / (this.io.other - obs.other)));
+              lv.done = a.downloaded;
+              lv.other = this.io.other;
+              lv.t = now;
+              done = a.downloaded;
+              exactSnap = true;
+              if (rm && rm.k) {
+                rm.k = kCal;
+                rm.baseDone = a.downloaded;
+                rm.baseOther = this.io.other;
+                rm.anchorT = now;
+              } else if (kCal > 1.15) {
+                rm = { anchorT: now, total, pendingSince: now, extreme: false, k: kCal, baseDone: a.downloaded, baseOther: this.io.other, rate: logRate || bps * kCal };
+                this.rateMode.set(a.appid, rm);
+              }
+            }
+            this.manifestObs.set(a.appid, { downloaded: a.downloaded, other: this.io.other });
+          }
+        }
+        if (status === 'downloading' && logRate > 0 && bps > 0 && bps < logRate * 0.65) {
+          if (!rm) {
+            rm = { anchorT: lv.t || 0, total, pendingSince: now, extreme: bps < logRate * 0.25, k: 0, rate: logRate };
+            this.rateMode.set(a.appid, rm);
+          }
+          if (!rm.k && (rm.extreme || now - rm.pendingSince >= 5000)) {
+            rm.k = Math.min(3, Math.max(1, logRate / bps));
+            // The undercount so far scales too: 5.5 GB counted at half
+            // the traffic is ~10 GB really downloaded, near Steam's 9.1 GiB.
+            rm.baseDone = lv.done + Math.max(0, done - lv.done) * rm.k;
+            rm.baseOther = this.io.other;
+          }
+        } else if (rm && !rm.k) {
+          this.rateMode.delete(a.appid);
+          rm = null;
+        }
+        if (rm && rm.k && status === 'downloading') {
+          if (logRate > 0) rm.rate = logRate;
+          if (rm.extreme) {
+            bps = rm.rate;
+            const byRate = lv.done + (rm.rate * Math.max(0, now - (lv.t || now))) / 1000;
+            done = Math.max(done, Math.min(byRate, total || byRate));
+          } else {
+            done = Math.max(done, Math.min(rm.baseDone + (this.io.other - rm.baseOther) * rm.k, total || Infinity));
+            bps = Math.min(bps * rm.k, rm.rate * 1.1);
+          }
         }
         sp.shown = 0;
       } else if (status === 'downloading') {
@@ -567,6 +646,13 @@ class SteamDownloads {
         done = Math.max(done, sp.shown || 0);
         sp.shown = done;
       } else sp.shown = 0;
+      // One stable number: while this download runs, the count shown
+      // never goes backwards, whichever source produced it.
+      if (working && total > 0) {
+        const prev = this.shownDone.get(a.appid);
+        if (!exactSnap && prev && prev.total === total && done < prev.done) done = prev.done;
+        this.shownDone.set(a.appid, { done: Math.min(done, total), total });
+      }
       out.push({
         appid: a.appid,
         gameId: game ? game.id : null,
@@ -578,6 +664,7 @@ class SteamDownloads {
         stageTotal: a.toStage || (l.started && l.started.stageTotal) || 0,
         staged: Math.min(staged, a.toStage || (l.started && l.started.stageTotal) || staged),
         speed: Math.round(bps),
+        writeSpeed: working && lv ? Math.round(this.ioWriteSpeed || 0) : 0,
         eta: bps > 0 && total > done ? Math.round((total - done) / bps) : null,
         error: status === 'error' ? errText : '',
         scheduled: status === 'available' && a.scheduled > now ? a.scheduled : 0,

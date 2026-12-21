@@ -100,6 +100,7 @@ class EpicDownloads {
     this.ioVirtual = null; // { other, write, read } monotonic totals across pids
     this.samples = [];
     this.speed = 0;
+    this.writeSpeed = 0; // Epic's own disk-write rate, for the Downloads screen's Escrever line
     this.ops = new Map(); // app key -> { done, total, state, at } from the Install API
     this.opSamples = new Map(); // app key -> [{ t, done }] for the speed
     this.live = new Map(); // app key -> { done, other, pid, total, last }
@@ -132,6 +133,7 @@ class EpicDownloads {
         else {
           this.samples = [];
           this.speed = 0;
+          this.writeSpeed = 0;
         }
         this.announce();
         this.publish();
@@ -297,7 +299,12 @@ class EpicDownloads {
             if (!key || seen.has(key)) continue;
             seen.add(key);
             const done = Number(stats.downloadedBytes) || 0;
-            this.ops.set(key, { done, total: Number(stats.downloadSize) || 0, state: String(stats.state || ''), bucket, at: now });
+            // Written bytes, only when the service reports them (Epic's
+            // screen shows Gravado next to Baixado); absent stays 0 and
+            // the screen hides the line instead of inventing a number.
+            const written = Number(stats.writtenBytes ?? stats.bytesWritten ?? stats.written) || 0;
+            const writeTotal = Number(stats.installSize ?? stats.writtenSize ?? stats.writeSize) || 0;
+            this.ops.set(key, { done, total: Number(stats.downloadSize) || 0, written, writeTotal, state: String(stats.state || ''), bucket, at: now });
             const samples = (this.opSamples.get(key) || []).filter((x) => now - x.t <= 30000);
             if (!samples.length || samples[samples.length - 1].done !== done) samples.push({ t: now, done });
             this.opSamples.set(key, samples);
@@ -364,7 +371,10 @@ class EpicDownloads {
       this.samples = this.samples.filter((x) => now.t - x.t <= 30000);
       this.samples.push(now);
       const first = this.samples.find((x) => now.t - x.t <= 4000);
-      if (first && now.t - first.t >= 900) this.speed = Math.max(0, (now.other - first.other) / ((now.t - first.t) / 1000));
+      if (first && now.t - first.t >= 900) {
+        this.speed = Math.max(0, (now.other - first.other) / ((now.t - first.t) / 1000));
+        this.writeSpeed = Math.max(0, (now.write - first.write) / ((now.t - first.t) / 1000));
+      }
       this.io = now;
     } catch {}
   }
@@ -459,9 +469,10 @@ class EpicDownloads {
         install: p.install || game.installed === false,
         total,
         done,
-        stageTotal: 0,
-        staged: 0,
+        stageTotal: opFresh ? op.writeTotal || 0 : 0,
+        staged: opFresh ? Math.min(op.written || 0, op.writeTotal || op.written || 0) : 0,
         speed: Math.round(bps),
+        writeSpeed: status === 'downloading' || status === 'installing' ? Math.round(this.writeSpeed || 0) : 0,
         eta: bps > 0 && total > done ? Math.round((total - done) / bps) : null,
         error: '',
         scheduled: 0,

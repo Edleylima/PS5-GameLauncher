@@ -161,6 +161,22 @@ struct Live {
     t: i64,
 }
 
+/// Latched log-rate counting for one download (see items()): once the
+/// counters prove far under Steam's logged rate, that rate drives the
+/// count until the anchor changes, so the screen never flips sources.
+#[derive(Clone, Copy)]
+struct RateMode {
+    anchor_t: i64,
+    total: f64,
+    pending_since: i64,
+    extreme: bool,
+    /// Scale for the counter's growth; 0 while still proving itself.
+    k: f64,
+    base_done: f64,
+    base_other: f64,
+    rate: f64,
+}
+
 #[derive(Clone)]
 struct Install {
     at: i64,
@@ -189,7 +205,13 @@ struct Inner {
     io_virtual: Option<(f64, f64, f64)>,
     io_samples: Vec<Io>,
     io_speed: f64,
+    io_write_speed: f64,
     live: HashMap<String, Live>,
+    rate_mode: HashMap<String, RateMode>,
+    /// Last count shown per app, so it never goes backwards mid-download.
+    shown_done: HashMap<String, (f64, f64)>,
+    /// Last exact manifest count + the counter then, to calibrate the scale.
+    manifest_obs: HashMap<String, (f64, f64)>,
     anchor_due: HashSet<String>,
     first_read: bool,
     log_pos: u64,
@@ -671,6 +693,7 @@ async fn sample_io(app: &AppHandle) {
     let first = i.io_samples[0];
     if now.t - first.t >= 900 {
         i.io_speed = ((now.other - first.other) / ((now.t - first.t) as f64 / 1000.0)).max(0.0);
+        i.io_write_speed = ((now.write - first.write) / ((now.t - first.t) as f64 / 1000.0)).max(0.0);
     }
     i.io = Some(now);
 }
@@ -804,11 +827,21 @@ fn items(app: &AppHandle) -> Vec<Value> {
         }
         if !working {
             i.live.remove(&a.appid);
+            i.rate_mode.remove(&a.appid);
+            i.shown_done.remove(&a.appid);
+            i.manifest_obs.remove(&a.appid);
         }
         let lv = if working && !live_taken { i.live.get(&a.appid).copied() } else { None };
         let io = i.io;
         let rate = i.rate;
         let io_speed = i.io_speed;
+        let io_write_speed = i.io_write_speed;
+        let mut rm = i.rate_mode.get(&a.appid).copied();
+        let mut rm_dirty = false;
+        let mut reanchor = false;
+        let mut exact_snap = false;
+        let manifest_obs = i.manifest_obs.get(&a.appid).copied();
+        let mut manifest_obs_write: Option<(f64, f64)> = None;
         let sp = i.speed.entry(a.appid.clone()).or_default();
         match (lv, io) {
             (Some(lv), Some(io)) if io.pid == lv.pid => {
@@ -822,15 +855,113 @@ fn items(app: &AppHandle) -> Vec<Value> {
                 done = done.max(lv.done + (io.other - lv.other));
                 staged = staged.max(lv.staged + (io.write - lv.write));
                 bps = if status == "downloading" { io_speed } else { 0.0 };
-                // Cross-check with the rate Steam itself logs about once a
-                // minute: counters crawling far under it mean the traffic
-                // is not in the counter being read, so Steam's own rate
-                // drives the speed and the count from the anchor instead.
+                // Steam's manifest is exact when it writes it: if it is
+                // ahead of the counter estimate, re-anchor there.
+                let mut lv = lv;
+                if a.downloaded > done + 100_000_000.0 {
+                    lv.done = a.downloaded;
+                    lv.other = io.other;
+                    lv.t = now;
+                    done = a.downloaded;
+                    rm = None;
+                    rm_dirty = true;
+                    reanchor = true;
+                }
+                // Cross-check with the rate Steam itself logs about once
+                // a minute. The process counters can miss part of the
+                // traffic: PUBG on the TV counted 5.5 GB at 15.6 MB/s
+                // while Steam itself showed 9.1 GiB downloaded and a
+                // 29.3 MB/s peak -- the counter was seeing about half.
+                // Extrapolating that peak rate back to the anchor
+                // overshot to 13.7 GB, and the counter speed wobbling
+                // around half the log rate flipped between the two
+                // counts every second (10% <-> 27%, 2026-12-20). So:
+                // when the counter runs far under the log rate for a
+                // few seconds, scale its growth by the ratio between
+                // the rates and LATCH that for this anchor -- one
+                // stable count, close to Steam's own, that still slows
+                // down when the real download does. Only a counter
+                // barely moving at all falls back to extrapolating the
+                // log rate from the anchor.
                 let log_rate = rate.filter(|r| now - r.1 < 120000).map(|r| r.0).unwrap_or(0.0);
-                if status == "downloading" && log_rate > 0.0 && bps < log_rate * 0.5 {
-                    bps = log_rate;
-                    let by_rate = lv.done + log_rate * (now - lv.t).max(0) as f64 / 1000.0;
-                    done = done.max(by_rate.min(if total > 0.0 { total } else { by_rate }));
+                if let Some(r) = rm {
+                    if r.anchor_t != lv.t || r.total != total {
+                        rm = None;
+                        rm_dirty = true;
+                    }
+                }
+                // The manifest's BytesDownloaded is exact when Steam
+                // writes it. Each time it moves, calibrate the counter
+                // scale from the real growth since the last exact count
+                // and re-anchor there, so a latched scale from a peak
+                // log rate cannot drift past Steam's own number.
+                if a.downloaded > 0.0 {
+                    let obs = manifest_obs;
+                    if obs.is_none_or(|o| a.downloaded != o.0) {
+                        if let Some(o) = obs {
+                            if a.downloaded > o.0 + 50_000_000.0 && io.other > o.1 {
+                                let k_cal = ((a.downloaded - o.0) / (io.other - o.1)).clamp(1.0, 3.0);
+                                lv.done = a.downloaded;
+                                lv.other = io.other;
+                                lv.t = now;
+                                done = a.downloaded;
+                                exact_snap = true;
+                                reanchor = true;
+                                match rm.as_mut() {
+                                    Some(r) if r.k != 0.0 => {
+                                        r.k = k_cal;
+                                        r.base_done = a.downloaded;
+                                        r.base_other = io.other;
+                                        r.anchor_t = now;
+                                        rm_dirty = true;
+                                    }
+                                    _ if k_cal > 1.15 => {
+                                        rm = Some(RateMode { anchor_t: now, total, pending_since: now, extreme: false, k: k_cal, base_done: a.downloaded, base_other: io.other, rate: if log_rate > 0.0 { log_rate } else { bps * k_cal } });
+                                        rm_dirty = true;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        manifest_obs_write = Some((a.downloaded, io.other));
+                    }
+                }
+                if status == "downloading" && log_rate > 0.0 && bps > 0.0 && bps < log_rate * 0.65 {
+                    if rm.is_none() {
+                        rm = Some(RateMode { anchor_t: lv.t, total, pending_since: now, extreme: bps < log_rate * 0.25, k: 0.0, base_done: 0.0, base_other: 0.0, rate: log_rate });
+                        rm_dirty = true;
+                    }
+                    if let Some(r) = rm.as_mut() {
+                        if r.k == 0.0 && (r.extreme || now - r.pending_since >= 5000) {
+                            r.k = (log_rate / bps).clamp(1.0, 3.0);
+                            // The undercount so far scales too: 5.5 GB
+                            // counted at half the traffic is ~10 GB really
+                            // downloaded, near Steam's 9.1 GiB.
+                            r.base_done = lv.done + (done - lv.done).max(0.0) * r.k;
+                            r.base_other = io.other;
+                            rm_dirty = true;
+                        }
+                    }
+                } else if rm.is_some_and(|r| r.k == 0.0) {
+                    rm = None;
+                    rm_dirty = true;
+                }
+                if let Some(r) = rm.as_mut() {
+                    if r.k != 0.0 && status == "downloading" {
+                        if log_rate > 0.0 && r.rate != log_rate {
+                            r.rate = log_rate;
+                            rm_dirty = true;
+                        }
+                        if r.extreme {
+                            bps = r.rate;
+                            let by_rate = lv.done + r.rate * (now - lv.t).max(0) as f64 / 1000.0;
+                            done = done.max(by_rate.min(if total > 0.0 { total } else { by_rate }));
+                        } else {
+                            let scaled = r.base_done + (io.other - r.base_other) * r.k;
+                            done = done.max(scaled.min(if total > 0.0 { total } else { scaled }));
+                            bps = (bps * r.k).min(r.rate * 1.1);
+                        }
+                    }
                 }
                 sp.shown = 0.0;
             }
@@ -855,6 +986,32 @@ fn items(app: &AppHandle) -> Vec<Value> {
             }
             _ => sp.shown = 0.0,
         }
+        if let Some(o) = manifest_obs_write {
+            i.manifest_obs.insert(a.appid.clone(), o);
+        }
+        if rm_dirty {
+            match rm {
+                Some(r) => { i.rate_mode.insert(a.appid.clone(), r); }
+                None => { i.rate_mode.remove(&a.appid); }
+            }
+        }
+        if reanchor {
+            if let Some(l) = i.live.get_mut(&a.appid) {
+                l.done = a.downloaded;
+                l.other = io.map(|x| x.other).unwrap_or(l.other);
+                l.t = now;
+            }
+        }
+        // One stable number: while this download runs, the count shown
+        // never goes backwards, whichever source produced it.
+        if working && total > 0.0 {
+            if let Some(prev) = i.shown_done.get(&a.appid).copied() {
+                if !exact_snap && prev.1 == total && done < prev.0 {
+                    done = prev.0;
+                }
+            }
+            i.shown_done.insert(a.appid.clone(), (done.min(total), total));
+        }
         let stage_total = if a.to_stage != 0.0 { a.to_stage } else { l.started.map(|s| s.stage_total).unwrap_or(0.0) };
         let since = l.started.map(|s| s.at).filter(|t| *t != 0).unwrap_or(l.at);
         let waiting = i.waiting_steam.contains(&a.appid);
@@ -876,6 +1033,7 @@ fn items(app: &AppHandle) -> Vec<Value> {
                 "stageTotal": stage_total,
                 "staged": staged.min(if stage_total != 0.0 { stage_total } else { staged }),
                 "speed": crate::util::js_round(bps),
+                "writeSpeed": if working && lv.is_some() { crate::util::js_round(io_write_speed) } else { 0 },
                 "eta": if bps > 0.0 && total > done { json!(crate::util::js_round((total - done) / bps)) } else { Value::Null },
                 "error": if status == "error" { err_text.clone() } else { String::new() },
                 "scheduled": if status == "available" && a.scheduled > now as f64 { a.scheduled } else { 0.0 },

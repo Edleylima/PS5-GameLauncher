@@ -125,6 +125,48 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   box-shadow: var(--ring);
 }
 
+/* Downloads in the top bar, console-style: only while a Steam/Epic
+   download is under way, gone when it finishes. A progress ring round
+   the arrow and the percent beside it; opens the Downloads screen. */
+.tb-downloads {
+  width: auto;
+  min-width: 6rem;
+  padding: 0 1.8rem 0 1.2rem;
+  border-radius: 3rem;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  --fx-r: 3rem;
+}
+.tb-downloads[hidden] { display: none; }
+.tb-dl-ring {
+  position: relative;
+  flex: none;
+  width: 4.8rem;
+  height: 4.8rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 2.5rem;
+}
+.tb-dl-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(#4da3ff calc(var(--dl-p, 0) * 1%), rgba(255,255,255,0.22) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 70%, #000 71%);
+  mask: radial-gradient(closest-side, transparent 70%, #000 71%);
+}
+.tb-dl-pct {
+  font-size: 2.7rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tb-dl-pct:empty { display: none; }
+.tb-downloads.pulse .tb-dl-ring::before { animation: dlRingPulse 1.6s ease-in-out infinite; }
+@keyframes dlRingPulse { 50% { filter: brightness(1.5); } }
+
 .tb-avatar {
   width: 4.7rem;
   height: 4.7rem;

@@ -444,8 +444,8 @@ test('download info line carries %, size, speed and time left', async () => {
   const d = { status: 'downloading', total: 150_000_000_000, done: 63_000_000_000, speed: 10625000, eta: 8820 };
   const line = infoLine(d);
   assert.match(line, /^42% · /);
-  assert.match(line, /63\.0 GB\/150\.0 GB/);
-  assert.match(line, /10\.6 MB\/s/);
+  assert.match(line, /63,0 GB\/150,0 GB/);
+  assert.match(line, /10,6 MB\/s/);
   assert.match(line, /2 h 27 min/);
   // Parts a source doesn't report are left out, not shown as zeroes.
   assert.equal(infoLine({ status: 'queued', total: 0, done: 0, speed: 0, eta: null }), '');
@@ -2283,12 +2283,12 @@ test('V51: download numbers match the store, Epic and Steam', async () => {
   assert.match(epicRs, /io_virtual/);
   const steamRs = await read('src-tauri/src/steamdownloads.rs');
   assert.match(steamRs, /io_virtual/);
-  assert.match(steamRs, /log_rate \* 0\.5/);
+  assert.match(steamRs, /log_rate \* 0\.65/);
   const { fmtSpeed, fmtDownloadBytes, infoLine } = await import('../renderer/js/ui/downloads.js');
-  assert.equal(fmtSpeed(34_500_000), '34.5 MB/s');
+  assert.equal(fmtSpeed(34_500_000), '34,5 MB/s');
   // Sizes in the store's decimal GB too: 14.6/53.2, not binary 14/50.
-  assert.equal(fmtDownloadBytes(14_600_000_000), '14.6 GB');
-  assert.match(infoLine({ status: 'downloading', total: 53_200_000_000, done: 14_600_000_000, speed: 34_500_000, eta: 1119 }), /^27% · 14\.6 GB\/53\.2 GB · 34\.5 MB\/s · 19 min/);
+  assert.equal(fmtDownloadBytes(14_600_000_000), '14,6 GB');
+  assert.match(infoLine({ status: 'downloading', total: 53_200_000_000, done: 14_600_000_000, speed: 34_500_000, eta: 1119 }), /^27% · 14,6 GB\/53,2 GB · 34,5 MB\/s · 19 min/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.51.0'), /Novidades da V51/);
   assert.match(releaseNotes('2.51.0'), /Números de download batendo com a loja/);
@@ -2541,4 +2541,133 @@ test('V53: quick menu Sound puts Volume and Mute on top', async () => {
   assert.deepEqual([...at].sort((a, b) => a - b), at);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.53.0'), /Volume e Silenciar no topo do Som/);
+});
+
+test('V54: Downloads screen like Epic, top-bar button while downloading', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Epic written bytes + write speed ride along only when reported.
+  const { EpicDownloads } = require('../main/epicdownloads.js');
+  const now = Date.now();
+  const epic = new EpicDownloads({
+    library: { games: [{ id: 'epic-PUBG', name: 'PUBG: BATTLEGROUNDS', installed: false }] },
+    system: { available: () => false, request: async () => [] },
+    monitor: { procNames: new Map([['epicgameslauncher', [1]]]) },
+    send: () => {},
+    state: () => ({}),
+  });
+  epic.log = 'log';
+  epic.products.set('ns:item:PUBG', { state: 'Installing', total: 51_100_000_000, install: true, preparedAt: now, attempt: '', since: now });
+  epic.writeSpeed = 15_900_000;
+  epic.ops.set('ns:item:PUBG', { done: 1_100_000_000, total: 51_100_000_000, written: 1_300_000_000, writeTotal: 57_200_000_000, state: 'Downloading', bucket: 'running', at: now });
+  const [item] = epic.items();
+  assert.equal(item.staged, 1_300_000_000);
+  assert.equal(item.stageTotal, 57_200_000_000);
+  assert.equal(item.writeSpeed, 15_900_000);
+  // No written bytes reported: zeroes, so the screen hides the line.
+  epic.ops.set('ns:item:PUBG', { done: 1_100_000_000, total: 51_100_000_000, state: 'Downloading', bucket: 'running', at: now });
+  assert.equal(epic.items()[0].stageTotal, 0);
+  // Both backends carry writeSpeed; Rust mirrors the written bytes.
+  for (const f of ['../main/steamdownloads.js', '../src-tauri/src/steamdownloads.rs', '../src-tauri/src/epicdownloads.rs']) {
+    assert.match(await read(f), /writeSpeed/, f);
+  }
+  assert.match(await read('../src-tauri/src/epicdownloads.rs'), /writtenBytes/);
+  // The screen: big card, round buttons, graph, queue, drives.
+  const view = await read('../renderer/js/views/downloads.js');
+  // The speed graph is Epic's wave: smooth filled curves following
+  // Baixar/Escrever, sampled even while the screen is closed so the
+  // wave is already there when it opens (Edley, 2026-12-20).
+  for (const needle of ['sampleHistory', 'bezierCurveTo', 'dl-card-bg', 'dl-card-cover']) {
+    assert.ok(view.includes(needle), needle);
+  }
+  for (const needle of ['dl-card', 'dl-round', 'dl-graph', 'dl-queue-title', 'paintStorage', "t('Downloaded')", "t('Written')", "t('Write')", 'Up Next']) {
+    assert.ok(view.includes(needle), needle);
+  }
+  // Top-bar button: only while downloading, gone when it finishes,
+  // opens the Downloads screen on that game, in both interface modes.
+  const home = await read('../renderer/js/views/home.js');
+  assert.match(home, /updateDownloadsBtn\(\)/);
+  assert.match(home, /\['downloading', 'installing', 'starting', 'queued'\]/);
+  assert.match(home, /btn\.hidden = !shown/);
+  assert.match(home, /router\.open\('downloads'/);
+  assert.match(await read('../renderer/css/xbox.css'), /tb-downloads/);
+  // PUBG on the TV (2026-12-20): the counter saw 5.5 GB at 15.6 MB/s,
+  // Steam's log rate was 29.3 MB/s and Steam itself showed 9.1 GiB of
+  // 47.6 GiB downloaded. The count must settle near Steam's own
+  // (~9.8 GB decimal), latch there, and never jump back.
+  const Module = require('node:module');
+  const load = Module._load;
+  Module._load = function (name, ...rest) {
+    if (name === 'electron') return { shell: { openExternal: async () => {} } };
+    return load.call(this, name, ...rest);
+  };
+  let SteamDownloads;
+  try {
+    ({ SteamDownloads } = require('../main/steamdownloads.js'));
+  } finally {
+    Module._load = load;
+  }
+  const t0 = Date.now();
+  const steam = new SteamDownloads({
+    library: { games: [] },
+    system: { available: () => true, request: async () => [] },
+    monitor: { procNames: new Map([['steam', [1]]]) },
+    settings: { data: {} },
+    send: () => {},
+  });
+  steam.apps.set('578080', { appid: '578080', name: 'PUBG', flags: 2 | 256 | 1024, toDownload: 51_100_000_000, downloaded: 0, toStage: 0, staged: 0, result: 0, mtime: t0 });
+  steam.logs.set('578080', {
+    state: new Set(), update: new Set(['Running Update', 'Downloading']), steps: new Set(['Downloading']), at: t0,
+    started: { done: 0, total: 51_100_000_000, staged: 0, stageTotal: 0, at: t0 - 350_000 },
+  });
+  steam.live.set('578080', { done: 0, staged: 0, other: 0, write: 0, pid: 1, t: t0 - 350_000 });
+  steam.rate = { bps: 29_300_000, at: t0 };
+  steam.io = { t: t0, pid: 1, other: 5_500_000_000, write: 0, read: 0 };
+  steam.ioSpeed = 15_600_000;
+  steam.ioWriteSpeed = 1_600_000;
+  let [pubg] = steam.items();
+  assert.equal(pubg.done, 5_500_000_000); // still proving itself
+  steam.rateMode.get('578080').pendingSince -= 6000;
+  [pubg] = steam.items();
+  assert.ok(pubg.done > 9_500_000_000 && pubg.done < 11_000_000_000, `done ${pubg.done}`);
+  const settled = pubg.done;
+  // Counter speed wobbles back above the old flip line: no jump back.
+  steam.ioSpeed = 20_000_000;
+  steam.io.other += 15_600_000;
+  [pubg] = steam.items();
+  assert.ok(pubg.done >= settled, `done ${pubg.done} < ${settled}`);
+  // And a slow second never walks the number backwards.
+  steam.ioSpeed = 1_100_000;
+  [pubg] = steam.items();
+  assert.ok(pubg.done >= settled);
+  assert.equal(pubg.writeSpeed, 1_600_000);
+  // Later photos of the same PUBG download: Steam 13,6/47,6 GB
+  // (GiB), launcher counter at 10,4 GB decimal and 8,3 MB/s against
+  // Steam's 15 MB/s. The manifest's exact count re-anchors and
+  // recalibrates the scale, so the shown count is Steam's own.
+  const app = steam.apps.get('578080');
+  app.downloaded = Math.round(9.1 * 1024 ** 3);
+  [pubg] = steam.items();
+  app.downloaded = Math.round(13.6 * 1024 ** 3);
+  steam.io.other = 10_400_000_000;
+  steam.ioSpeed = 8_300_000;
+  steam.rate = { bps: 15_000_000, at: Date.now() };
+  [pubg] = steam.items();
+  assert.equal(pubg.done, Math.round(13.6 * 1024 ** 3));
+  assert.equal(Math.floor((pubg.done / pubg.total) * 100), 28);
+  // Units match each store side by side: Steam's 47,6 GB total is the
+  // same bytes Epic-style decimal calls 51,1 GB.
+  const dlUi = await read('../renderer/js/ui/downloads.js');
+  assert.match(dlUi, /source === 'steam' \|\| source === 'binary'/);
+  assert.match(dlUi, /1024 \*\* 3/);
+  assert.equal((51_100_000_000 / 1024 ** 3).toFixed(1), '47.6');
+  assert.equal((53_200_000_000 / 1e9).toFixed(1), '53.2');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.54.0'), /Novidades da V54/);
+  assert.match(releaseNotes('2.54.0'), /Tela de downloads igual à da Epic/);
+  assert.match(releaseNotes('2.54.0'), /Botão de downloads lá em cima/);
+  assert.match(releaseNotes('2.54.0'), /Número do download para de pular/);
+  assert.doesNotMatch(releaseNotes('2.54.0'), /Downloads Screen|Downloads Button|Download Numbers/);
 });

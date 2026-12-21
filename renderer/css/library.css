@@ -393,12 +393,13 @@ html.font-sst .lib-count {
 }
 
 /* ------------------------------------------------------------------ */
-/* Downloads (PS5 Downloads/Uploads layout)                            */
+/* Downloads, Epic Games Launcher's screen and colours (Edley's photo */
+/* 2026-12-20): the game's art washed across the big card, Epic's     */
+/* yellow progress bar, the blue Download / magenta Write filled      */
+/* speed graph, and the storage bars green then yellow under it.     */
 /* ------------------------------------------------------------------ */
 .dl-view {
-  background:
-    radial-gradient(60% 70% at 20% 0%, rgba(120, 110, 100, 0.22), transparent 60%),
-    linear-gradient(180deg, rgba(34, 33, 36, 0.96), rgba(22, 23, 27, 0.98));
+  background: #121212;
 }
 
 .dl-title {
@@ -406,18 +407,22 @@ html.font-sst .lib-count {
   top: 7.2rem;
   left: 9.6rem;
   font-size: 4.4rem;
-  font-weight: 300;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   animation: fadeIn 0.5s var(--ease) backwards;
 }
 
+/* No wide sidebar: Epic's screen is content across the whole width,
+   so Downloads/Erros are compact tabs under the title (Edley,
+   2026-12-20). */
 .dl-nav {
   position: absolute;
-  top: 17.8rem;
-  left: 16.6rem;
-  width: 39.8rem;
+  top: 14.6rem;
+  left: 9.6rem;
   display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
+  flex-direction: row;
+  align-items: center;
+  gap: 1.2rem;
   animation: fadeIn 0.5s var(--ease) 0.05s backwards;
 }
 
@@ -425,21 +430,22 @@ html.font-sst .lib-count {
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 10.4rem;
-  padding: 0 3rem;
-  border-radius: 0.4rem;
-  font-size: 3rem;
-  font-weight: 300;
-  color: var(--text-2);
+  gap: 1.6rem;
+  height: 6.4rem;
+  padding: 0 2.8rem;
+  border-radius: 0.8rem;
+  font-size: 2.9rem;
+  font-weight: 500;
+  color: #b8b8c0;
   text-align: left;
   transition: color 0.2s, background 0.2s;
-  --fx-r: 0.4rem;
+  --fx-r: 0.8rem;
   --fx-gap: 0.2rem;
 }
 
 .dl-nav-item.active {
   color: #fff;
+  background: #202024;
 }
 
 .dl-nav-item.focused {
@@ -448,22 +454,24 @@ html.font-sst .lib-count {
 
 .dl-count {
   font-style: normal;
-  font-size: 2.6rem;
+  font-size: 2.5rem;
+  color: #8a8a94;
 }
 
 .dl-nav-sep {
   display: block;
-  height: 1px;
-  margin: 1.4rem 3rem;
-  background: rgba(255, 255, 255, 0.18);
+  width: 1px;
+  height: 3.6rem;
+  margin: 0 0.6rem;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .dl-list-wrap {
   position: absolute;
-  top: 17.8rem;
-  left: 65.6rem;
-  right: 18rem;
-  bottom: 12rem;
+  top: 23.4rem;
+  left: 9.6rem;
+  right: 9.6rem;
+  bottom: 11rem;
   overflow: hidden auto;
   padding: 0 1rem 2rem;
 }
@@ -472,45 +480,338 @@ html.font-sst .lib-count {
   display: none;
 }
 
-.dl-group {
-  font-size: 2.4rem;
-  color: var(--text-2);
-  padding: 1.6rem 0 1.2rem;
+/* The big card: game art across the whole card, cover flush left. */
+.dl-card-wrap {
+  position: relative;
+  animation: fadeUp 0.45s var(--ease-out) backwards;
 }
 
-.dl-group:not(:first-child) {
-  margin-top: 2.6rem;
+.dl-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: 22.5rem;
+  padding: 0;
+  border-radius: 1.2rem;
+  overflow: hidden;
+  background: #202024;
+  text-align: left;
+  --fx-r: 1.2rem;
+  --fx-gap: 0.3rem;
+}
+
+.dl-card-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.dl-card-bg .tile-art {
+  position: absolute;
+  inset: -8%;
+  filter: blur(1.8rem) saturate(1.45) brightness(0.92);
+  transform: scale(1.12);
+}
+
+.dl-card-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, rgba(0, 0, 0, 0.38), transparent 48%),
+    linear-gradient(90deg, rgba(10, 10, 12, 0.1), rgba(10, 10, 12, 0.42) 52%, rgba(10, 10, 12, 0.68));
+}
+
+.dl-card-cover {
+  position: relative;
+  flex: none;
+  width: 36rem;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  display: grid;
+  place-items: center;
+  font-size: 6rem;
+  color: #8a8a94;
+}
+
+.dl-card-cover .tile-art {
+  position: absolute;
+  inset: 0;
+}
+
+.dl-card-info {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.6rem;
+  padding: 2.8rem 22rem 2.8rem 4rem;
+}
+
+.dl-card-name {
+  font-size: 4rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0.2rem 1.2rem rgba(0, 0, 0, 0.6);
+}
+
+.dl-card-state {
+  font-size: 2.7rem;
+  color: #f2f2f5;
+  text-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.6);
+}
+
+.dl-card-figs {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 1rem 3.4rem;
+  margin-right: -20rem;
+  padding-top: 1.8rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  font-size: 2.45rem;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.dl-fig {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.2rem;
+}
+
+.dl-fig em {
+  font-style: normal;
+}
+
+.dl-fig-ic {
+  display: inline-grid;
+  place-items: center;
+}
+
+.dl-fig-ic svg {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.dl-card-btns {
+  position: absolute;
+  top: 8.4rem;
+  right: 3.4rem;
+  display: flex;
+  gap: 1.6rem;
+}
+
+/* Epic's square pause / cancel buttons. */
+.dl-round {
+  width: 7.6rem;
+  height: 7.6rem;
+  border-radius: 0.9rem;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 20, 24, 0.55);
+  color: #fff;
+  font-size: 3rem;
+  transition: background 0.2s;
+  --fx-r: 0.9rem;
+  --fx-gap: 0.3rem;
+}
+
+.dl-round.focused {
+  background: rgba(70, 70, 80, 0.85);
+}
+
+.dl-round svg {
+  width: 3rem;
+  height: 3rem;
+}
+
+/* Progress bars: Epic yellow on a pale track. */
+.dl-bar {
+  height: 0.9rem;
+  border-radius: 0.45rem;
+  background: rgba(255, 255, 255, 0.32);
+  overflow: hidden;
+}
+
+.dl-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: #f5e900;
+  transition: width 0.9s linear;
+}
+
+.dl-row.waiting .dl-bar i,
+.dl-card.waiting .dl-bar i {
+  background: #8a8a94;
+}
+
+/* Keep Epic yellow under the PS5 glow pulse (base.css paints it grey). */
+.dl-bar.pulse > i {
+  background: #f5e900;
+}
+
+.dl-row.waiting .dl-bar.pulse > i,
+.dl-card.waiting .dl-bar.pulse > i {
+  background: #8a8a94;
+}
+
+/* Speed graph card: blue Download band over magenta Write band. */
+.dl-graph-card {
+  margin-top: 2.4rem;
+  padding: 2.4rem 3.4rem 2.6rem;
+  border-radius: 1.2rem;
+  background: #26282e;
+  animation: fadeUp 0.45s var(--ease-out) 0.05s backwards;
+}
+
+.dl-graph-title {
+  font-size: 3rem;
+  font-weight: 600;
+  margin-bottom: 1.6rem;
+}
+
+.dl-graph-body {
+  display: flex;
+  align-items: stretch;
+  gap: 3rem;
+}
+
+.dl-graph-labels {
+  flex: none;
+  width: 24rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  font-size: 2.6rem;
+}
+
+.dl-leg {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.dl-leg b {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.1rem;
+  font-weight: 600;
+  color: #fff;
+}
+
+.dl-leg-down b .dl-fig-ic { color: #2ea6ff; }
+.dl-leg-write b .dl-fig-ic { color: #ff3fc0; }
+
+.dl-leg em {
+  font-style: normal;
+  color: #d6d6de;
+}
+
+.dl-graph {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  height: 16.5rem;
+}
+
+/* Storage under the graph, Epic's green then yellow bars. */
+.dl-storage-card {
+  margin-top: 2.4rem;
+  padding: 2.4rem 3.4rem 2.8rem;
+  border-radius: 1.2rem;
+  background: #26282e;
+  animation: fadeUp 0.45s var(--ease-out) 0.1s backwards;
+}
+
+.dl-storage-title {
+  font-size: 3rem;
+  font-weight: 600;
+  margin-bottom: 2rem;
+}
+
+.dl-drive {
+  margin-bottom: 2.2rem;
+}
+
+.dl-drive:last-child {
+  margin-bottom: 0;
+}
+
+.dl-drive-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+  font-size: 2.7rem;
+  color: #fff;
+  margin-bottom: 1.2rem;
+}
+
+.dl-drive-top em {
+  font-style: normal;
+  color: #d6d6de;
+  white-space: nowrap;
+}
+
+.dl-drive-bar {
+  height: 1rem;
+  border-radius: 0.5rem;
+  background: #3a3d45;
+  overflow: hidden;
+}
+
+.dl-drive-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #9be815;
+}
+
+.dl-drive-1 .dl-drive-bar i { background: #f5c400; }
+.dl-drive-2 .dl-drive-bar i { background: #2ea6ff; }
+
+.dl-queue-title {
+  font-size: 2.9rem;
+  font-weight: 600;
+  margin: 4.2rem 0 1.8rem;
 }
 
 .dl-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 2.2rem;
+  gap: 2.6rem;
   width: 100%;
-  padding: 1.4rem;
-  border-radius: 0.6rem;
+  padding: 2rem 3rem;
+  margin-bottom: 1.6rem;
+  border-radius: 1.2rem;
+  background: #26282e;
   text-align: left;
   animation: fadeUp 0.45s var(--ease-out) backwards;
   transition: background 0.2s;
-  --fx-r: 0.6rem;
+  --fx-r: 1.2rem;
   --fx-gap: 0.3rem;
 }
 
-/* .dl-row.focused: only the ring, no fill (PS5). */
-
 .dl-cover {
   flex: none;
-  width: 12.8rem;
-  height: 12.8rem;
-  border-radius: 0.4rem;
+  width: 16rem;
+  height: 9rem;
+  border-radius: 0.6rem;
   overflow: hidden;
   position: relative;
   background: rgba(255, 255, 255, 0.06);
   display: grid;
   place-items: center;
-  font-size: 5rem;
-  color: var(--text-3);
+  font-size: 4rem;
+  color: #8a8a94;
 }
 
 .dl-cover .tile-art {
@@ -523,64 +824,57 @@ html.font-sst .lib-count {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.7rem;
 }
 
 .dl-name {
-  font-size: 3.2rem;
+  font-size: 3rem;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-bottom: 0.4rem;
 }
 
 .dl-line {
   display: flex;
   justify-content: space-between;
   gap: 2rem;
-  font-size: 2.3rem;
-  color: var(--text-2);
+  font-size: 2.4rem;
+  color: #b8b8c0;
 }
 
 .dl-line span:last-child {
   white-space: nowrap;
 }
 
-/* (Both its texts empty: a class from views/downloads.js. As :has(span:empty
-   + span:empty) every span added anywhere in the page was checked against it.) */
-.dl-line2.empty {
-  display: none;
-}
-
 .dl-row.error .dl-state {
   color: #ff9a9a;
 }
 
-.dl-bar {
-  margin-top: 1rem;
-  height: 0.5rem;
-  border-radius: 0.25rem;
-  background: rgb(var(--accent) / 0.16);
-  overflow: hidden;
-}
-
-.dl-bar i {
-  display: block;
-  height: 100%;
-  width: 0;
-  border-radius: inherit;
-  background: rgb(var(--fill));
-  transition: width 0.9s linear;
-}
-
-.dl-row.waiting .dl-bar i {
-  background: rgb(var(--fill) / 0.6);
+.dl-row .dl-bar {
+  margin-top: 0.8rem;
 }
 
 .dl-empty {
-  padding-top: 2rem;
-  font-size: 2.6rem;
-  color: var(--text-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.4rem;
+  padding: 14rem 6rem 0;
+  text-align: center;
+  font-size: 2.8rem;
+  color: #8a8a94;
+}
+
+.dl-empty-ic {
+  width: 11rem;
+  height: 11rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #26282e;
+  color: #b8b8c0;
+  font-size: 5rem;
 }
 
 .dl-hints {

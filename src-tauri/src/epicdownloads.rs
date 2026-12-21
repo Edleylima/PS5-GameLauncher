@@ -62,6 +62,7 @@ struct Io {
     t: i64,
     pid: u64,
     other: f64,
+    write: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +80,10 @@ struct Live {
 struct Op {
     done: f64,
     total: f64,
+    /// Written bytes, only when the service reports them (Epic's screen
+    /// shows Gravado next to Baixado); 0 hides the line.
+    written: f64,
+    write_total: f64,
     at: i64,
 }
 
@@ -95,6 +100,8 @@ struct State {
     io_virtual: Option<(f64, f64, f64)>,
     samples: Vec<Io>,
     speed: f64,
+    /// Epic's own disk-write rate, for the Downloads screen's Escrever line.
+    write_speed: f64,
     /// app key -> exact progress from the Install API, and its samples for speed.
     ops: HashMap<String, Op>,
     op_samples: HashMap<String, Vec<(i64, f64)>>,
@@ -146,6 +153,7 @@ pub fn start(app: &AppHandle) {
                 let mut s = STATE.lock().unwrap();
                 s.samples.clear();
                 s.speed = 0.0;
+                s.write_speed = 0.0;
             }
             if running || has_active {
                 announce(&app);
@@ -406,7 +414,9 @@ async fn sample_operations() {
                 seen.push(key.clone());
                 let done = crate::util::num(&stats["downloadedBytes"]);
                 let total = crate::util::num(&stats["downloadSize"]);
-                s.ops.insert(key.clone(), Op { done, total, at: now });
+                let written = ["writtenBytes", "bytesWritten", "written"].iter().map(|k| crate::util::num(&stats[*k])).find(|v| *v > 0.0).unwrap_or(0.0);
+                let write_total = ["installSize", "writtenSize", "writeSize"].iter().map(|k| crate::util::num(&stats[*k])).find(|v| *v > 0.0).unwrap_or(0.0);
+                s.ops.insert(key.clone(), Op { done, total, written, write_total, at: now });
                 let samples = s.op_samples.entry(key).or_default();
                 samples.retain(|x| now - x.0 <= 30000);
                 if samples.last().is_none_or(|x| x.1 != done) {
@@ -479,13 +489,14 @@ async fn sample_io(app: &AppHandle) {
     // barely moved on the TV while Epic wrote 15.9 MB/s to disk, so the
     // estimate follows whichever counter grows more.
     let v = s.io_virtual.unwrap();
-    let now = Io { t: now_ms(), pid: 1, other: v.0.max(v.1) };
+    let now = Io { t: now_ms(), pid: 1, other: v.0.max(v.1), write: v.1 };
     s.samples.retain(|x| now.t - x.t <= 30000);
     s.samples.push(now);
     let recent: Vec<Io> = s.samples.iter().copied().filter(|x| now.t - x.t <= 4000).collect();
     if let Some(first) = recent.first() {
         if now.t - first.t >= 900 {
             s.speed = ((now.other - first.other) / ((now.t - first.t) as f64 / 1000.0)).max(0.0);
+            s.write_speed = ((now.write - first.write) / ((now.t - first.t) as f64 / 1000.0)).max(0.0);
         }
     }
     s.io = Some(now);
@@ -603,9 +614,10 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
             "install": install,
             "total": total,
             "done": done,
-            "stageTotal": 0,
-            "staged": 0,
+            "stageTotal": op.map(|op| op.write_total).unwrap_or(0.0),
+            "staged": op.map(|op| op.written.min(if op.write_total > 0.0 { op.write_total } else { op.written })).unwrap_or(0.0),
             "speed": crate::util::js_round(bps),
+            "writeSpeed": if matches!(status, "downloading" | "installing") { crate::util::js_round(s.write_speed) } else { 0 },
             "eta": if bps > 0.0 && total > done { json!(crate::util::js_round((total - done) / bps)) } else { Value::Null },
             "error": "",
             "scheduled": 0,

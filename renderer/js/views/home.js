@@ -11,7 +11,7 @@ import { heroBg } from '../ui/herobg.js';
 import { setThemeFxGame } from '../ui/themefx.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
-import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
+import { tileDownload, updateTileDownloads, progressOf } from '../ui/downloads.js';
 import { launchGame, gameOptions, isRunning } from '../ui/gameactions.js';
 import { optionsMenu } from '../ui/dialogs.js';
 import { askExit } from '../power.js';
@@ -105,7 +105,7 @@ export class HomeView {
     this.mediaTick = null;
     on('sleep', () => this.syncMediaWatch());
     on('running', () => this.refresh());
-    on('downloads', () => updateTileDownloads(this.carousel));
+    on('downloads', () => { updateTileDownloads(this.carousel); this.updateDownloadsBtn(); });
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore', 'interfaceMode'].includes(k)) { this.refresh(true); this.layout(true); this.updateTitle(false); }
       else if (k === 'exploreBackground' || k === 'themeQuality' || k === 'customBackground') this.updateHero();
@@ -178,8 +178,8 @@ export class HomeView {
     if (!this.tbRight) return;
     const before = state.settings.clockPosition === 'before';
     const order = before
-      ? [this.clockEl, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn, this.batteryEl]
-      : [this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl];
+      ? [this.clockEl, this.downloadsBtn, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn, this.batteryEl]
+      : [this.downloadsBtn, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn, this.batteryEl, this.clockEl];
     for (const el of order) this.tbRight.append(el);
   }
 
@@ -191,6 +191,15 @@ export class HomeView {
       h('button', { class: 'tb-tab fx', dataset: { tab: id }, 'aria-label': name }, h('span', { class: 'tb-tab-name', text: name }), h('span', { class: 'tb-tab-name sel', text: name, 'aria-hidden': 'true' }));
     this.tabs = HOME_TABS.map((id) => tab(id, t({ game: 'Games', apps: 'Apps', media: 'Media' }[id])));
     const fn = (cls, ic, title) => h('button', { class: `tb-icon fx ${cls}`, html: icon(ic), title: t(title) });
+    // Downloads, console-style: only while a Steam/Epic download is under
+    // way (updateDownloadsBtn), with its percent; opens the Downloads
+    // screen. Hidden the rest of the time, out of the pad's way too.
+    this.downloadsBtn = h('button', {
+      class: 'tb-icon tb-downloads fx',
+      title: t('Downloads'),
+      hidden: true,
+      html: `<span class="tb-dl-ring">${icon('download')}</span><span class="tb-dl-pct"></span>`,
+    });
     this.searchBtn = fn('', 'tbSearch', 'Search');
     this.socialBtn = fn('', 'messages', 'Friends and Messages');
     this.settingsBtn = fn('', 'tbSettings', 'Settings');
@@ -202,15 +211,17 @@ export class HomeView {
     this.batteryEl = h('div', { class: 'tb-battery', hidden: true });
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
     this.topItems = [...this.tabs, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn];
+    this.downloadsShown = false;
     this.topNav = new FocusList(this.topItems);
     this.topNav.blur();
-    this.topItems.forEach((el, i) => {
-      el.addEventListener('mouseenter', () => mouseActive() && this.focusZone('top', i, true));
+    for (const el of [...this.topItems, this.downloadsBtn]) {
+      el.addEventListener('mouseenter', () => mouseActive() && this.focusZone('top', this.topItems.indexOf(el), true));
       el.addEventListener('click', () => {
+        const i = this.topItems.indexOf(el);
         this.focusZone('top', i, true);
         this.activateTop(i);
       });
-    });
+    }
 
     this.tbRight = h('div', { class: 'tb-right' });
     this.applyClockPosition();
@@ -755,11 +766,39 @@ export class HomeView {
     }, 170);
   }
 
+  /** The top-bar Downloads button: there only while something downloads. */
+  updateDownloadsBtn() {
+    const btn = this.downloadsBtn;
+    if (!btn) return;
+    const items = (state.downloads.items || []).filter((d) => ['downloading', 'installing', 'starting', 'queued'].includes(d.status));
+    const d = items.find((x) => x.status === 'downloading' || x.status === 'installing') || items[0];
+    const shown = !!d;
+    if (shown) {
+      this.downloadsAppid = d.appid;
+      const pct = d.total > 0 ? Math.floor(progressOf(d) * 100) : null;
+      btn.querySelector('.tb-dl-pct').textContent = pct === null ? '' : `${pct}%`;
+      btn.style.setProperty('--dl-p', String(pct === null ? 0 : pct));
+      btn.classList.toggle('pulse', d.status === 'downloading' || d.status === 'installing');
+    }
+    if (shown === this.downloadsShown) return;
+    this.downloadsShown = shown;
+    btn.hidden = !shown;
+    // In and out of the pad's top row with it, keeping focus where it was.
+    const focusedEl = this.topItems[this.topNav.index];
+    this.topItems = shown
+      ? [...this.tabs, btn, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn]
+      : [...this.tabs, this.searchBtn, this.socialBtn, this.settingsBtn, this.profileBtn];
+    const idx = Math.max(0, this.topItems.indexOf(focusedEl));
+    this.topNav.setItems(this.topItems, idx);
+    if (this.zone !== 'top') this.topNav.blur();
+  }
+
   activateTop(i) {
     const el = this.topItems[i];
     if (el.dataset.tab) return this.switchTab(el.dataset.tab);
     sfx.select();
-    if (el === this.searchBtn) this.router.openSearch();
+    if (el === this.downloadsBtn) this.router.open('downloads', this.downloadsAppid ? { appid: this.downloadsAppid } : {});
+    else if (el === this.searchBtn) this.router.openSearch();
     else if (el === this.socialBtn)
       openSocial({ openSettings: (section) => this.router.open('settings', { category: 'users', section }) });
     else if (el === this.settingsBtn) this.router.open('settings');
@@ -1118,6 +1157,7 @@ export class HomeView {
       this.fromLibTimer = setTimeout(() => this.el.classList.remove('from-library', 'anim-back-in'), 500);
     }
     this.active = true;
+    this.updateDownloadsBtn(); // gone again once the download has finished
     this.sona.sync();
     this.syncTop();
     this.syncMediaWatch();

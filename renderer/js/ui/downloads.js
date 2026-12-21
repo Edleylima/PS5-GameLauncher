@@ -34,8 +34,8 @@ export function fmtLeft(sec) {
  */
 export function fmtSpeed(bytesPerSecond) {
   if (!(bytesPerSecond > 0) || !Number.isFinite(bytesPerSecond)) return '';
-  if (bytesPerSecond >= 1_000_000_000) return `${(bytesPerSecond / 1_000_000_000).toFixed(2)} GB/s`;
-  if (bytesPerSecond >= 1_000_000) return `${(bytesPerSecond / 1_000_000).toFixed(1)} MB/s`;
+  if (bytesPerSecond >= 1_000_000_000) return `${(bytesPerSecond / 1_000_000_000).toFixed(2).replace('.', ',')} GB/s`;
+  if (bytesPerSecond >= 1_000_000) return `${(bytesPerSecond / 1_000_000).toFixed(1).replace('.', ',')} MB/s`;
   if (bytesPerSecond >= 1000) return `${Math.round(bytesPerSecond / 1000)} KB/s`;
   return `${Math.round(bytesPerSecond)} B/s`;
 }
@@ -81,14 +81,20 @@ export function progressOf(d) {
 }
 
 /**
- * A download's size in the stores' own units (decimal GB, one decimal:
- * Epic showed 14,6/53,2 GB for the same bytes binary formatting called
- * 14/50 GB).
+ * A download's size in the store's own units, so it matches side by
+ * side: Epic counts decimal GB (14,6/53,2 GB), Steam counts binary
+ * GiB but labels it GB (the same PUBG total Steam calls 47,6 GB is
+ * 51,1 GB decimal). `source` is the download's source; 'binary'
+ * forces Steam's units (the storage bars, which Epic also shows in
+ * GiB: a 500 GB drive reads 465,76 GB there).
  */
-export function fmtDownloadBytes(n) {
+export function fmtDownloadBytes(n, source) {
+  const binary = source === 'steam' || source === 'binary';
+  const gb = binary ? 1024 ** 3 : 1_000_000_000;
+  const mb = binary ? 1024 ** 2 : 1_000_000;
   if (!(n > 0)) return '0 MB';
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)} GB`;
-  if (n >= 1_000_000) return `${Math.round(n / 1_000_000)} MB`;
+  if (n >= gb) return `${(n / gb).toFixed(1).replace('.', ',')} GB`;
+  if (n >= mb) return `${Math.round(n / mb)} MB`;
   if (n >= 1000) return `${Math.round(n / 1000)} KB`;
   return `${Math.round(n)} B`;
 }
@@ -97,7 +103,7 @@ export function fmtDownloadBytes(n) {
 export function sizeLine(d) {
   if (!d || !d.total) return '';
   const left = d.status === 'downloading' ? fmtLeft(d.eta) : '';
-  return `${fmtDownloadBytes(d.done)}/${fmtDownloadBytes(d.total)}${left ? ` (${left})` : ''}`;
+  return `${fmtDownloadBytes(d.done, d.source)}/${fmtDownloadBytes(d.total, d.source)}${left ? ` (${left})` : ''}`;
 }
 
 /**
@@ -108,7 +114,7 @@ export function sizeLine(d) {
 export function infoLine(d) {
   if (!d) return '';
   const parts = [];
-  if (d.total > 0) parts.push(`${Math.floor(progressOf(d) * 100)}%`, `${fmtDownloadBytes(d.done)}/${fmtDownloadBytes(d.total)}`);
+  if (d.total > 0) parts.push(`${Math.floor(progressOf(d) * 100)}%`, `${fmtDownloadBytes(d.done, d.source)}/${fmtDownloadBytes(d.total, d.source)}`);
   if (d.status === 'downloading') {
     const speed = fmtSpeed(d.speed);
     if (speed) parts.push(speed);

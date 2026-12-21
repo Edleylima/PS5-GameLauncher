@@ -1,17 +1,22 @@
-// Downloads: Steam updates and Epic downloads under way, queued and failed, laid out like the
-// PS5's Downloads/Uploads screen (sections on the left, one row per game with
-// its cover, sizes, time left and a progress bar on the right).
+// Downloads: Steam updates and Epic downloads under way, queued and failed,
+// laid out like the Epic Games Launcher's Downloads screen (the one Edley
+// asked for, 2026-12-20): a big card for the download under way with its
+// cover, percent, downloaded/written bytes and time left, pause and cancel
+// buttons on the right, the speed graph with Baixar/Escrever under it, the
+// drives' free space, and the queue below. Numbers are the stores' own
+// (main/steamdownloads.js, main/epicdownloads.js); a figure a store does
+// not report (Epic written bytes, say) is left out, never invented.
 
-import { h, escapeHtml, clamp } from '../util.js';
+import { h, clamp } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, api, artUrl, findGame } from '../state.js';
+import { state, on, api, findGame } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
 import { renderHints } from '../ui/glyphs.js';
 import { tileArt } from '../ui/tiles.js';
-import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing, controlDownload } from '../ui/downloads.js';
+import { ACTIVE, statusText, progressOf, fmtSpeed, fmtDownloadBytes, fmtLeft, startUpdate, pulsing, controlDownload } from '../ui/downloads.js';
 import { t } from '../i18n.js';
 
 const SECTIONS = [
@@ -20,6 +25,8 @@ const SECTIONS = [
 ];
 
 const listFor = (id) => (state.downloads.items || []).filter((d) => (id === 'errors' ? d.status === 'error' : ACTIVE.has(d.status)));
+const busyOf = (d) => ['downloading', 'installing', 'queued', 'starting'].includes(d.status);
+const epicLauncherOf = (d) => d.source === 'epic' && !d.legendary;
 
 export class DownloadsView {
   constructor(router) {
@@ -29,8 +36,19 @@ export class DownloadsView {
     this.section = 'downloads';
     this.zone = 'nav';
     this.rows = [];
+    this.entries = []; // focusable things in the list zone, in pad order
+    this.history = new Map(); // appid -> [{ t, down, write }] for the graph
+    this.drives = [];
     this.build();
-    on('downloads', () => this.active && this.update());
+    // Record the speed wave even while this screen is closed (the state
+    // events already arrive once a second while something downloads, so
+    // this is one array push), or opening Downloads mid-download would
+    // show an empty graph that only slowly grows a wave, unlike Epic's.
+    this.sampleHistory();
+    on('downloads', () => {
+      this.sampleHistory();
+      if (this.active) this.update();
+    });
     on('games', () => this.active && this.render(true));
   }
 
@@ -53,6 +71,7 @@ export class DownloadsView {
     );
     this.navNav = new FocusList(this.navEls);
     this.list = h('div', { class: 'dl-list' });
+    this.storageEl = h('div', { class: 'dl-storage-card' });
     this.hints = h('div', { class: 'dl-hints' });
     renderHints(this.hints, [
       ['confirm', 'Select'],
@@ -67,15 +86,20 @@ export class DownloadsView {
       h('div', { class: 'dl-list-wrap' }, this.list),
       this.hints
     );
-    // A divider between the sections, like the PS5's.
     this.navEls[0].after(h('i', { class: 'dl-nav-sep' }));
     this.listNav = new FocusList([]);
   }
 
   /* ---------------------------------------------------------------- */
 
+  /** The download the big card shows: the one under way, else the first. */
+  featuredOf(rows) {
+    return rows.find((d) => d.status === 'downloading' || d.status === 'installing') || rows[0] || null;
+  }
+
   render(keep = false) {
-    const prev = keep && this.rows[this.listNav.index] ? this.rows[this.listNav.index].appid : null;
+    const prevEntry = keep ? this.entries[this.listNav.index] : null;
+    const prevKey = prevEntry ? `${prevEntry.kind}:${prevEntry.d.appid}` : null;
     this.rows = listFor(this.section);
     this.sig = this.rows.map((d) => `${d.appid}:${d.status}:${d.gameId}`).join(',');
     this.navEls.forEach((el, i) => {
@@ -83,49 +107,25 @@ export class DownloadsView {
       const n = listFor(SECTIONS[i].id).length;
       el.querySelector('.dl-count').textContent = n ? String(n) : '';
     });
-    const els = [];
-    let lastGame = null;
+    this.entries = [];
     const frag = [];
-    for (const d of this.rows) {
-      // The game's name above its rows (one row per game for Steam).
-      if (d.name !== lastGame) frag.push(h('div', { class: 'dl-group', text: d.name }));
-      lastGame = d.name;
-      const g = d.gameId ? findGame(d.gameId) : null;
-      const cover = g ? h('div', { class: 'dl-cover' }, tileArt(g)) : h('div', { class: 'dl-cover empty', html: icon('download') });
-      const row = h(
-        'button',
-        {
-          class: 'dl-row fx',
-          onmouseenter: () => mouseActive() && this.setZone('list', els.indexOf(row)),
-          onclick: () => {
-            this.setZone('list', els.indexOf(row));
-            this.rowMenu(d, row);
-          },
-        },
-        cover,
-        h(
-          'div',
-          { class: 'dl-info' },
-          h('div', { class: 'dl-name', text: d.name }),
-          h('div', { class: 'dl-line' }, h('span', { class: 'dl-state' }), h('span', { class: 'dl-size' })),
-          h('div', { class: 'dl-line dl-line2 empty' }, h('span', { class: 'dl-sub' }), h('span', { class: 'dl-speed' })),
-          h('div', { class: 'dl-bar' }, h('i'))
-        )
-      );
-      row._appid = d.appid;
-      els.push(row);
-      frag.push(row);
+    const featured = this.section === 'downloads' ? this.featuredOf(this.rows) : null;
+    if (featured) frag.push(...this.featuredCard(featured), this.storageEl);
+    const rest = this.rows.filter((d) => d !== featured);
+    if (rest.length) {
+      frag.push(h('div', { class: 'dl-queue-title', text: t(this.section === 'errors' ? 'Errors' : 'Up Next') }));
+      for (const d of rest) frag.push(this.queueRow(d));
     }
-    if (!els.length) {
+    if (!this.rows.length) {
       frag.push(
-        h('div', {
-          class: 'dl-empty',
-          text: t(this.section === 'errors' ? 'No errors.' : 'Nothing is downloading. Steam updates and Epic Games downloads show here while they download.'),
-        })
+        h('div', { class: 'dl-empty' },
+          h('span', { class: 'dl-empty-ic', html: icon('download') }),
+          h('span', { text: t(this.section === 'errors' ? 'No errors.' : 'Nothing is downloading. Steam updates and Epic Games downloads show here while they download.') }))
       );
     }
     this.list.replaceChildren(...frag);
-    let idx = prev ? this.rows.findIndex((d) => d.appid === prev) : 0;
+    const els = this.entries.map((e) => e.el);
+    let idx = prevKey ? this.entries.findIndex((e) => `${e.kind}:${e.d.appid}` === prevKey) : 0;
     if (idx < 0) idx = clamp(this.listNav.index || 0, 0, Math.max(0, els.length - 1));
     this.listNav = new FocusList(els, { index: idx, onChange: (el) => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) });
     if (!els.length && this.zone === 'list') this.zone = 'nav';
@@ -133,29 +133,264 @@ export class DownloadsView {
     this.applyZone();
   }
 
-  /** Progress and sizes in place (they change every second while downloading). */
+  entry(el, kind, d, action = null) {
+    const e = { el, kind, d, action };
+    el.addEventListener('mouseenter', () => mouseActive() && this.setZone('list', this.entries.indexOf(e)));
+    el.addEventListener('click', () => {
+      this.setZone('list', this.entries.indexOf(e));
+      this.press(e);
+    });
+    this.entries.push(e);
+    return el;
+  }
+
+  coverOf(d, cls) {
+    const g = d.gameId ? findGame(d.gameId) : null;
+    return g ? h('div', { class: cls }, tileArt(g)) : h('div', { class: `${cls} empty`, html: icon('download') });
+  }
+
+  /** Epic's big card + the speed graph under it. */
+  featuredCard(d) {
+    const g = d.gameId ? findGame(d.gameId) : null;
+    const card = h(
+      'button',
+      { class: 'dl-card fx' },
+      // The game's own art washed across the whole card, like Epic's:
+      // the card takes the game's colours instead of flat grey.
+      g ? h('div', { class: 'dl-card-bg' }, tileArt(g, 'hero')) : null,
+      h('div', { class: 'dl-card-shade' }),
+      this.coverOf(d, 'dl-card-cover'),
+      h(
+        'div',
+        { class: 'dl-card-info' },
+        h('div', { class: 'dl-card-name', text: d.name }),
+        h('div', { class: 'dl-bar dl-card-bar' }, h('i')),
+        h('div', { class: 'dl-card-state' }),
+        h('div', { class: 'dl-card-figs' },
+          h('span', { class: 'dl-fig dl-fig-down' }, h('span', { class: 'dl-fig-ic', html: icon('download') }), h('em')),
+          h('span', { class: 'dl-fig dl-fig-written' }, h('span', { class: 'dl-fig-ic', html: icon('storage') }), h('em')))
+      )
+    );
+    this.entry(card, 'card', d);
+    // Pause/resume and cancel, round buttons on the card's right like
+    // Epic's. An Epic Games Launcher download can't be touched from
+    // outside, so its buttons open Epic instead (and say so in the menu).
+    const paused = d.status === 'paused';
+    const pauseBtn = h('button', {
+      class: 'dl-round fx',
+      'aria-label': t(paused ? 'Resume' : 'Pause'),
+      html: icon(paused ? 'play' : 'pause'),
+    });
+    const cancelBtn = h('button', {
+      class: 'dl-round fx',
+      'aria-label': t(d.install ? 'Cancel Download' : 'Cancel Update'),
+      html: icon('close'),
+    });
+    this.entry(pauseBtn, 'btn', d, paused ? 'resume' : 'pause');
+    this.entry(cancelBtn, 'btn', d, 'cancel');
+    const wrap = h('div', { class: 'dl-card-wrap' }, card, h('div', { class: 'dl-card-btns' }, pauseBtn, cancelBtn));
+    this.cardEl = card;
+    // The graph: Baixar and Escrever over the last minute, sampled from
+    // the same speeds the numbers show while this screen is open.
+    this.graph = h('canvas', { class: 'dl-graph', width: 1400, height: 360 });
+    const graphCard = h(
+      'div',
+      { class: 'dl-graph-card' },
+      h('div', { class: 'dl-graph-title', text: t('Download speed') }),
+      h('div', { class: 'dl-graph-body' },
+        h('div', { class: 'dl-graph-labels' },
+          h('span', { class: 'dl-leg dl-leg-down' },
+            h('b', {}, h('span', { class: 'dl-fig-ic', html: icon('download') }), t('Download')),
+            h('em', { class: 'dl-leg-down-v' })),
+          h('span', { class: 'dl-leg dl-leg-write' },
+            h('b', {}, h('span', { class: 'dl-fig-ic', html: icon('storage') }), t('Write')),
+            h('em', { class: 'dl-leg-write-v' }))),
+        this.graph)
+    );
+    return [wrap, graphCard];
+  }
+
+  queueRow(d) {
+    const row = h(
+      'button',
+      { class: 'dl-row fx' },
+      this.coverOf(d, 'dl-cover'),
+      h(
+        'div',
+        { class: 'dl-info' },
+        h('div', { class: 'dl-name', text: d.name }),
+        h('div', { class: 'dl-line' }, h('span', { class: 'dl-state' }), h('span', { class: 'dl-size' })),
+        h('div', { class: 'dl-bar' }, h('i'))
+      )
+    );
+    row._appid = d.appid;
+    return this.entry(row, 'row', d);
+  }
+
+  /** Progress, figures and the graph in place (they change every second). */
   paint() {
     const byId = new Map((state.downloads.items || []).map((d) => [d.appid, d]));
-    for (const row of this.listNav.els) {
-      const d = byId.get(row._appid);
+    const featured = this.section === 'downloads' ? this.featuredOf(this.rows) : null;
+    if (featured && this.cardEl) {
+      const d = byId.get(featured.appid) || featured;
+      const card = this.cardEl;
+      const left = d.status === 'downloading' ? fmtLeft(d.eta) : '';
+      const pct = d.total > 0 ? `${Math.floor(progressOf(d) * 100)}%` : '';
+      card.querySelector('.dl-card-state').textContent = [statusText(d), pct, left].filter(Boolean).join('  ');
+      const figDown = card.querySelector('.dl-fig-down');
+      figDown.querySelector('em').textContent = d.total > 0
+        ? `${t('Downloaded')}  ${fmtDownloadBytes(d.done, d.source)} / ${fmtDownloadBytes(d.total, d.source)}`
+        : '';
+      figDown.style.display = d.total > 0 ? '' : 'none';
+      // Written only when the store reports it (Steam always, Epic when
+      // its service says); otherwise the figure stays out entirely.
+      const figWritten = card.querySelector('.dl-fig-written');
+      figWritten.querySelector('em').textContent = d.stageTotal > 0
+        ? `${t('Written')}  ${fmtDownloadBytes(d.staged, d.source)} / ${fmtDownloadBytes(d.stageTotal, d.source)}`
+        : '';
+      figWritten.style.display = d.stageTotal > 0 ? '' : 'none';
+      card.querySelector('.dl-card-bar i').style.width = `${Math.max(busyOf(d) ? 1 : 0, progressOf(d) * 100)}%`;
+      card.querySelector('.dl-card-bar').classList.toggle('pulse', pulsing(d));
+      card.classList.toggle('waiting', !busyOf(d));
+      this.drawGraph(d);
+      const legend = this.list.querySelector('.dl-graph-labels');
+      if (legend) {
+        legend.querySelector('.dl-leg-down-v').textContent = fmtSpeed(d.speed) || '0 MB/s';
+        const write = legend.querySelector('.dl-leg-write');
+        write.style.visibility = d.writeSpeed > 0 ? '' : 'hidden';
+        legend.querySelector('.dl-leg-write-v').textContent = fmtSpeed(d.writeSpeed);
+      }
+    }
+    for (const e of this.entries) {
+      if (e.kind !== 'row') continue;
+      const d = byId.get(e.d.appid);
       if (!d) continue;
-      const active = d.status === 'downloading' || d.status === 'installing';
+      const row = e.el;
       row.querySelector('.dl-state').textContent = statusText(d);
-      // Progress %, downloaded/total and time left on one line; the
-      // speed has its own line under it.
       const pct = d.total > 0 && d.status !== 'error' ? `${Math.floor(progressOf(d) * 100)}%` : '';
-      row.querySelector('.dl-size').textContent = [pct, d.status === 'error' ? '' : sizeLine(d)].filter(Boolean).join(' · ');
-      const sub = d.status === 'downloading' && d.speed ? t('Download speed') : d.status === 'installing' && !d.install ? t('Installing the update') : '';
+      const size = d.total > 0 && d.status !== 'error' ? `${fmtDownloadBytes(d.done, d.source)} / ${fmtDownloadBytes(d.total, d.source)}` : '';
       const speed = d.status === 'downloading' ? fmtSpeed(d.speed) : '';
-      row.querySelector('.dl-sub').textContent = sub;
-      row.querySelector('.dl-speed').textContent = speed;
-      row.querySelector('.dl-line2').classList.toggle('empty', !sub && !speed);
+      row.querySelector('.dl-size').textContent = [size, pct, speed].filter(Boolean).join(' · ');
       row.querySelector('.dl-bar').style.visibility = d.status === 'error' ? 'hidden' : '';
-      row.querySelector('.dl-bar i').style.width = `${Math.max(active ? 1 : 0, progressOf(d) * 100)}%`;
+      row.querySelector('.dl-bar i').style.width = `${Math.max(busyOf(d) ? 1 : 0, progressOf(d) * 100)}%`;
       row.querySelector('.dl-bar').classList.toggle('pulse', pulsing(d));
-      row.classList.toggle('waiting', !active);
+      row.classList.toggle('waiting', !busyOf(d));
       row.classList.toggle('error', d.status === 'error');
     }
+  }
+
+  /** One speed sample for the wave, from the download under way. */
+  sampleHistory() {
+    const items = state.downloads.items || [];
+    const d = items.find((x) => x.status === 'downloading' || x.status === 'installing')
+      || items.find((x) => x.status === 'paused');
+    const now = Date.now();
+    // Forget downloads that ended a while ago; keep the rest pruned to
+    // the graph window so the map never grows.
+    for (const [appid, hist] of this.history) {
+      const kept = hist.filter((x) => now - x.t <= 95000);
+      if (kept.length) this.history.set(appid, kept);
+      else this.history.delete(appid);
+    }
+    if (!d) return;
+    const hist = this.history.get(d.appid) || [];
+    if (!hist.length || now - hist[hist.length - 1].t >= 900) {
+      hist.push({ t: now, down: d.speed || 0, write: d.writeSpeed || 0 });
+    }
+    this.history.set(d.appid, hist);
+  }
+
+  drawGraph(d) {
+    const cv = this.graph;
+    if (!cv || !cv.isConnected) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const { width: W, height: H } = cv;
+    ctx.clearRect(0, 0, W, H);
+    const hist = this.history.get(d.appid) || [];
+    if (hist.length < 2) return;
+    // Epic's wave (Edley's photo, 2026-12-20): two filled waves that
+    // rise and fall with the speed over the last minute and a half,
+    // blue Baixar over magenta Escrever, each on its own scale, the
+    // newest sample at the right edge. The edge is a smooth curve
+    // through the samples (straight segments read as a wedge, which
+    // is what he sent back), the fill fades from the bright edge down
+    // to nothing at the baseline, and the left end fades in.
+    const now = hist[hist.length - 1].t;
+    const span = Math.max(28000, Math.min(90000, now - hist[0].t));
+    const wave = (key, top, bottom, edge, stops) => {
+      const peak = Math.max(2_000_000, ...hist.map((x) => x[key]));
+      const scale = peak * 1.22; // headroom, so the wave never clips flat
+      const pts = hist.map((p) => ({
+        x: W - ((now - p.t) / span) * W,
+        y: bottom - Math.min(1, p[key] / scale) * (bottom - top),
+      })).filter((p) => p.x >= -40);
+      if (pts.length < 2) return;
+      // Smooth curve through the points (Catmull-Rom as beziers).
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[Math.max(0, i - 1)];
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          const p3 = pts[Math.min(pts.length - 1, i + 2)];
+          ctx.bezierCurveTo(
+            p1.x + (p2.x - p0.x) / 6, clamp(p1.y + (p2.y - p0.y) / 6, top, bottom),
+            p2.x - (p3.x - p1.x) / 6, clamp(p2.y - (p3.y - p1.y) / 6, top, bottom),
+            p2.x, p2.y
+          );
+        }
+      };
+      const grad = ctx.createLinearGradient(0, top, 0, bottom);
+      for (const [at, color] of stops) grad.addColorStop(at, color);
+      trace();
+      ctx.lineTo(pts[pts.length - 1].x, bottom);
+      ctx.lineTo(pts[0].x, bottom);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+      trace();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 3.5;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.shadowColor = edge;
+      ctx.shadowBlur = 10;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    };
+    wave('down', 8, H / 2 - 12, '#35b6ff', [
+      [0, 'rgba(0,150,255,0.95)'], [0.55, 'rgba(0,70,215,0.55)'], [1, 'rgba(0,40,170,0.05)'],
+    ]);
+    wave('write', H / 2 + 14, H - 6, '#ff4fd8', [
+      [0, 'rgba(255,0,190,0.9)'], [0.55, 'rgba(195,0,175,0.5)'], [1, 'rgba(130,0,150,0.04)'],
+    ]);
+    // Fade the left end in, like Epic's.
+    ctx.globalCompositeOperation = 'destination-in';
+    const fade = ctx.createLinearGradient(0, 0, W, 0);
+    fade.addColorStop(0, 'rgba(0,0,0,0)');
+    fade.addColorStop(0.09, 'rgba(0,0,0,1)');
+    fade.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  paintStorage() {
+    const drives = (this.drives || []).filter((d) => d.total > 0).slice(0, 3);
+    this.storageEl.style.display = drives.length ? '' : 'none';
+    this.storageEl.replaceChildren(
+      h('div', { class: 'dl-storage-title', text: t('Storage') }),
+      ...drives.map((d, i) => {
+        const usedPct = clamp(((d.total - d.free) / d.total) * 100, 0, 100);
+        return h('div', { class: `dl-drive dl-drive-${i}` },
+          h('div', { class: 'dl-drive-top' },
+            h('span', { text: `${d.label || ''} (${d.letter || ''})`.trim() }),
+            h('em', { text: t('{free} free of {total}', { free: fmtDownloadBytes(d.free, 'binary'), total: fmtDownloadBytes(d.total, 'binary') }) })),
+          h('div', { class: 'dl-drive-bar' }, h('i', { style: `width:${usedPct}%` })));
+      })
+    );
   }
 
   update() {
@@ -192,15 +427,42 @@ export class DownloadsView {
     else this.listNav.refocus();
   }
 
-  async rowMenu(d, anchor) {
+  /** The round buttons: pause/resume and cancel, Epic's own controls. */
+  async pressButton(e) {
+    const d = (state.downloads.items || []).find((x) => x.appid === e.d.appid) || e.d;
     const g = d.gameId ? findGame(d.gameId) : null;
-    // Who owns the download decides what the launcher can do with it:
-    // Steam (through its manifest), Legendary and the Microsoft Store
-    // are the launcher's to pause or cancel; an Epic Games Launcher
-    // download can't be touched from outside, so that one opens Epic.
-    const epicLauncher = d.source === 'epic' && !d.legendary;
+    if (e.action === 'resume') return g && startUpdate(g);
+    if (epicLauncherOf(d)) {
+      const ok = await confirmDialog({
+        title: t('Pause or cancel in Epic'),
+        message: 'Epic downloads can only be paused or cancelled in the Epic Games Launcher itself. Open it now?',
+        confirmLabel: 'Open Epic Games Launcher',
+        cancelLabel: 'Cancel',
+      });
+      if (ok) api.downloadsOpenEpic();
+      return;
+    }
+    if (e.action === 'pause') return controlDownload(d, 'pause');
+    // Cancelling an install deletes the partial download, so it always
+    // asks first; cancelling an update keeps the game and its bytes.
+    const ok = d.install
+      ? await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true })
+      : await confirmDialog({ title: t('Cancel the update of {name}?', { name: d.name }), message: 'The game stays installed. The update can be downloaded again later.', confirmLabel: 'Cancel Update', cancelLabel: 'Keep Downloading' });
+    if (ok) controlDownload(d, 'cancel');
+  }
+
+  press(e) {
+    if (!e) return;
+    if (e.kind === 'btn') this.pressButton(e);
+    else this.rowMenu(e.d, e.el);
+  }
+
+  async rowMenu(d0, anchor) {
+    const d = (state.downloads.items || []).find((x) => x.appid === d0.appid) || d0;
+    const g = d.gameId ? findGame(d.gameId) : null;
+    const epicLauncher = epicLauncherOf(d);
     const controllable = !epicLauncher;
-    const busy = ['downloading', 'installing', 'queued', 'starting'].includes(d.status);
+    const busy = busyOf(d);
     await optionsMenu({
       title: d.name,
       anchor,
@@ -211,30 +473,14 @@ export class DownloadsView {
           ? {
               label: d.install ? 'Cancel Download' : 'Cancel Update',
               icon: 'close',
-              run: async () => {
-                // Cancelling an install deletes the partial download, so
-                // it always asks first; cancelling an update keeps the
-                // game and what already downloaded.
-                const ok = d.install
-                  ? await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true })
-                  : await confirmDialog({ title: t('Cancel the update of {name}?', { name: d.name }), message: 'The game stays installed. The update can be downloaded again later.', confirmLabel: 'Cancel Update', cancelLabel: 'Keep Downloading' });
-                if (ok) controlDownload(d, 'cancel');
-              },
+              run: () => this.pressButton({ d, action: 'cancel' }),
             }
           : null,
         epicLauncher && busy
           ? {
               label: 'Pause or Cancel in Epic',
               icon: 'external',
-              run: async () => {
-                const ok = await confirmDialog({
-                  title: t('Pause or cancel in Epic'),
-                  message: 'Epic downloads can only be paused or cancelled in the Epic Games Launcher itself. Open it now?',
-                  confirmLabel: 'Open Epic Games Launcher',
-                  cancelLabel: 'Cancel',
-                });
-                if (ok) api.downloadsOpenEpic();
-              },
+              run: () => this.pressButton({ d, action: 'pause' }),
             }
           : null,
         g ? { label: 'Go to Game', icon: 'gamepad', run: () => this.router.open('hub', { id: g.id }) } : null,
@@ -251,19 +497,20 @@ export class DownloadsView {
 
   handle(action) {
     if (this.zone === 'nav') {
-      if (action === 'up' || action === 'down') {
-        if (this.navNav.move(action === 'up' ? -1 : 1)) {
+      // The sections are horizontal tabs under the title now.
+      if (action === 'left' || action === 'right') {
+        if (this.navNav.move(action === 'left' ? -1 : 1)) {
           sfx.move();
           this.setSection(SECTIONS[this.navNav.index].id);
         } else sfx.bump();
-      } else if (action === 'right' || action === 'confirm') {
+      } else if (action === 'down' || action === 'confirm') {
         if (this.listNav.els.length) this.setZone('list');
         else sfx.bump();
-      } else if (action === 'left') sfx.bump();
+      } else if (action === 'up') sfx.bump();
       else return false;
       return true;
     }
-    const d = this.rows[this.listNav.index];
+    const e = this.entries[this.listNav.index];
     switch (action) {
       case 'up':
       case 'down':
@@ -271,14 +518,27 @@ export class DownloadsView {
         else sfx.bump();
         return true;
       case 'left':
-        this.setZone('nav');
+        // From a round button, left goes back to its card; from anywhere
+        // else, to the sections.
+        if (e && e.kind === 'btn') {
+          const i = this.entries.findIndex((x) => x.kind === 'card');
+          if (i >= 0) this.listNav.set(i);
+          sfx.move();
+        } else this.setZone('nav');
         return true;
-      case 'right':
-        sfx.bump();
+      case 'right': {
+        const next = this.entries[this.listNav.index + 1];
+        if (e && e.kind === 'card' && next && next.kind === 'btn') {
+          this.listNav.move(1);
+          sfx.move();
+        } else sfx.bump();
         return true;
+      }
       case 'confirm':
+        this.press(e);
+        return true;
       case 'options':
-        if (d) this.rowMenu(d, this.listNav.current);
+        if (e) this.rowMenu(e.d, e.el);
         return true;
       case 'back':
         sfx.back();
@@ -291,16 +551,22 @@ export class DownloadsView {
   show(params = {}) {
     this.active = true;
     if (params.section) this.section = params.section;
-    // Opened for a download: start on the list, on that game.
     this.zone = listFor(this.section).length ? 'list' : 'nav';
     this.navNav.set(Math.max(0, SECTIONS.findIndex((s) => s.id === this.section)), { silent: true });
     this.listNav = new FocusList([]);
     this.render();
     if (params.appid) {
-      const i = this.rows.findIndex((r) => r.appid === String(params.appid));
+      const i = this.entries.findIndex((e) => e.kind !== 'btn' && e.d.appid === String(params.appid));
       if (i >= 0) this.listNav.set(i, { silent: true });
       this.applyZone();
     }
+    // Free space per drive, like Epic's storage block. Read once per
+    // visit; nothing polls while the screen is closed.
+    api.storageInfo?.().then((st) => {
+      if (!this.active) return;
+      this.drives = (st && st.drives) || [];
+      this.paintStorage();
+    }).catch(() => {});
   }
 
   hide() {
