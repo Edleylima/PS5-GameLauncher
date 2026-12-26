@@ -12,7 +12,8 @@ import { h } from '../util.js';
 import { mountOverlay } from './overlay.js';
 import { renderHints } from './glyphs.js';
 import { WebPointer } from './webpointer.js';
-import { BROWSER_HINTS, trackHistory, pageKey, pageReload } from './webcontrols.js';
+import { BROWSER_HINTS, trackHistory, pageKey, pageReload, holdBack } from './webcontrols.js';
+import { repeatWhile } from '../input.js';
 import { textDialog } from './dialogs.js';
 import { sfx } from '../sound.js';
 import { t } from '../i18n.js';
@@ -41,9 +42,23 @@ export function openBrowser(startUrl = 'https://www.google.com/') {
   sfx.open();
 
   let finished = false;
+  // Holding circle/B closes outright; a tap backs one page.
+  const backHold = holdBack({
+    back: () => {
+      sfx.back();
+      if (!history.back()) close();
+    },
+    close: () => {
+      sfx.back();
+      close();
+    },
+    alive: () => !finished,
+  });
+  repeatWhile('back', () => (finished ? 'gone' : true));
   const cleanup = () => {
     if (finished) return;
     finished = true;
+    backHold.dispose();
     pointer.destroy();
     web.remove(); // the page is destroyed, not hidden behind
     if (openCtl === ctl) openCtl = null;
@@ -80,14 +95,12 @@ export function openBrowser(startUrl = 'https://www.google.com/') {
 
   const ctl = mountOverlay(
     root,
-    (action) => {
+    (action, meta) => {
       if (action === 'up' || action === 'down') pointer.scroll(action === 'up' ? -1 : 1);
       else if (action === 'left' || action === 'right') pointer.scrollX(action === 'left' ? -1 : 1);
       else if (action === 'confirm') pointer.click();
-      else if (action === 'back') {
-        sfx.back();
-        if (!history.back()) close();
-      } else if (action === 'x' || action === 'select') {
+      else if (action === 'back') backHold.press(meta);
+      else if (action === 'x' || action === 'select') {
         sfx.select();
         pageReload(web);
       } else if (action === 'y') keyboard();
@@ -103,7 +116,7 @@ export function openBrowser(startUrl = 'https://www.google.com/') {
       else sfx.bump();
       return true;
     },
-    { closeDelay: 200, onClose: cleanup }
+    { closeDelay: 200, onClose: cleanup, webPage: true }
   );
   openCtl = ctl;
   return openCtl;

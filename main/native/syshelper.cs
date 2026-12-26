@@ -5480,8 +5480,9 @@ namespace PS5GameLauncher
                             }
                         }
                         // Held, these repeat. Square and cross too (deleting on the on-screen
-                        // keyboard): the launcher drops their repeats everywhere else.
-                        if (bit <= RIGHT || bit == X || bit == CONFIRM)
+                        // keyboard), and circle/B (holding it closes a web screen outright):
+                        // the launcher drops their repeats everywhere else.
+                        if (bit <= RIGHT || bit == X || bit == CONFIRM || bit == BACK)
                         {
                             var key = src + ":" + bit;
                             var t = Now();
@@ -5504,7 +5505,7 @@ namespace PS5GameLauncher
                             }
                         }
                     }
-                    else if ((released & bit) != 0 && HoldSince.Count > 0 && (bit <= RIGHT || bit == X || bit == CONFIRM))
+                    else if ((released & bit) != 0 && HoldSince.Count > 0 && (bit <= RIGHT || bit == X || bit == CONFIRM || bit == BACK))
                     {
                         var key = src + ":" + bit;
                         if (HoldSince.Remove(key))

@@ -601,7 +601,7 @@ export function openSocial({ tab = null, openSettings = null } = {}) {
       }
       return true;
     },
-    { onClose: cleanup, dimApp: true }
+    { onClose: cleanup, dimApp: true, webPage: true }
   );
   openCtl = ctl;
   sfx.open();

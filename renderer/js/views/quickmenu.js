@@ -5,7 +5,7 @@ import { icon, ps5Icon } from '../icons.js';
 import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, isAppEntry, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
-import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
+import { mountOverlay, FocusList, topOverlay, closeWebOverlays } from '../ui/overlay.js';
 import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
@@ -326,7 +326,7 @@ export class QuickMenu {
     const g = currentGame();
     return [
       // (Where the Home button is goes along: the wave back to Home starts there.)
-      { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); this.router.home(undefined, at); } },
+      { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); closeWebOverlays(); this.router.home(undefined, at); } },
       g ? { id: 'game', game: g, label: g.name, panel: () => this.gamePanel(g) } : null,
       // Apps running in the background (DS4Windows, MSI Afterburner…) sit in
       // one tray beside the game, like the Windows taskbar's hidden-icons

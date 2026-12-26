@@ -2831,7 +2831,7 @@ test('web screens: pointer always on show, every button named and working', asyn
   assert.match(pointer, /this\.x === null && this\.box\.clientWidth\) this\.show\(\)/);
   // One shared command set, drawn complete in both hint bars.
   const controls = await read('../renderer/js/ui/webcontrols.js');
-  for (const hint of ['Move pointer', 'Click', 'Navigate', 'Play / Pause', 'Search', 'Scroll', '−10s / +10s', 'Open (Enter)', 'Reload', 'Address', 'Previous / next page', 'Zoom', 'Enter', 'Back']) {
+  for (const hint of ['Move pointer', 'Click', 'Navigate', 'Play / Pause', 'Search', 'Scroll', '−10s / +10s', 'Open (Enter)', 'Reload', 'Address', 'Previous / next page', 'Zoom', 'Enter', 'Back · hold to close']) {
     assert.ok(controls.includes(`'${hint}'`), hint);
   }
   assert.match(controls, /trackHistory/);
@@ -2930,4 +2930,45 @@ test('V59: Steam GB interpolates between manifest writes, cards wear their marks
   assert.match(quick, /id: 'youtube', icon: 'qmYoutube'/);
   assert.match(quick, /id: 'ytmusic', icon: 'qmYtMusic'/);
   assert.match(quick, /id: 'browser', icon: 'qmBrowser'/);
+});
+
+test('V60: hold circle/B closes web screens, YouTube opens without redirect screen', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const media = await read('../renderer/js/ui/mediaweb.js');
+  // YouTube opens on youtube.com itself, not the /tv address that
+  // showed "Vamos direcionar você para o youtube.com" first.
+  assert.match(media, /start: 'https:\/\/www\.youtube\.com\/',/);
+  assert.doesNotMatch(media, /youtube\.com\/tv/);
+  // YT Music unchanged.
+  assert.match(media, /start: 'https:\/\/music\.youtube\.com\/',/);
+  // Hold-to-close on all three screens, tap still backs one page.
+  const controls = await read('../renderer/js/ui/webcontrols.js');
+  assert.match(controls, /export function holdBack/);
+  assert.match(controls, /meta\.repeat/);
+  for (const f of ['../renderer/js/ui/mediaweb.js', '../renderer/js/ui/browserweb.js']) {
+    const src = await read(f);
+    assert.match(src, /holdBack\(\{/);
+    assert.match(src, /repeatWhile\('back'/);
+    assert.match(src, /backHold\.press\(meta\)/);
+  }
+  // The helper repeats a held circle/B so the hold reaches the screen.
+  const helper = await read('../main/native/syshelper.cs');
+  assert.equal((helper.match(/bit == BACK/g) || []).length, 2);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Back · hold to close'], 'Voltar · segurar fecha');
+});
+
+test('V60: quick menu Home closes web screens above Home', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const overlay = await read('../renderer/js/ui/overlay.js');
+  assert.match(overlay, /export function closeWebOverlays/);
+  assert.match(overlay, /if \(o\.webPage\) o\.close\(\)/);
+  // YouTube/YT Music, Browser, Social and sign-in pages are web overlays.
+  for (const f of ['../renderer/js/ui/mediaweb.js', '../renderer/js/ui/browserweb.js', '../renderer/js/ui/social.js', '../renderer/js/ui/weblogin.js']) {
+    assert.match(await read(f), /webPage: true/, f);
+  }
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /close\(\); closeWebOverlays\(\); this\.router\.home/);
 });

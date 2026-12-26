@@ -12,7 +12,8 @@
 //                       (browser)
 //   L2 / R2             back/forward 10 s (media) or zoom (browser)
 //   Options             Enter in the page (opens the focused item)
-//   circle              back in the page, or close the screen at its start
+//   circle              tap: back in the page (close at its start);
+//                       hold: close the screen outright, no page-by-page
 
 export const MEDIA_HINTS = [
   ['rstick', 'Move pointer'],
@@ -23,7 +24,7 @@ export const MEDIA_HINTS = [
   [['l1', 'r1'], 'Scroll'],
   [['l2', 'r2'], '−10s / +10s'],
   ['options', 'Open (Enter)'],
-  ['back', 'Back'],
+  ['back', 'Back · hold to close'],
 ];
 
 export const BROWSER_HINTS = [
@@ -35,7 +36,7 @@ export const BROWSER_HINTS = [
   [['l1', 'r1'], 'Previous / next page'],
   [['l2', 'r2'], 'Zoom'],
   ['options', 'Enter'],
-  ['back', 'Back'],
+  ['back', 'Back · hold to close'],
 ];
 
 const exec = (web, code) => {
@@ -132,4 +133,43 @@ export async function mediaSeek(web, seconds) {
 
 export function pageReload(web) {
   exec(web, 'location.reload()');
+}
+
+/**
+ * Circle/B on a web screen: a tap goes back one page, holding it
+ * closes the screen outright (Edley, 2026-12-25 — backing out page
+ * by page from deep inside YouTube took forever). The tap is decided
+ * on release-or-threshold like the PS button: the press arms a short
+ * timer, the pad's own repeat (360-380 ms in, registered with
+ * repeatWhile by the screen) cancels it and closes instead, and if
+ * no repeat arrives the timer fires the one-page back. A repeat with
+ * no armed press (the button was held over a dialog on top) is not
+ * this screen's hold and is ignored.
+ */
+export function holdBack({ back, close, alive }) {
+  let timer = 0;
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    clearTimeout(timer);
+    timer = 0;
+  };
+  return {
+    press(meta) {
+      if (meta && meta.repeat) {
+        if (!armed) return;
+        disarm();
+        close();
+        return;
+      }
+      if (armed) return; // same press by the other road
+      armed = true;
+      timer = setTimeout(() => {
+        armed = false;
+        timer = 0;
+        if (alive()) back();
+      }, 430);
+    },
+    dispose: disarm,
+  };
 }

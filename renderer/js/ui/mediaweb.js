@@ -3,8 +3,10 @@
 // keeps each view on its own sites). The whole screen is the pad's:
 // the right stick moves a pointer that is always on show, cross clicks
 // where it is, the left stick/D-pad navigates the page itself (the
-// YouTube TV screen is built for that), and every other button does
+// page itself), and every other button does
 // one named thing (ui/webcontrols.js, drawn in the bar at the foot).
+// YouTube opens on youtube.com itself: the /tv address showed a
+// 'we will redirect you' screen first (Edley's TV photo, 2026-12-25).
 // Going back past the first page destroys the page, so nothing stays
 // open behind. No Spotify here by the user's choice, and phone-app
 // extras (Morphe) do not come with the web page.
@@ -13,7 +15,8 @@ import { h } from '../util.js';
 import { mountOverlay } from './overlay.js';
 import { renderHints } from './glyphs.js';
 import { WebPointer } from './webpointer.js';
-import { MEDIA_HINTS, trackHistory, pageKey, mediaToggle, mediaSeek, pageReload } from './webcontrols.js';
+import { MEDIA_HINTS, trackHistory, pageKey, mediaToggle, mediaSeek, pageReload, holdBack } from './webcontrols.js';
+import { repeatWhile } from '../input.js';
 import { textDialog } from './dialogs.js';
 import { sfx } from '../sound.js';
 import { t } from '../i18n.js';
@@ -21,7 +24,7 @@ import { t } from '../i18n.js';
 const PAGES = {
   youtube: {
     partition: 'persist:youtube',
-    start: 'https://www.youtube.com/tv',
+    start: 'https://www.youtube.com/',
     title: 'YouTube',
     search: (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
   },
@@ -66,9 +69,23 @@ export function openMediaWeb(which) {
   sfx.open();
 
   let finished = false;
+  // Holding circle/B closes outright; a tap backs one page.
+  const backHold = holdBack({
+    back: () => {
+      sfx.back();
+      if (!history.back()) close();
+    },
+    close: () => {
+      sfx.back();
+      close();
+    },
+    alive: () => !finished,
+  });
+  repeatWhile('back', () => (finished ? 'gone' : true));
   const cleanup = () => {
     if (finished) return;
     finished = true;
+    backHold.dispose();
     pointer.destroy();
     web.remove(); // the page is destroyed, not hidden behind
     if (openCtl === ctl) openCtl = null;
@@ -95,13 +112,11 @@ export function openMediaWeb(which) {
 
   const ctl = mountOverlay(
     root,
-    (action) => {
+    (action, meta) => {
       if (ARROWS[action]) pageKey(web, pointer, ARROWS[action]);
       else if (action === 'confirm') pointer.click();
-      else if (action === 'back') {
-        sfx.back();
-        if (!history.back()) close();
-      } else if (action === 'x') {
+      else if (action === 'back') backHold.press(meta);
+      else if (action === 'x') {
         sfx.select();
         mediaToggle(web, pointer);
       } else if (action === 'y') keyboard();
@@ -116,7 +131,7 @@ export function openMediaWeb(which) {
       else sfx.bump();
       return true;
     },
-    { closeDelay: 200, onClose: cleanup }
+    { closeDelay: 200, onClose: cleanup, webPage: true }
   );
   openCtl = ctl;
   return openCtl;

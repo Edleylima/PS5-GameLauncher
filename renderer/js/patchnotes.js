@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.60.0': {
+    from: '2.59.0',
+    sections: [
+      {
+        id: 'web', icon: 'guide', title: 'YouTube, YouTube Music and Browser',
+        items: [
+          ["Hold Circle to Close", "Holding Circle/B now closes YouTube, YouTube Music and the Browser outright, from however deep inside you are, instead of going back page by page. A short tap still goes back one page; it waits a fraction of a second to tell a tap from a hold. The bar at the bottom of the three screens reads \"Back \u00b7 hold closes\"."],
+          ["YouTube Opens Straight to Videos", "Opening YouTube landed on a redirect screen saying it would take you to youtube.com, because it opened the TV address. It now opens youtube.com directly, straight to the videos, with pointer, controls, sign-in and search as before. Only YouTube changed."],
+          ["Home Leaves the Web Screens", "Inside YouTube, YouTube Music or the Browser, pressing Home in the Quick Menu did not leave: the web page sat over the home screen and stayed. Home now closes the page, destroying it so nothing stays running behind, and lands on the home screen. Friends and Messages and the sign-in screens had the same problem and were fixed the same way."],
+        ],
+      },
+    ],
+  },
   '2.59.0': {
     from: '2.58.0',
     sections: [

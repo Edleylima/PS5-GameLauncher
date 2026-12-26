@@ -19,12 +19,13 @@ export function overlayCount() {
  * on top. Returns a controller with close(). closeDelay: how long it stays
  * after close() for its way out (a dialog's popup hiding takes 0.3 s).
  */
-export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = false } = {}) {
+export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = false, webPage = false } = {}) {
   let closed = false;
   const o = {
     el,
     handle,
     dimApp,
+    webPage,
     close(result) {
       if (closed) return;
       closed = true;
@@ -47,6 +48,14 @@ export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = f
   requestAnimationFrame(() => requestAnimationFrame(() => !closed && el.classList.add('open')));
   emit('overlay', stack.length);
   return o;
+}
+
+/** Close every embedded web page (YouTube, YouTube Music, Browser,
+ * Social, sign-in pages), destroying each page through its own onClose.
+ * The quick menu's Home button uses this: those screens sit in overlays
+ * above Home, so going Home in the router alone left them on show. */
+export function closeWebOverlays() {
+  for (const o of [...stack].reverse()) if (o.webPage) o.close();
 }
 
 function syncDim() {

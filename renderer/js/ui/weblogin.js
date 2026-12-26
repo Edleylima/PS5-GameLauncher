@@ -111,7 +111,7 @@ export function webSignIn({ title, sub, partition, start, check }) {
         }
         return true;
       },
-      { dimApp: true, onClose: () => done(null) }
+      { dimApp: true, webPage: true, onClose: () => done(null) }
     );
     sfx.open();
     // The pointer out in the middle of the page, once the dialog has its size.
