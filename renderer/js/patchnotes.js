@@ -4,6 +4,24 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.59.0': {
+    from: '2.58.0',
+    sections: [
+      {
+        id: 'web', icon: 'guide', title: 'YouTube, YouTube Music and Browser',
+        items: [
+          ["The Pointer Stays Inside Sites", "The pointer worked on the first screen and in search, then vanished on entering a real site, and the right stick started scrolling the page like the left one. Google sites were blocking how the pointer was placed on the page, and the page was stealing the focus. Now the pointer is in place before the page loads, puts itself back if the site removes it, and stays visible inside any site in the Browser, YouTube and YouTube Music. The right stick only moves the pointer, never scrolls; scrolling stays on the left stick, D-pad and L1/R1."],
+          ["Three Quick Menu Buttons Redone", "The YouTube, YouTube Music and Browser buttons in the Quick Menu were redrawn with each one's own mark — the YouTube screen, the YouTube Music disc and the Browser compass — in the same colour as the other buttons, following the menu and the theme."],
+        ],
+      },
+      {
+        id: 'downloads', icon: 'download', title: 'Downloads',
+        items: [
+          ["Steam Gigabytes Keep Up Without Pausing", "After the exact counters, the downloaded gigabytes fell behind Steam — 43.9 GB here against 45.3 GB there — and only jumped to the right number after pausing and resuming, because Steam only writes its counter down now and then. Now the number follows the speed Steam itself made between its last two writes, held slightly under so it does not pass Steam's, and each new write anchors it exact again. If the speed changes a lot it can sit a few tenths of a gigabyte behind or ahead until the next write corrects it. The time left now follows the slower side, downloading or writing, like Steam's."],
+        ],
+      },
+    ],
+  },
   '2.58.0': {
     from: '2.57.0',
     sections: [

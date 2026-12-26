@@ -22,7 +22,7 @@ use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ClearBrowsingDataCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler};
+use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ClearBrowsingDataCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler};
 use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, CreateSolidBrush, SetWindowRgn, HBRUSH};
@@ -296,6 +296,57 @@ impl<T> SendBox<T> {
     }
 }
 
+
+/// The pad pointer inside every guest document, installed before the
+/// page's own scripts run (AddScriptToExecuteOnDocumentCreated), so it is
+/// there from the first paint of every navigation — search results, a
+/// site entered from them, a video page — without waiting for the
+/// launcher to notice the new document and inject it again. It follows
+/// the synthetic mouse moves the launcher sends (ui/webpointer.js), puts
+/// itself back if the page rebuilds its DOM and wipes it, and is built
+/// with createElement only: assigning innerHTML throws on sites that
+/// enforce Trusted Types (Google/YouTube), which is how the pointer used
+/// to vanish on entering a real site. bridge.js only syncs on/off, press
+/// and size through __ps5Pointer.set.
+const POINTER_SCRIPT: &str = r##"(() => {
+  if (window.__ps5Pointer) return;
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
+  const sh = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = '.c{--r:16px;position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .15s ease}.c.on{opacity:1}.c::before{content:"";position:absolute;left:calc(var(--r)*-2.1);top:calc(var(--r)*-2.1);width:calc(var(--r)*4.2);height:calc(var(--r)*4.2);box-sizing:border-box;border-radius:50%;background:rgba(255,255,255,.28);border:calc(var(--r)*.34) solid #fff;box-shadow:0 0 0 calc(var(--r)*.16) rgba(0,0,0,.65),inset 0 0 0 calc(var(--r)*.12) rgba(0,0,0,.35),0 calc(var(--r)*.5) calc(var(--r)*1.4) rgba(0,0,0,.5)}.c::after{content:"";position:absolute;left:calc(var(--r)*-.35);top:calc(var(--r)*-.35);width:calc(var(--r)*.7);height:calc(var(--r)*.7);border-radius:50%;background:#fff;box-shadow:0 0 0 calc(var(--r)*.14) rgba(0,0,0,.65)}.c.press::before{animation:p .22s ease-out}@keyframes p{40%{transform:scale(.78);background:rgba(255,255,255,.6)}}';
+  const c = document.createElement('div');
+  c.className = 'c on';
+  sh.append(style, c);
+  let x = innerWidth / 2, y = innerHeight / 2;
+  const place = () => { c.style.transform = 'translate(' + x + 'px,' + y + 'px)'; };
+  const ensure = () => {
+    if (!host.isConnected && document.documentElement) document.documentElement.appendChild(host);
+    place();
+  };
+  place();
+  if (document.documentElement) {
+    ensure();
+    new MutationObserver(ensure).observe(document.documentElement, { childList: true });
+  } else {
+    addEventListener('DOMContentLoaded', ensure, { once: true });
+  }
+  setInterval(ensure, 500);
+  addEventListener('mousemove', (e) => { x = e.clientX; y = e.clientY; place(); c.classList.add('on'); }, true);
+  addEventListener('mousedown', () => c.classList.add('press'), true);
+  addEventListener('mouseup', () => setTimeout(() => c.classList.remove('press'), 180), true);
+  window.__ps5Pointer = {
+    set(nx, ny, on, press, r) {
+      x = nx; y = ny;
+      if (r) c.style.setProperty('--r', r + 'px');
+      place();
+      c.classList.toggle('on', !!on);
+      c.classList.toggle('press', !!press);
+      ensure();
+    },
+  };
+})()"##;
+
 unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICoreWebView2, hosts: Regex, ua: &str, src: &str) {
     let mut token = 0i64;
     if let Ok(settings) = core.Settings() {
@@ -313,6 +364,12 @@ unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICor
         if let Ok(s6) = settings.cast::<ICoreWebView2Settings6>() {
             let _ = s6.SetIsSwipeNavigationEnabled(false);
         }
+    }
+    // The pad pointer, in every document from its first paint (see
+    // POINTER_SCRIPT): entering a site never loses it.
+    {
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(POINTER_SCRIPT), &handler);
     }
     // will-navigate / will-redirect: only its own sites; links anywhere else
     // open in the default browser (redirects elsewhere just stop).
@@ -395,7 +452,9 @@ unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICor
             if let Some(args) = args {
                 let mut ok = windows::core::BOOL::default();
                 let _ = args.IsSuccess(&mut ok);
-                if !ok.as_bool() {
+                if ok.as_bool() {
+                    event(id, "did-finish-load", json!({ "isMainFrame": true }));
+                } else {
                     event(id, "did-fail-load", json!({ "isMainFrame": true }));
                 }
             }

@@ -2818,7 +2818,7 @@ test('web screens: pointer always on show, every button named and working', asyn
   // The in-page copy (the native page sits over the launcher's own
   // drawing) matches, and is put back if the page wipes it.
   const bridge = await read('../renderer/js/bridge.js');
-  assert.match(bridge, /4\.2 \* r/);
+  assert.match(bridge, /__ps5Pointer/);
   assert.match(bridge, /_cursorAtMs/);
   assert.match(bridge, /stale/);
   // Smooth, eased movement that never parks outside the page.
@@ -2872,4 +2872,62 @@ test('web screens: pointer always on show, every button named and working', asyn
   assert.equal(pt['Navigate'], 'Navegar');
   assert.equal(pt['Previous / next page'], 'Página anterior / seguinte');
   assert.equal(pt['Open (Enter)'], 'Abrir (Enter)');
+});
+
+test('V59: pointer survives entering a site on browser, YouTube and YT Music', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Installed in every guest document before the page's scripts, built
+  // with createElement only: innerHTML throws under Trusted Types
+  // (Google/YouTube), which made the pointer vanish inside a site.
+  const webviewRs = await read('../src-tauri/src/webview.rs');
+  assert.match(webviewRs, /AddScriptToExecuteOnDocumentCreated/);
+  assert.match(webviewRs, /POINTER_SCRIPT/);
+  assert.match(webviewRs, /MutationObserver\(ensure\)/);
+  assert.match(webviewRs, /did-finish-load/);
+  const bridge = await read('../renderer/js/bridge.js');
+  assert.doesNotMatch(bridge, /s\.innerHTML/);
+  assert.match(bridge, /p\.set\(/);
+  // Navigation hands the focus back to the launcher while a pointer
+  // screen is up, and the pad stays read even if the guest grabbed it:
+  // the right stick moves the pointer, never scrolls the page.
+  assert.match(bridge, /did-start-navigation[\s\S]*classList\.contains\('pointing'\)[\s\S]*el\.blur\(\)/);
+  const input = await read('../renderer/js/input.js');
+  assert.match(input, /webPointing/);
+  assert.match(input, /\.pointing > \.wp-cursor/);
+  // The pointer re-syncs across a navigation the stick never moved in,
+  // and a navigating click takes the focus back as the page lands.
+  const pointer = await read('../renderer/js/ui/webpointer.js');
+  assert.match(pointer, /lastHover/);
+  assert.match(pointer, /\[500, 1200\]/);
+  // All three screens share the same pointer code.
+  for (const f of ['../renderer/js/ui/browserweb.js', '../renderer/js/ui/mediaweb.js']) {
+    assert.match(await read(f), /new WebPointer/);
+  }
+  assert.match(await read('../renderer/js/ui/mediaweb.js'), /youtube: \{/);
+  assert.match(await read('../renderer/js/ui/mediaweb.js'), /ytmusic: \{/);
+});
+
+test('V59: Steam GB interpolates between manifest writes, cards wear their marks', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const steam = await read('../src-tauri/src/steamdownloads.rs');
+  // Calibrated by Steam's own rate between manifest writes, shaved so
+  // it tracks the live count without passing it (manifest-only lagged
+  // 43.9 vs Steam's 45.3 GB; I/O estimating ran ahead before that).
+  assert.match(steam, /manifest_rate/);
+  assert.match(steam, /rate_dl \* age \* 0\.97/);
+  assert.match(steam, /let eta = \{/);
+  assert.match(steam, /dl\.max\(st\)/);
+  const icons = await read('../renderer/js/icons.js');
+  for (const name of ['qmYoutube', 'qmYtMusic', 'qmBrowser']) assert.ok(icons.includes(name), name);
+  // Edley, 2026-12-25: same marks, but in the other buttons' colour —
+  // currentColor like the rest of the bar, no brand red/blue left.
+  const marks = icons.slice(icons.indexOf('qmYoutube:'), icons.indexOf('qmUser:'));
+  assert.ok(!/#ff0033|#1a73e8|#ea4335|#fbbc04/.test(marks), 'brand colours gone');
+  assert.equal((marks.match(/fill="currentColor"/g) || []).length, 5);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /id: 'youtube', icon: 'qmYoutube'/);
+  assert.match(quick, /id: 'ytmusic', icon: 'qmYtMusic'/);
+  assert.match(quick, /id: 'browser', icon: 'qmBrowser'/);
 });

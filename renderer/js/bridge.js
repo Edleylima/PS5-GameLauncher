@@ -454,10 +454,22 @@
     if (!el) return;
     if (p.url) el._url = p.url;
     if (p.type === 'close') el._gone = true;
-    if (p.type === 'dom-ready') {
+    if (p.type === 'dom-ready' || p.type === 'did-finish-load' || p.type === 'did-start-navigation') {
       el._live = true;
-      el._lastCursor = null; // a new document: the pointer goes in again
+      el._lastCursor = null; // a new document: sync the pointer again
       el._lastCursorKey = null;
+      el._cursorAtMs = 0;
+      // Entering a site, the guest can take the window focus for itself:
+      // then the pad reads as unfocused here and Chromium scrolls the
+      // page with the right stick instead of the launcher moving the
+      // pointer. While a pointer screen is up, the focus is the
+      // launcher's — take it back on every navigation step. (Typing in
+      // a field re-focuses the page on purpose, ui/webpointer.js, and
+      // no navigation happens while the keyboard is up.)
+      const box = el.parentElement;
+      if (box && box.classList.contains('pointing')) {
+        setTimeout(() => { if (el.isConnected) el.blur(); }, 60);
+      }
     }
     const ev = new Event(p.type);
     Object.assign(ev, { isMainFrame: p.isMainFrame !== false, isInPlace: !!p.isInPlace, url: p.url || '' });
@@ -537,28 +549,33 @@
     const [x, y] = el._cursorAt || [0, 0];
     const z = el._zoom || 1;
     const r = rootPx() / z;
-    const ease = getComputedStyle(document.documentElement).getPropertyValue('--ease').trim() || 'ease';
-    const easeOut = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim() || 'ease-out';
-    const css = `.c{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .15s ${ease}}.c.on{opacity:1}.c::before{content:"";position:absolute;left:${-2.1 * r}px;top:${-2.1 * r}px;width:${4.2 * r}px;height:${4.2 * r}px;box-sizing:border-box;border-radius:50%;background:rgba(255,255,255,.28);border:${0.34 * r}px solid #fff;box-shadow:0 0 0 ${0.16 * r}px rgba(0,0,0,.65),inset 0 0 0 ${0.12 * r}px rgba(0,0,0,.35),0 ${0.5 * r}px ${1.4 * r}px rgba(0,0,0,.5)}.c::after{content:"";position:absolute;left:${-0.35 * r}px;top:${-0.35 * r}px;width:${0.7 * r}px;height:${0.7 * r}px;border-radius:50%;background:#fff;box-shadow:0 0 0 ${0.14 * r}px rgba(0,0,0,.65)}.c.press::before{animation:p .22s ${easeOut}}@keyframes p{40%{transform:scale(.78);background:rgba(255,255,255,.6)}}`;
+    // The pointer itself is installed in every guest document before
+    // the page's scripts run (webview.rs POINTER_SCRIPT) and follows
+    // the synthetic mouse moves, so entering a site never loses it;
+    // this only syncs on/off, press and size. The fallback builds the
+    // same host with createElement only — assigning innerHTML throws
+    // on sites that enforce Trusted Types (Google/YouTube), which is
+    // how the pointer used to vanish on entering a real site.
     return `(() => {
-      let h = window.__ps5Pointer;
-      if (!h || !h.isConnected) {
-        h = document.createElement('div');
-        h.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
-        const s = h.attachShadow({ mode: 'closed' });
-        s.innerHTML = '<style></style><div class="c"></div>';
-        h.__s = s.querySelector('style');
-        h.__c = s.querySelector('.c');
-        document.documentElement.appendChild(h);
-        window.__ps5Pointer = h;
-      }
-      const css = ${JSON.stringify(css)};
-      if (h.__s.textContent !== css) h.__s.textContent = css;
-      const c = h.__c;
-      c.style.transform = 'translate(${(x / z).toFixed(1)}px, ${(y / z).toFixed(1)}px)';
-      c.classList.toggle('on', ${on});
-      if (${press} && !c.classList.contains('press')) { c.classList.remove('press'); void c.offsetWidth; c.classList.add('press'); }
-      if (!${press}) c.classList.remove('press');
+      const p = window.__ps5Pointer;
+      if (p && p.set) { p.set(${(x / z).toFixed(1)}, ${(y / z).toFixed(1)}, ${on}, ${press}, ${r.toFixed(2)}); return; }
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
+      const sh = host.attachShadow({ mode: 'closed' });
+      const style = document.createElement('style');
+      style.textContent = '.c{--r:16px;position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .15s ease}.c.on{opacity:1}.c::before{content:"";position:absolute;left:calc(var(--r)*-2.1);top:calc(var(--r)*-2.1);width:calc(var(--r)*4.2);height:calc(var(--r)*4.2);box-sizing:border-box;border-radius:50%;background:rgba(255,255,255,.28);border:calc(var(--r)*.34) solid #fff;box-shadow:0 0 0 calc(var(--r)*.16) rgba(0,0,0,.65)}.c::after{content:"";position:absolute;left:calc(var(--r)*-.35);top:calc(var(--r)*-.35);width:calc(var(--r)*.7);height:calc(var(--r)*.7);border-radius:50%;background:#fff}';
+      const c = document.createElement('div');
+      c.className = 'c';
+      sh.append(style, c);
+      let px = innerWidth / 2, py = innerHeight / 2;
+      const place = () => { c.style.transform = 'translate(' + px + 'px,' + py + 'px)'; };
+      const ensure = () => { if (!host.isConnected && document.documentElement) document.documentElement.appendChild(host); place(); };
+      ensure();
+      new MutationObserver(ensure).observe(document.documentElement, { childList: true });
+      setInterval(ensure, 500);
+      addEventListener('mousemove', (e) => { px = e.clientX; py = e.clientY; place(); c.classList.add('on'); }, true);
+      window.__ps5Pointer = { set(nx, ny, on2, press2, r2) { px = nx; py = ny; if (r2) c.style.setProperty('--r', r2 + 'px'); place(); c.classList.toggle('on', !!on2); c.classList.toggle('press', !!press2); ensure(); } };
+      window.__ps5Pointer.set(${(x / z).toFixed(1)}, ${(y / z).toFixed(1)}, ${on}, ${press}, ${r.toFixed(2)});
     })()`;
   }
 

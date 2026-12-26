@@ -215,7 +215,11 @@ struct Inner {
     /// Last count shown per app, so it never goes backwards mid-download.
     shown_done: HashMap<String, (f64, f64)>,
     /// Last exact manifest count + the counter then, to calibrate the scale.
-    manifest_obs: HashMap<String, (f64, f64)>,
+    /// (downloaded, io.other, manifest mtime, staged)
+    manifest_obs: HashMap<String, (f64, f64, f64, f64)>,
+    /// Real download/stage rates between the manifest's own writes,
+    /// to interpolate between them without running ahead of Steam.
+    manifest_rate: HashMap<String, (f64, f64)>,
     anchor_due: HashSet<String>,
     first_read: bool,
     log_pos: u64,
@@ -834,6 +838,7 @@ fn items(app: &AppHandle) -> Vec<Value> {
             i.rate_mode.remove(&a.appid);
             i.shown_done.remove(&a.appid);
             i.manifest_obs.remove(&a.appid);
+            i.manifest_rate.remove(&a.appid);
         }
         let lv = if working && !live_taken { i.live.get(&a.appid).copied() } else { None };
         let io = i.io;
@@ -845,7 +850,8 @@ fn items(app: &AppHandle) -> Vec<Value> {
         let mut reanchor = false;
         let mut exact_snap = false;
         let manifest_obs = i.manifest_obs.get(&a.appid).copied();
-        let mut manifest_obs_write: Option<(f64, f64)> = None;
+        let mut manifest_obs_write: Option<(f64, f64, f64, f64)> = None;
+        let mut manifest_rate_write: Option<(f64, f64)> = None;
         let sp = i.speed.entry(a.appid.clone()).or_default();
         match (lv, io) {
             (Some(lv), Some(io)) if io.pid == lv.pid => {
@@ -927,7 +933,18 @@ fn items(app: &AppHandle) -> Vec<Value> {
                                 }
                             }
                         }
-                        manifest_obs_write = Some((a.downloaded, io.other));
+                        if let Some(o) = obs {
+                            let dt = (a.mtime - o.2) / 1000.0;
+                            if dt >= 5.0 && a.downloaded > o.0 {
+                                // Steam's own average rate between its
+                                // manifest writes: the honest speed to
+                                // interpolate the next interval with.
+                                let dl = (a.downloaded - o.0) / dt;
+                                let st = if a.staged > o.3 { (a.staged - o.3) / dt } else { 0.0 };
+                                manifest_rate_write = Some((dl, st));
+                            }
+                        }
+                        manifest_obs_write = Some((a.downloaded, io.other, a.mtime, a.staged));
                     }
                 }
                 if status == "downloading" && log_rate > 0.0 && bps > 0.0 && bps < log_rate * 0.65 {
@@ -993,6 +1010,9 @@ fn items(app: &AppHandle) -> Vec<Value> {
         if let Some(o) = manifest_obs_write {
             i.manifest_obs.insert(a.appid.clone(), o);
         }
+        if let Some(r) = manifest_rate_write {
+            i.manifest_rate.insert(a.appid.clone(), r);
+        }
         if rm_dirty {
             match rm {
                 Some(r) => { i.rate_mode.insert(a.appid.clone(), r); }
@@ -1006,17 +1026,47 @@ fn items(app: &AppHandle) -> Vec<Value> {
                 l.t = now;
             }
         }
-        // The GB shown are Steam's own exact manifest counters, never an
-        // estimate: estimating from the process I/O between manifest
-        // writes ran ahead of Steam itself (launcher 44.5/47.3 GB and
-        // 44.2/49.3 GB written while Steam showed 43.0/47.3 GB, Edley's
-        // TV photos 2026-12-25), and the never-backwards lock kept the
-        // overshoot on screen. Speed still comes from the counters/log.
+        // The GB shown anchor on Steam's exact manifest counters and
+        // interpolate between its writes at the rate Steam itself
+        // averaged between the last two writes. Manifest-only lagged
+        // minutes behind Steam's live number (launcher 43.9/47.3 GB
+        // while Steam showed 45.3/47.3 GB; pausing/resuming forced a
+        // manifest write and the number jumped right — Edley's TV
+        // photos 2026-12-25), while estimating from process I/O ran
+        // ahead of it. The calibrated rate, shaved a little and
+        // capped by the current speed, tracks Steam's live count
+        // without passing it; each new manifest write re-anchors exact.
         if a.to_download > 0.0 {
             done = a.downloaded;
             staged = a.staged;
+            if status == "downloading" {
+                let age = ((now as f64 - a.mtime) / 1000.0).clamp(0.0, 600.0);
+                let (cal_dl, cal_st) = i.manifest_rate.get(&a.appid).copied().unwrap_or((0.0, 0.0));
+                let mut rate_dl = if cal_dl > 0.0 { cal_dl } else { bps * 0.9 };
+                if bps > 0.0 {
+                    rate_dl = rate_dl.min(bps * 1.15);
+                }
+                if rate_dl > 0.0 && age > 0.0 {
+                    done = (a.downloaded + rate_dl * age * 0.97).min(total);
+                }
+                let mut rate_st = if cal_st > 0.0 { cal_st } else { io_write_speed * 0.9 };
+                if io_write_speed > 0.0 {
+                    rate_st = rate_st.min(io_write_speed * 1.15);
+                }
+                if rate_st > 0.0 && age > 0.0 && a.to_stage > 0.0 {
+                    staged = (a.staged + rate_st * age * 0.97).min(a.to_stage);
+                }
+            }
         }
         let stage_total = if a.to_stage != 0.0 { a.to_stage } else { l.started.map(|s| s.stage_total).unwrap_or(0.0) };
+        // Time left follows the slower half, as Steam's does: when
+        // installing lags downloading, the write side decides.
+        let eta = {
+            let dl = if bps > 0.0 && total > done { (total - done) / bps } else { 0.0 };
+            let st = if io_write_speed > 0.0 && stage_total > staged { (stage_total - staged) / io_write_speed } else { 0.0 };
+            let e = dl.max(st);
+            if e > 0.0 { json!(crate::util::js_round(e)) } else { Value::Null }
+        };
         let since = l.started.map(|s| s.at).filter(|t| *t != 0).unwrap_or(l.at);
         let waiting = i.waiting_steam.contains(&a.appid);
         out.push((
@@ -1038,7 +1088,7 @@ fn items(app: &AppHandle) -> Vec<Value> {
                 "staged": staged.min(if stage_total != 0.0 { stage_total } else { staged }),
                 "speed": crate::util::js_round(bps),
                 "writeSpeed": if working && lv.is_some() { crate::util::js_round(io_write_speed) } else { 0 },
-                "eta": if bps > 0.0 && total > done { json!(crate::util::js_round((total - done) / bps)) } else { Value::Null },
+                "eta": eta,
                 "error": if status == "error" { err_text.clone() } else { String::new() },
                 "scheduled": if status == "available" && a.scheduled > now as f64 { a.scheduled } else { 0.0 },
                 "steamRunning": steam_on,

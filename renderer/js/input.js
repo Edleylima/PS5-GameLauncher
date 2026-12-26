@@ -490,7 +490,13 @@ function poll(now) {
   // is still held when we get focus back must not count as a new press.
   // A web page in the launcher (the setup's SteamGridDB view) can have the
   // focus without the launcher losing it.
-  const focused = document.hasFocus() || (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && state.window.focused !== false);
+  // A guest page that took the window focus on navigation (entering a
+  // site from search) must not kill the pad while a pointer screen is
+  // up and our window is still the foreground one: the right stick
+  // moves the pointer, it never scrolls the page. bridge.js also
+  // takes the focus back on every navigation step.
+  const webPointing = state.window.focused === true && !!(document.querySelector && document.querySelector('.pointing > .wp-cursor'));
+  const focused = document.hasFocus() || webPointing || (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && state.window.focused !== false);
   // Self-heal the restart road: the host says this window is in front but
   // the page never got the input focus (boot handed over after the host
   // gave it), so navigation stayed dead until a mouse click while PS

@@ -105,6 +105,14 @@ export class WebPointer {
     if (this.dead || !this.box.isConnected) return;
     if (!document.hidden && !document.body.classList.contains('asleep')) {
       if (this.on && this.x === null && this.box.clientWidth) this.show();
+      // Keep the in-page pointer synced where the launcher thinks it
+      // is, even across a navigation the stick never moved during:
+      // the new document's pointer starts at its centre and this
+      // mouse-move puts it back under the launcher's pointer.
+      if (this.on && this.x !== null && !this.typing && now - (this.lastHover || 0) > 600) {
+        this.lastHover = now;
+        this.hover();
+      }
       const dt = Math.min(0.05, (now - (this.last || now)) / 1000);
       this.last = now;
       const { x, y } = rightStick();
@@ -183,7 +191,21 @@ export class WebPointer {
     sfx.select();
     await sleep(200);
     if (this.dead) return;
-    if (!(await this.typeIfField())) this.release();
+    if (!(await this.typeIfField())) {
+      this.release();
+      // A click that navigates (a search result, a video) can hand
+      // the window focus to the new page after this first release;
+      // take it back again as the navigation lands, or the right
+      // stick scrolls the page instead of moving the pointer.
+      for (const ms of [500, 1200]) {
+        setTimeout(() => {
+          if (!this.dead && this.on && !this.typing) {
+            this.release();
+            this.hover();
+          }
+        }, ms);
+      }
+    }
   }
 
   /**
