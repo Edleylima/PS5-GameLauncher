@@ -1697,49 +1697,61 @@ test('V41: avatar reacts on quiet screens only, editor search/spin, stores retry
   assert.doesNotMatch(releaseNotes('2.41.0'), /He Reacts|Settings in the Right/);
 });
 
-test('V44: Xbox interface mode is a scoped skin, PS5 untouched', async () => {
-  const { readFile } = await import('node:fs/promises');
+test('V58: Xbox interface mode and quick-menu Wi-Fi removed, PS5 only', async () => {
+  const { readFile, access } = await import('node:fs/promises');
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
-  // Every Xbox CSS rule is scoped: PS5 mode (attribute absent) matches none.
-  const css = await read('../renderer/css/xbox.css');
-  // \r stripped: the Windows runner checks out CRLF (the V43 build died on this).
-  const unscoped = css.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => /^[.#a-z]/.test(l) && l.includes('{') && !l.startsWith('html[data-interface="xbox"]') && !l.startsWith('@keyframes'));
-  assert.deepEqual(unscoped, ['.xbox-chrome { display: none; }']);
-  // Linked in both documents, or the in-game Guide stays PS5.
-  assert.match(await read('../renderer/index.html'), /css\/xbox\.css/);
-  assert.match(await read('../renderer/overlay.html'), /css\/xbox\.css/);
-  // Applied from applyAppearance (both documents), PS5 = attribute absent.
-  const appearance = await read('../renderer/js/appearance.js');
-  assert.match(appearance, /applyInterfaceMode\(\)/);
-  const mode = await read('../renderer/js/ui/xboxmode.js');
-  assert.match(mode, /delete root\.dataset\.interface/);
-  assert.match(mode, /XBOX_SHORTCUTS = \['library', 'store', 'news', 'social', 'personalize'\]/);
-  // Setting + defaults + each mode keeps its own effect/accent.
+  const gone = async (p) => assert.rejects(access(new URL(p, import.meta.url)), p);
+  // The mode's own files are deleted, not just unlinked.
+  await gone('../renderer/js/ui/xboxmode.js');
+  await gone('../renderer/css/xbox.css');
+  assert.doesNotMatch(await read('../renderer/index.html'), /xbox\.css/);
+  assert.doesNotMatch(await read('../renderer/overlay.html'), /xbox\.css/);
+  // No dead references: nothing imports the mode or branches on it.
+  for (const f of ['../renderer/js/app.js', '../renderer/js/appearance.js', '../renderer/js/background.js',
+    '../renderer/js/sound.js', '../renderer/js/ui/themefx.js', '../renderer/js/views/boot.js',
+    '../renderer/js/views/home.js', '../renderer/js/views/library.js', '../renderer/js/views/quickmenu.js',
+    '../renderer/js/views/settingsSchema.js']) {
+    const src = await read(f);
+    assert.doesNotMatch(src, /xboxmode|isXboxMode|interfaceMode|xboxEffect|xboxAccent|setXboxPalette|xboxSounds/, f);
+  }
+  // Settings offers no interface choice; defaults carry none of the keys.
   const schema = await read('../renderer/js/views/settingsSchema.js');
-  assert.match(schema, /key: 'interfaceMode'/);
-  assert.match(schema, /key: 'xboxEffect'/);
-  assert.match(schema, /key: 'xboxAccent'/);
-  assert.match(await read('../main/main.js'), /interfaceMode: 'ps5'/);
+  assert.doesNotMatch(schema, /key: 'interfaceMode'|key: 'xboxEffect'|key: 'xboxAccent'/);
   const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
-  assert.equal(defaults.interfaceMode, 'ps5');
-  assert.equal(defaults.xboxEffect, 'waves');
-  // Home geometry + shortcut zone; Guide LB/RB tabs; library title.
-  const home = await read('../renderer/js/views/home.js');
-  assert.match(home, /big: 30\.8, small: 16/);
-  assert.match(home, /handleXboxShortcuts/);
+  assert.equal('interfaceMode' in defaults, false);
+  assert.equal('xboxEffect' in defaults, false);
+  assert.equal('xboxAccent' in defaults, false);
+  // Migration: a saved interfaceMode: 'xbox' is dropped on load in both
+  // backends (PS5 is the only interface; library/avatar/other settings
+  // untouched), and the dead Wi-Fi id leaves the bar order/hidden list.
+  const main = await read('../main/main.js');
+  assert.match(main, /for \(const k of \['interfaceMode', 'xboxEffect', 'xboxAccent'\]\)/);
+  assert.match(main, /delete settings\.data\[k\]/);
+  assert.match(main, /settings\.data\[k\]\.filter\(\(id\) => id !== 'wifi'\)/);
+  const rust = await read('../src-tauri/src/main.rs');
+  assert.match(rust, /for k in \["interfaceMode", "xboxEffect", "xboxAccent"\]/);
+  assert.match(rust, /obj\.remove\(k\)/);
+  assert.match(rust, /arr\.retain\(\|id\| id\.as_str\(\) != Some\("wifi"\)\)/);
+  // Wi-Fi is gone end to end: card/panel, bridge, both IPCs, helper.
   const quick = await read('../renderer/js/views/quickmenu.js');
-  assert.match(quick, /isXboxMode\(\) && !this\.customizing/);
-  assert.match(await read('../renderer/js/views/library.js'), /My Games and Apps/);
-  // PS5 effects/sounds/chime stay in PS5 mode.
-  assert.match(await read('../renderer/js/ui/themefx.js'), /interfaceMode === 'xbox'\) return 'off'/);
-  const sound = await read('../renderer/js/sound.js');
-  assert.match(sound, /xboxSounds = s\.interfaceMode === 'xbox'/);
-  assert.match(sound, /if \(xboxSounds\) \{ setTimeout\(\(\) => this\.boot\(\)/);
-  // Portuguese strings exist for the new surfaces.
+  assert.doesNotMatch(quick, /wifiPanel|id: 'wifi'|api\.wifi/);
+  assert.doesNotMatch(await read('../renderer/js/bridge.js'), /wifi(State|Connect|Disconnect)/);
+  assert.doesNotMatch(await read('../main/preload.js'), /wifi(State|Connect|Disconnect)/);
+  assert.doesNotMatch(await read('../main/system.js'), /wifi(State|Connect|Disconnect)\(/);
+  assert.doesNotMatch(main, /wifi:(state|connect|disconnect)/);
+  assert.doesNotMatch(await read('../src-tauri/src/ipc.rs'), /"wifi:(state|connect|disconnect)"/);
+  const helper = await read('../main/native/syshelper.cs');
+  assert.doesNotMatch(helper, /case "wifi|static class Wifi/);
+  // The Xbox library/account and Xbox-controller prompts are NOT the
+  // interface mode and stay.
+  assert.match(await read('../renderer/js/xbox.js'), /xboxState/);
+  assert.match(await read('../renderer/js/ui/glyphs.js'), /style !== 'xbox'/);
+  // Dead Portuguese strings went with their surfaces; the V44/V57
+  // patch-note history stays readable.
   const pt = (await import('../renderer/js/locales/pt.js')).default;
-  assert.equal(pt['My Games and Apps'], 'Meus jogos e apps');
-  assert.equal(pt['Personalize Home'], 'Personalizar a Home');
-  assert.equal(pt['Xbox Background Effect'], 'Efeito de fundo do Xbox');
+  assert.equal(pt['Xbox Background Effect'], undefined);
+  assert.equal(pt['My Games and Apps'], undefined);
+  assert.equal(pt['No Wi-Fi adapter found'], undefined);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.44.0'), /Novidades da V44/);
   assert.match(releaseNotes('2.44.0'), /Modo Xbox/);
@@ -1748,7 +1760,7 @@ test('V44: Xbox interface mode is a scoped skin, PS5 untouched', async () => {
   assert.match(releaseNotes('2.44.0'), /Roupa aparece na hora, maior na loja/);
 });
 
-test('V44: close an app from Running Apps, with confirmation, both modes', async () => {
+test('V44: close an app from Running Apps, with confirmation', async () => {
   const { readFile } = await import('node:fs/promises');
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
   const quick = await read('../renderer/js/views/quickmenu.js');
@@ -1765,7 +1777,7 @@ test('V44: close an app from Running Apps, with confirmation, both modes', async
   assert.equal(pt['Close {name}'], 'Fechar {name}');
 });
 
-test('V45: social screen both modes, fetch on open, dressing never exports', async () => {
+test('V45: social screen, fetch on open, dressing never exports', async () => {
   const { readFile } = await import('node:fs/promises');
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
   // Social screen exists, linked, controller tabs; behind it is each
@@ -1790,8 +1802,7 @@ test('V45: social screen both modes, fetch on open, dressing never exports', asy
   assert.match(schema, /Sign Out of Discord Web/);
   assert.match(await read('../src-tauri/src/default_settings.json'), /"socialStartTab": "discord"/);
   assert.match(await read('../renderer/index.html'), /css\/social\.css/);
-  // Entries: Xbox shortcut + Home top icon + Explore card.
-  assert.match(await read('../renderer/js/ui/xboxmode.js'), /'social'/);
+  // Entries: Home top icon + Explore card.
   assert.match(await read('../renderer/js/views/home.js'), /openSocial/);
   assert.match(await read('../renderer/js/ui/explore.js'), /openSocial/);
   // Discord text channels in both backends + bridge.
@@ -2586,13 +2597,12 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
     assert.ok(view.includes(needle), needle);
   }
   // Top-bar button: only while downloading, gone when it finishes,
-  // opens the Downloads screen on that game, in both interface modes.
+  // opens the Downloads screen on that game.
   const home = await read('../renderer/js/views/home.js');
   assert.match(home, /updateDownloadsBtn\(\)/);
   assert.match(home, /\['downloading', 'installing', 'starting', 'queued'\]/);
   assert.match(home, /btn\.hidden = !shown/);
   assert.match(home, /router\.open\('downloads'/);
-  assert.match(await read('../renderer/css/xbox.css'), /tb-downloads/);
   // PUBG on the TV (2026-12-25): launcher showed 44,5/47,3 GB while
   // Steam showed 43,0/47,3 — the I/O estimate ran ahead and the
   // never-backwards lock kept it there. The GB shown are now Steam's
@@ -2791,4 +2801,75 @@ test('V57: controllers, exact GB, download button, pause while playing, storage 
   const input = await read('../renderer/js/input.js');
   assert.match(input, /lastFocusAsk/);
   assert.match(input, /state\.window\.focused === true/);
+});
+
+test('web screens: pointer always on show, every button named and working', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // The pointer is visible on the media/browser box (it was missing
+  // there, so YouTube/YT Music/Browser showed no pointer at all), big
+  // and high-contrast with a centre dot, above the page.
+  const socialCss = await read('../renderer/css/social.css');
+  assert.match(socialCss, /\.media-web-box\.pointing \.wp-cursor \{ opacity: 1; \}/);
+  assert.match(socialCss, /\.media-hints\.hints/);
+  const setupCss = await read('../renderer/css/setup.css');
+  assert.match(setupCss, /\.wp-cursor::after/);
+  assert.match(setupCss, /width: 4\.2rem/);
+  // The in-page copy (the native page sits over the launcher's own
+  // drawing) matches, and is put back if the page wipes it.
+  const bridge = await read('../renderer/js/bridge.js');
+  assert.match(bridge, /4\.2 \* r/);
+  assert.match(bridge, /_cursorAtMs/);
+  assert.match(bridge, /stale/);
+  // Smooth, eased movement that never parks outside the page.
+  const pointer = await read('../renderer/js/ui/webpointer.js');
+  assert.match(pointer, /this\.vx \+=/);
+  assert.match(pointer, /clamp\(this\.x, 2,/);
+  assert.match(pointer, /scrollX\(dir\)/);
+  // Shown before layout, it centres on the first sized frame instead
+  // of parking in the top-left corner.
+  assert.match(pointer, /this\.x === null && this\.box\.clientWidth\) this\.show\(\)/);
+  // One shared command set, drawn complete in both hint bars.
+  const controls = await read('../renderer/js/ui/webcontrols.js');
+  for (const hint of ['Move pointer', 'Click', 'Navigate', 'Play / Pause', 'Search', 'Scroll', '−10s / +10s', 'Open (Enter)', 'Reload', 'Address', 'Previous / next page', 'Zoom', 'Enter', 'Back']) {
+    assert.ok(controls.includes(`'${hint}'`), hint);
+  }
+  assert.match(controls, /trackHistory/);
+  assert.match(controls, /history\.back\(\)/);
+  assert.match(controls, /mediaToggle/);
+  assert.match(controls, /mediaSeek/);
+  const media = await read('../renderer/js/ui/mediaweb.js');
+  assert.match(media, /renderHints\(hints, MEDIA_HINTS\)/);
+  assert.match(media, /pointer\.show\(\);/);
+  assert.match(media, /ARROWS\[action\]/);
+  assert.match(media, /action === 'x'[\s\S]*mediaToggle/);
+  assert.match(media, /action === 'y'[\s\S]*keyboard\(\)/);
+  assert.match(media, /mediaSeek\(web, action === 'l2' \? -10 : 10\)/);
+  assert.match(media, /if \(!history\.back\(\)\) close\(\)/);
+  assert.match(media, /web\.remove\(\); \/\/ the page is destroyed/);
+  const browser = await read('../renderer/js/ui/browserweb.js');
+  assert.match(browser, /renderHints\(hints, BROWSER_HINTS\)/);
+  assert.match(browser, /pointer\.show\(\);/);
+  // Cross always clicks where the pointer is: no bar-focus guessing.
+  assert.doesNotMatch(browser, /pointer\.y < 40/);
+  assert.doesNotMatch(browser, /FocusList/);
+  assert.match(browser, /action === 'confirm'\) pointer\.click\(\)/);
+  assert.match(browser, /pageReload\(web\)/);
+  assert.match(browser, /setZoom\(zoom \+ 0\.1\)/);
+  assert.match(browser, /history\.forward\(\)/);
+  assert.match(browser, /browser-url/);
+  // The pad's keys reach the page through a closed list in the backend.
+  const webviewRs = await read('../src-tauri/src/webview.rs');
+  assert.match(webviewRs, /fn key_event/);
+  for (const key of ['"ArrowUp"', '"ArrowDown"', '"ArrowLeft"', '"ArrowRight"', '"Space"', '"Enter"']) {
+    assert.ok(webviewRs.includes(key), key);
+  }
+  // Social/setup keep the same pointer (no forked behaviour).
+  assert.match(await read('../renderer/js/ui/social.js'), /new WebPointer/);
+  assert.match(await read('../renderer/js/views/setup.js'), /new WebPointer/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Move pointer'], 'Mover ponteiro');
+  assert.equal(pt['Navigate'], 'Navegar');
+  assert.equal(pt['Previous / next page'], 'Página anterior / seguinte');
+  assert.equal(pt['Open (Enter)'], 'Abrir (Enter)');
 });

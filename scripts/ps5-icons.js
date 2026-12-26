@@ -103,7 +103,6 @@ const MAP = {
   accessibility: 'accessibility',
   palette: 'appearance',
   globe: 'language',
-  wifi: 'network',
   // Media and captures
   play: 'control_play',
   playSolid: 'control_play',

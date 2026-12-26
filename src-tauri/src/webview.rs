@@ -521,14 +521,40 @@ pub async fn input(app: &AppHandle, id: u32, ev: Value, zoom: f64) -> Result<Val
         "mouseUp" => ("Input.dispatchMouseEvent", json!({ "type": "mouseReleased", "x": x, "y": y, "button": ev["button"].as_str().unwrap_or("left"), "clickCount": ev["clickCount"].as_i64().unwrap_or(1) })),
         // Electron's wheel delta is the other way round (negative scrolls down).
         "mouseWheel" => ("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": -crate::util::num(&ev["deltaX"]), "deltaY": -crate::util::num(&ev["deltaY"]) })),
-        // Enter, the send key in the social chats (ui/social.js, square).
-        "keyDown" | "keyUp" if ev["keyCode"].as_str() == Some("Enter") => (
-            "Input.dispatchKeyEvent",
-            json!({ "type": if ev["type"] == "keyDown" { "keyDown" } else { "keyUp" }, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 }),
-        ),
+        // The pad's keys in the page: Enter (the send key in the social
+        // chats, and Options on the web screens), the arrows (YouTube's
+        // TV screen navigates by them), Space (play/pause), Escape and
+        // the paging keys. Nothing else is let through.
+        "keyDown" | "keyUp" if key_event(ev["keyCode"].as_str().unwrap_or("")).is_some() => {
+            let (key, code, vk) = key_event(ev["keyCode"].as_str().unwrap_or("")).unwrap();
+            (
+                "Input.dispatchKeyEvent",
+                json!({ "type": if ev["type"] == "keyDown" { "keyDown" } else { "keyUp" }, "key": key, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk }),
+            )
+        }
         _ => return Ok(Value::Null),
     };
     cdp_call(app, id, method, params.to_string()).await
+}
+
+/// The keys the pad may send into a page (see input()): the DOM key,
+/// its code and the Windows virtual-key code, by the name the renderer
+/// sends. A closed list, so a page never receives arbitrary keys.
+fn key_event(name: &str) -> Option<(&'static str, &'static str, i64)> {
+    Some(match name {
+        "Enter" => ("Enter", "Enter", 13),
+        "Space" => (" ", "Space", 32),
+        "Escape" => ("Escape", "Escape", 27),
+        "ArrowUp" => ("ArrowUp", "ArrowUp", 38),
+        "ArrowDown" => ("ArrowDown", "ArrowDown", 40),
+        "ArrowLeft" => ("ArrowLeft", "ArrowLeft", 37),
+        "ArrowRight" => ("ArrowRight", "ArrowRight", 39),
+        "PageUp" => ("PageUp", "PageUp", 33),
+        "PageDown" => ("PageDown", "PageDown", 34),
+        "Home" => ("Home", "Home", 36),
+        "End" => ("End", "End", 35),
+        _ => return None,
+    })
 }
 
 pub async fn insert_text(app: &AppHandle, id: u32, text: String) -> Result<Value, String> {

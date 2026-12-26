@@ -15,7 +15,6 @@
 
 import { state, emit } from './state.js';
 import { setLightTheme } from './ui/ps5light.js';
-import { applyInterfaceMode, isXboxMode } from './ui/xboxmode.js';
 
 // Official store key art for the game themes. It is one still picture,
 // loaded only when that theme is selected; there is no animated banner.
@@ -266,20 +265,14 @@ export function designPreview(id = appearance()) {
 export function applyAppearance() {
   const id = appearance();
   const root = document.documentElement;
-  // Interface mode (V44): PS5 = attribute absent, so no Xbox rule can
-  // match; Xbox = data-interface="xbox" in both documents (main window
-  // and the in-game overlay), live on setting change. In Xbox mode the
-  // PS5 design/theme art is not applied (each mode keeps its own
-  // settings; the saved PS5 design returns untouched in PS5 mode).
-  applyInterfaceMode();
-  if (isXboxMode() || id === 'ps5') delete root.dataset.appearance;
+  if (id === 'ps5') delete root.dataset.appearance;
   else root.dataset.appearance = id;
   // The PS5 leaves the focus and the menus alone; this colours them too.
-  if (!isXboxMode() && state.settings && state.settings.designFocus) root.dataset.designUi = '';
+  if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
   // Theme Icons (default on): off returns the top/quick-menu icons to the
   // original look even with a game theme on; art, colours and effect stay.
-  if (!isXboxMode() && (!state.settings || state.settings.themeIcons !== false)) root.dataset.themeIcons = '';
+  if (!state.settings || state.settings.themeIcons !== false) root.dataset.themeIcons = '';
   else delete root.dataset.themeIcons;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light);
 }

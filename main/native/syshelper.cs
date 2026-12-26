@@ -274,9 +274,6 @@ namespace PS5GameLauncher
                 case "btDisconnect": return Bluetooth.SetConnection(Str(req, "address"), false);
                 case "btPadConnect": return Bluetooth.PadConnect(Str(req, "address"));
                 case "btPadDisconnect": return Bluetooth.PadDisconnect(Str(req, "address"));
-                case "wifi": return Wifi.State();
-                case "wifiConnect": return Wifi.Connect(Str(req, "ssid"), Str(req, "password"));
-                case "wifiDisconnect": return Wifi.Disconnect();
                 case "btPair": return Bluetooth.Pair(Str(req, "device"));
                 case "btUnpair": return Bluetooth.Unpair(Str(req, "device"));
                 case "btScanStart": return BtScan.Start();
@@ -8091,90 +8088,4 @@ namespace PS5GameLauncher
             return 0;
         }
     }
-    // Wi-Fi through netsh, only when the quick-menu panel is open:
-    // current network, visible networks, connect (saved profile, or a
-    // password from the on-screen keyboard) and disconnect.
-    static class Wifi
-    {
-        static string Netsh(string args)
-        {
-            try
-            {
-                var psi = new System.Diagnostics.ProcessStartInfo("netsh", args)
-                {
-                    UseShellExecute = false, RedirectStandardOutput = true,
-                    RedirectStandardError = true, CreateNoWindow = true,
-                };
-                using (var proc = System.Diagnostics.Process.Start(psi))
-                {
-                    string outText = proc.StandardOutput.ReadToEnd();
-                    proc.WaitForExit(15000);
-                    return outText;
-                }
-            }
-            catch { return ""; }
-        }
-        static string Field(string line)
-        {
-            int i = line.IndexOf(':');
-            return i < 0 ? "" : line.Substring(i + 1).Trim();
-        }
-        public static object State()
-        {
-            string current = "", signal = "";
-            foreach (var line in Netsh("wlan show interfaces").Split('\n'))
-            {
-                string l = line.Trim();
-                if (l.StartsWith("SSID") && !l.StartsWith("BSSID")) current = Field(l);
-                if (l.StartsWith("Signal") || l.StartsWith("Sinal")) signal = Field(l);
-            }
-            var nets = new List<object>();
-            string ssid = null; int best = -1; string auth = "";
-            Action flush = () =>
-            {
-                if (!string.IsNullOrEmpty(ssid))
-                    nets.Add(new Dictionary<string, object> { { "ssid", ssid }, { "signal", best }, { "secured", auth.Length > 0 && !auth.ToLowerInvariant().Contains("open") && !auth.ToLowerInvariant().Contains("abert") }, { "connected", ssid == current } });
-                ssid = null; best = -1; auth = "";
-            };
-            foreach (var line in Netsh("wlan show networks mode=bssid").Split('\n'))
-            {
-                string l = line.Trim();
-                if (l.StartsWith("SSID ") || l.StartsWith("SSID\t")) { flush(); ssid = Field(l); }
-                else if (l.StartsWith("Authentication") || l.StartsWith("Autentica")) auth = Field(l);
-                else if (l.StartsWith("Signal") || l.StartsWith("Sinal"))
-                {
-                    int v; if (int.TryParse(Field(l).TrimEnd('%'), out v) && v > best) best = v;
-                }
-            }
-            flush();
-            return new Dictionary<string, object> { { "current", current }, { "signal", signal }, { "networks", nets } };
-        }
-        static string Xml(string s)
-        {
-            return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
-        }
-        public static object Connect(string ssid, string password)
-        {
-            if (string.IsNullOrEmpty(ssid)) throw new Exception("No network chosen.");
-            string q = "\"" + ssid.Replace("\"", "") + "\"";
-            if (!string.IsNullOrEmpty(password))
-            {
-                string hex = string.Concat(System.Text.Encoding.UTF8.GetBytes(ssid).Select(b => b.ToString("X2")));
-                string profile = "<?xml version=\"1.0\"?>\n<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>" + Xml(ssid) + "</name><SSIDConfig><SSID><hex>" + hex + "</hex><name>" + Xml(ssid) + "</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" + Xml(password) + "</keyMaterial></sharedKey></security></MSM></WLANProfile>";
-                string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ps5-wifi.xml");
-                System.IO.File.WriteAllText(file, profile);
-                try { Netsh("wlan add profile filename=\"" + file + "\" user=current"); }
-                finally { try { System.IO.File.Delete(file); } catch { } }
-            }
-            string outText = Netsh("wlan connect name=" + q + " ssid=" + q);
-            if (outText.ToLowerInvariant().Contains("success") || outText.ToLowerInvariant().Contains("xito")) return true;
-            throw new Exception("Windows could not connect to that network. Check the password and try again.");
-        }
-        public static object Disconnect()
-        {
-            Netsh("wlan disconnect");
-            return true;
-        }
-    }
-
 }

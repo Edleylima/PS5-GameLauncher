@@ -305,21 +305,34 @@ body.in-setup #toasts > :not(.during-setup) {
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.15s var(--ease);
-  z-index: 2;
+  z-index: 6;
 }
 
 .wp-cursor::before {
   content: "";
   position: absolute;
-  left: -1.6rem;
-  top: -1.6rem;
-  width: 3.2rem;
-  height: 3.2rem;
+  left: -2.1rem;
+  top: -2.1rem;
+  width: 4.2rem;
+  height: 4.2rem;
   box-sizing: border-box;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.32);
-  border: 0.28rem solid #fff;
-  box-shadow: 0 0 0 0.12rem rgba(0, 0, 0, 0.45), 0 0.5rem 1.4rem rgba(0, 0, 0, 0.45);
+  background: rgba(255, 255, 255, 0.28);
+  border: 0.34rem solid #fff;
+  box-shadow: 0 0 0 0.16rem rgba(0, 0, 0, 0.65), inset 0 0 0 0.12rem rgba(0, 0, 0, 0.35), 0 0.5rem 1.4rem rgba(0, 0, 0, 0.5);
+}
+
+/* The exact click point, readable over a bright video frame. */
+.wp-cursor::after {
+  content: "";
+  position: absolute;
+  left: -0.35rem;
+  top: -0.35rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.14rem rgba(0, 0, 0, 0.65);
 }
 
 .wp-cursor.press::before {

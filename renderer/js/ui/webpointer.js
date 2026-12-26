@@ -9,7 +9,7 @@ import { rightStick } from '../input.js';
 import { sfx } from '../sound.js';
 import { t } from '../i18n.js';
 
-const DEAD = 0.18; // stick travel ignored around the middle
+const DEAD = 0.15; // stick travel ignored around the middle
 const WHEEL = 120; // one notch of a mouse wheel
 
 export class WebPointer {
@@ -33,6 +33,8 @@ export class WebPointer {
     this.on = false;
     this.last = 0;
     this.wheelAcc = 0;
+    this.vx = 0; // smoothed velocity, px/s: the pointer eases in and out
+    this.vy = 0;
     this.typing = false;
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
@@ -45,12 +47,24 @@ export class WebPointer {
   }
 
   show() {
+    this.on = true;
+    this.box.classList.add('pointing');
+    if (!this.box.clientWidth) {
+      // Shown before the box is laid out (the screen is still being
+      // mounted): centre it on the first frame that has a size,
+      // instead of parking it in the top-left corner.
+      this.x = null;
+      this.y = null;
+      return;
+    }
     if (this.x === null) {
       this.x = this.box.clientWidth / 2;
       this.y = this.box.clientHeight / 2;
     }
-    this.on = true;
-    this.box.classList.add('pointing');
+    // Never parked outside the page (a resize, a smaller box): the
+    // pointer is always on show while its screen is.
+    this.x = clamp(this.x, 2, Math.max(2, this.box.clientWidth - 3));
+    this.y = clamp(this.y, 2, Math.max(2, this.box.clientHeight - 3));
     this.place();
     this.hover();
   }
@@ -66,7 +80,10 @@ export class WebPointer {
 
   /** Where the pointer is, in the page view (which fills the box). */
   at() {
-    return { x: Math.round(this.x), y: Math.round(this.y) };
+    return {
+      x: Math.round(this.x ?? this.box.clientWidth / 2),
+      y: Math.round(this.y ?? this.box.clientHeight / 2),
+    };
   }
 
   send(ev) {
@@ -87,10 +104,15 @@ export class WebPointer {
   loop(now) {
     if (this.dead || !this.box.isConnected) return;
     if (!document.hidden && !document.body.classList.contains('asleep')) {
+      if (this.on && this.x === null && this.box.clientWidth) this.show();
       const dt = Math.min(0.05, (now - (this.last || now)) / 1000);
       this.last = now;
       const { x, y } = rightStick();
       const mag = Math.hypot(x, y);
+      if (mag <= DEAD) {
+        this.vx = 0;
+        this.vy = 0;
+      }
       if (mag > DEAD && !this.typing) {
         // Not while the on-screen keyboard (or anything else) is up over the page.
         // (The overlay the page itself is in doesn't count: a sign-in page, ui/weblogin.js.)
@@ -102,17 +124,22 @@ export class WebPointer {
           if (!this.on) this.onWake();
           if (this.on) {
             // Slow near the middle for aiming, this.speed page widths a
-            // second at full tilt (Settings › Social for the chat pages).
-            const k = Math.pow(Math.min(1, (mag - DEAD) / (1 - DEAD)), 2);
+            // second at full tilt (Settings › Social for the chat pages),
+            // eased in and out so it glides instead of jumping, and kept
+            // just inside the page so it never vanishes at an edge.
+            const k = Math.pow(Math.min(1, (mag - DEAD) / (1 - DEAD)), 1.6);
             const speed = k * this.box.clientWidth * this.speed;
             const w = this.box.clientWidth;
             const hgt = this.box.clientHeight;
-            this.x = clamp(this.x + (x / mag) * speed * dt, 0, w - 1);
-            this.y = clamp(this.y + (y / mag) * speed * dt, 0, hgt - 1);
+            const ease = 1 - Math.exp(-dt * 14);
+            this.vx += ((x / mag) * speed - this.vx) * ease;
+            this.vy += ((y / mag) * speed - this.vy) * ease;
+            this.x = clamp(this.x + this.vx * dt, 2, Math.max(2, w - 3));
+            this.y = clamp(this.y + this.vy * dt, 2, Math.max(2, hgt - 3));
             this.place();
             this.hover();
             // Held against the top or bottom edge: the page scrolls that way.
-            const edge = (this.y <= 1 && y < -0.4) || (this.y >= hgt - 2 && y > 0.4) ? y : 0;
+            const edge = (this.y <= 3 && y < -0.4) || (this.y >= hgt - 4 && y > 0.4) ? y : 0;
             if (edge) {
               this.wheelAcc += edge * 1400 * dt;
               if (Math.abs(this.wheelAcc) >= 40) {
@@ -137,10 +164,15 @@ export class WebPointer {
     this.wheel(dir * WHEEL * 2.5);
   }
 
+  scrollX(dir) {
+    this.send({ type: 'mouseWheel', ...this.at(), deltaX: -dir * WHEEL * 2.5, deltaY: 0, canScroll: true });
+  }
+
   /** Cross: a click where the pointer is; a text field gets the keyboard. */
   async click() {
     const web = this.getWeb();
     if (!web) return;
+    if (!this.on) this.show();
     const p = this.at();
     try {
       web.focus();

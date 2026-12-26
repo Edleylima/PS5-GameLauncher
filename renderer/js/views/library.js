@@ -13,7 +13,6 @@ import { gameOptions, isRunning, launchGame } from '../ui/gameactions.js';
 import { addGamesMenu } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
 import { t } from '../i18n.js';
-import { isXboxMode } from '../ui/xboxmode.js';
 
 const COLS = 5;
 const SORTS = [
@@ -123,7 +122,7 @@ export class LibraryView {
         'header',
         { class: 'lib-header' },
         h('div', { class: 'lib-badge', html: icon('psLibrary') }),
-        h('div', { class: 'lib-title', text: t(isXboxMode() ? 'My Games and Apps' : 'Game Library') })
+        h('div', { class: 'lib-title', text: t('Game Library') })
       ),
       h('nav', { class: 'lib-tabs' }, ...this.tabEls),
       this.filterBtn,
@@ -648,7 +647,7 @@ export class LibraryView {
 
   show(params = {}, dir) {
     const title = this.el.querySelector('.lib-title');
-    if (title) title.textContent = t(isXboxMode() ? 'My Games and Apps' : 'Game Library');
+    if (title) title.textContent = t('Game Library');
     this.finishExit();
     // From Home's tile: no screen change (see playEntry); set before anything measures.
     if (params.fromHome) this.el.classList.add('from-home');

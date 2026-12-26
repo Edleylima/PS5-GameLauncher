@@ -244,10 +244,6 @@ class SystemBridge extends EventEmitter {
     return this.request('btPadDisconnect', { address }, 15000);
   }
 
-  wifiState() { return this.request('wifi', {}, 20000); }
-  wifiConnect(ssid, password) { return this.request('wifiConnect', { ssid, password }, 30000); }
-  wifiDisconnect() { return this.request('wifiDisconnect', {}, 15000); }
-
   bluetoothPair(id) {
     return this.request('btPair', { device: id }, 70000);
   }

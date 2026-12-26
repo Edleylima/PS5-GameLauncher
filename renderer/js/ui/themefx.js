@@ -121,9 +121,6 @@ const EFFECT_COLORS = {
 };
 
 function wanted() {
-  // Xbox mode: the green Waves/Ribbons/Ripple live in css/xbox.css;
-  // the PS5 particle effects stay in PS5 mode.
-  if (state.settings?.interfaceMode === 'xbox') return 'off';
   if (state.asleep || document.hidden || state.settings?.reduceMotion) return 'off';
   const choice = state.settings?.themeEffect || 'auto';
   if (choice === 'off') return 'off';
@@ -975,5 +972,5 @@ window.addEventListener('resize', () => {
 document.addEventListener('visibilitychange', syncThemeFx);
 on('sleep', syncThemeFx);
 on('settings', (k) => {
-  if (k === null || ['appearance', 'themeEffect', 'themeEffectColor', 'themeQuality', 'reduceMotion', 'interfaceMode', 'xboxEffect'].includes(k)) syncThemeFx();
+  if (k === null || ['appearance', 'themeEffect', 'themeEffectColor', 'themeQuality', 'reduceMotion'].includes(k)) syncThemeFx();
 });

@@ -1,4 +1,4 @@
-// Friends and messages, in both interface modes. The main screen is the
+// Friends and messages. The main screen is the
 // launcher's own, in the Game Base's dress (the quick menu's social panel):
 // Steam friends with their presence, Discord conversations and servers —
 // all easy on the pad, nothing heavy open. Choosing a conversation opens

@@ -228,33 +228,6 @@
   gap: 3.6rem;
   padding-top: 2.6rem;
 }
-
-/* Xbox mode: square, flat dark, accent on the chosen tab (as in
-   css/xbox.css for the guide and shortcuts). */
-html[data-interface="xbox"] .social-overlay { background: rgba(0, 0, 0, 0.78); }
-html[data-interface="xbox"] .social {
-  border-radius: 0.6rem;
-  background: rgba(27, 27, 27, 0.97);
-}
-html[data-interface="xbox"] .social-head-ic,
-html[data-interface="xbox"] .social-av,
-html[data-interface="xbox"] .social-notice-ic { border-radius: 0.6rem; }
-html[data-interface="xbox"] .social-tabs { border-radius: 0.6rem; background: rgba(255, 255, 255, 0.08); }
-html[data-interface="xbox"] .social-tab { border-radius: 0.5rem; }
-html[data-interface="xbox"] .social-tab.on {
-  background: var(--xbox-accent, #107c10);
-  color: #fff;
-}
-html[data-interface="xbox"] .social-row { border-radius: 0.5rem; --fx-r: 0.5rem; }
-html[data-interface="xbox"] .social-row.focused { background: rgba(255, 255, 255, 0.14); }
-html[data-interface="xbox"] .social-chip {
-  border-radius: 0.5rem;
-  background: rgba(16, 124, 16, 0.35);
-  color: #a7e8a7;
-}
-html[data-interface="xbox"] .social-badge { border-radius: 0.5rem; background: var(--xbox-accent, #107c10); }
-html[data-interface="xbox"] .social-dot { border-color: rgba(27, 27, 27, 0.97); }
-
 /* Discord three columns: servers | text channels | messages. */
 .social { width: 156rem; }
 .social-list.cols { overflow: hidden; display: flex; }
@@ -409,13 +382,6 @@ html[data-interface="xbox"] .social-dot { border-color: rgba(27, 27, 27, 0.97); 
 }
 .social-reply-main svg { width: 2.8rem; height: 2.8rem; }
 .social-reply-sub { font-size: 2rem; color: var(--text-2); }
-
-html[data-interface="xbox"] .social-col-row,
-html[data-interface="xbox"] .social-reply { border-radius: 0.5rem; --fx-r: 0.5rem; }
-html[data-interface="xbox"] .social-av.sm { border-radius: 0.5rem; }
-html[data-interface="xbox"] .social-msg-av img,
-html[data-interface="xbox"] .social-msg-av span { border-radius: 0.5rem; }
-
 /* The service's own web page filling the screen (Discord Web, Steam Chat
    on the web). It exists only while this screen is open; the veil covers
    it while it loads (and the bridge hides the live page under it). */
@@ -464,13 +430,16 @@ html[data-interface="xbox"] .social-msg-av span { border-radius: 0.5rem; }
   pointer-events: none;
   overflow: hidden;
 }
-
-html[data-interface="xbox"] .social-web { border-radius: 0.6rem; }
-
-/* YouTube / YouTube Music (ui/mediaweb.js) */
-.media-web-box { position: absolute; inset: 13vh 4vw 11vh; border-radius: 18px; overflow: hidden; background: #000; }
+/* YouTube / YouTube Music / Browser (ui/mediaweb.js, ui/browserweb.js):
+   the page, a pointer that is always on show over it, and one discreet
+   bar at the foot naming what every button does. */
+.media-web-overlay .sel-title { top: 3.2vh; left: 3.5vw; font-size: 4.2vh; }
+.media-web-box { position: absolute; inset: 10.5vh 3.5vw 15vh; border-radius: 18px; overflow: hidden; background: #000; box-shadow: 0 0 0 0.15rem rgba(255,255,255,.12), 0 2rem 5rem rgba(0,0,0,.45); }
+.media-web-box.pointing { box-shadow: 0 0 0 0.3rem rgba(255,255,255,.85), 0 2rem 5rem rgba(0,0,0,.45); }
+.media-web-box.pointing .wp-cursor { opacity: 1; }
 .media-webview { width: 100%; height: 100%; }
-.media-web-note { position: absolute; left: 4vw; right: 4vw; bottom: 6.5vh; text-align: center; opacity: .75; font-size: 1.6vh; }
-.browser-bar { position: absolute; top: 8.5vh; left: 4vw; right: 4vw; display: flex; gap: 1vw; z-index: 3; }
-.browser-btn { padding: 1vh 1.6vw; border-radius: 999px; background: rgba(255,255,255,.12); color: #fff; font-size: 1.8vh; }
-.browser-box { inset: 15vh 4vw 7vh; }
+.media-web-note { position: absolute; left: 3.5vw; right: 3.5vw; bottom: 9.6vh; text-align: center; opacity: .75; font-size: 1.55vh; }
+.media-hints.hints { left: 3.5vw; right: 3.5vw; bottom: 2vh; justify-content: center; flex-wrap: wrap; gap: 1.2rem 2.4rem; font-size: 1.65rem; padding: 1.4rem 2.4rem; border-radius: 1.6rem; background: rgba(10,12,24,.72); box-shadow: inset 0 0 0 0.12rem rgba(255,255,255,.1); }
+.browser-bar { position: absolute; top: 8.6vh; left: 3.5vw; right: 3.5vw; display: flex; z-index: 3; }
+.browser-url { flex: 1; min-width: 0; padding: 0.9vh 1.6vw; border-radius: 999px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.85); font-size: 1.7vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.browser-box { inset: 14.5vh 3.5vw 11.5vh; }

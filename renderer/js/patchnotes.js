@@ -4,6 +4,24 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.58.0': {
+    from: '2.57.0',
+    sections: [
+      {
+        id: 'web', icon: 'guide', title: 'YouTube, YouTube Music and Browser',
+        items: [
+          ["Web Screens, 100% Controller", "The Browser, YouTube and YouTube Music controls were redone: the pointer is big, always visible and starts in the middle of the screen instead of vanishing or appearing in a corner. The right stick moves it smoothly, Cross clicks where it points, Circle goes back and closes the screen at the first page, the left stick navigates the videos, Square plays and pauses, Triangle opens the on-screen keyboard for searching and signing in, L1 and R1 scroll the page, and L2 and R2 jump back and forward 10 seconds in a video or zoom in the Browser. A bar at the bottom of the three screens says what each button does, in Portuguese. Leaving still closes and destroys the page, so nothing stays running behind it or while you play."],
+        ],
+      },
+      {
+        id: 'removed', icon: 'check', title: 'Removed',
+        items: [
+          ["Wi-Fi Removed", "The Wi-Fi card and panel from the Quick Menu are gone, the whole feature removed with no dead option left in Settings."],
+          ["Xbox Interface Mode Removed", "The Xbox interface mode inside the launcher is gone; only the PS5 interface remains. If Xbox mode was saved in your settings, the launcher switches to PS5 by itself, keeping your library, settings and avatar. Your Xbox account, library and Game Pass stay, and the Windows Xbox mode that starts this PC is untouched: a tap on PS still opens the Quick Menu and holding PS still belongs to Windows."],
+        ],
+      },
+    ],
+  },
   '2.57.0': {
     from: '2.56.0',
     sections: [

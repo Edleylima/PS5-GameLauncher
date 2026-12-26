@@ -15,7 +15,6 @@ import { openBrowser } from '../ui/browserweb.js';
 import { launchGame, continueGame, openApp, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
-import { isXboxMode } from '../ui/xboxmode.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
 import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } from '../ui/quickorder.js';
@@ -346,7 +345,6 @@ export class QuickMenu {
       { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
       { id: 'sound', icon: 'volume', label: 'Sound', panel: () => this.soundPanel() },
       { id: 'bluetooth', icon: 'bluetooth', label: 'Bluetooth', panel: () => this.bluetoothPanel() },
-      { id: 'wifi', icon: 'wifi', label: 'Wi-Fi', panel: () => this.wifiPanel() },
       { id: 'youtube', icon: 'play', label: 'YouTube', run: () => { close(); openMediaWeb('youtube'); } },
       { id: 'ytmusic', icon: 'music', label: 'YouTube Music', run: () => { close(); openMediaWeb('ytmusic'); } },
       { id: 'browser', icon: 'globe', label: 'Browser', run: () => { close(); openBrowser(); } },
@@ -1045,11 +1043,6 @@ export class QuickMenu {
       this.scrollToRow(this.panel.nav.current);
     }
     this.barNav.els.forEach((el, i) => el.classList.toggle('active', !!this.panel && i === this.panel.index));
-    // Xbox Guide: the tab row slides so the focused tab stays in the panel.
-    if (isXboxMode() && this.barRow) {
-      const x = Math.max(0, this.barNav.index * 6.4 - 38.4);
-      this.barRow.style.transform = `translateX(${-x}rem)`;
-    } else if (this.barRow) this.barRow.style.transform = '';
     if (this.panel) this.panel.nav.els.forEach((el) => this.renderRow(el));
   }
 
@@ -2212,50 +2205,6 @@ export class QuickMenu {
     }
   }
 
-  wifiPanel() {
-    // Read only while this panel is open; nothing polls behind it.
-    if (!this._wifi) {
-      this._wifi = { loading: true, networks: [] };
-      api.wifiState().then((w) => { this._wifi = w || { networks: [] }; this.ctl && this.panelIs('wifi') && this.rebuildPanel(); }).catch(() => { this._wifi = { error: true, networks: [] }; this.ctl && this.panelIs('wifi') && this.rebuildPanel(); });
-    }
-    const w = this._wifi;
-    const rows = [];
-    if (w.loading) rows.push({ icon: 'wifi', label: 'Wi-Fi', value: 'Checking…' });
-    else if (w.error) rows.push({ icon: 'wifi', label: 'Wi-Fi', sub: 'No Wi-Fi adapter found', value: 'Unavailable' });
-    else {
-      if (!w.current) rows.push({ icon: 'wifi', label: 'Not connected', value: '' });
-      for (const n of (w.networks || []).slice(0, 8)) {
-        rows.push({
-          icon: 'wifi', label: n.ssid,
-          sub: n.connected ? 'Connected' : n.secured ? 'Password needed' : 'Open network',
-          value: n.signal >= 0 ? `${n.signal}%` : '',
-          run: async () => {
-            if (n.connected) {
-              if (await confirmDialog({ title: t('Disconnect from {name}?', { name: n.ssid }), message: 'The internet will stop until you connect again.', confirmLabel: 'Disconnect', danger: true })) {
-                await api.wifiDisconnect().catch(() => {});
-                this._wifi = null; this.ctl && this.panelIs('wifi') && this.rebuildPanel();
-              }
-              return;
-            }
-            let password = '';
-            if (n.secured) {
-              password = await textDialog({ title: t('Password for {name}', { name: n.ssid }), secret: true });
-              if (password == null) return;
-            }
-            try {
-              await api.wifiConnect(n.ssid, password || '');
-              pushNotification({ title: t('Connected to {name}', { name: n.ssid }), icon: 'wifi', kind: 'system' });
-            } catch (e) {
-              pushNotification({ error: true, title: t('Couldn’t connect to {name}', { name: n.ssid }), body: t(String((e && e.message) || e)), icon: 'info', kind: 'system' });
-            }
-            this._wifi = null; this.ctl && this.panelIs('wifi') && this.rebuildPanel();
-          },
-        });
-      }
-    }
-    return { title: 'Wi-Fi', rows };
-  }
-
   bluetoothPanel() {
     const bt = sys.bt;
     if (!bt) {
@@ -2612,7 +2561,7 @@ export class QuickMenu {
    * running in the background, oldest first. Picking one closes the menu and
    * brings the app forward (openApp); the row under it (or Options on it)
    * closes that app, after asking. Nothing here closes an app on its own:
-   * only Edley's explicit choice does, in PS5 mode and Xbox Guide alike.
+   * only Edley's explicit choice does.
    */
   appTrayPanel() {
     const apps = runningAppEntries(state.games, state.runningApps, state.runningAppsSince);
@@ -2682,39 +2631,6 @@ export class QuickMenu {
   /* ---------------------------------------------------------------- */
 
   handle(action) {
-    // Xbox Guide: LB/RB switch the icon tabs across the top (opening
-    // their panels), recents are a vertical list (up/down), and the
-    // freeze/close machinery underneath is exactly the quick menu's.
-    if (isXboxMode() && !this.customizing && !this.adjusting && (action === 'l1' || action === 'r1')) {
-      const d = action === 'l1' ? -1 : 1;
-      const next = this.barNav.index + d;
-      if (next < 0 || next >= this.items.length) sfx.bump();
-      else {
-        this.barNav.set(next);
-        if (this.items[next].panel) this.openPanel(next);
-        else {
-          if (this.panel) this.closePanelQuiet();
-          this.zone = 'bar';
-          sfx.move();
-          this.applyFocus();
-        }
-      }
-      return true;
-    }
-    if (isXboxMode() && this.zone === 'cards' && !this.customizing) {
-      if (action === 'up' || action === 'down') {
-        this.cardMouse = false;
-        if (this.cardNav.move(action === 'up' ? -1 : 1)) sfx.move();
-        else sfx.bump();
-        this.layoutCards();
-        return true;
-      }
-      if (action === 'right') { this.focus('bar', this.barNav.index); return true; }
-    }
-    if (isXboxMode() && this.zone === 'bar' && action === 'down' && !this.panel && this.cards.length) {
-      this.focus('cards', this.cardNav.index < 0 ? 0 : this.cardNav.index);
-      return true;
-    }
     if (this.customizing) {
       if (action === 'left' || action === 'right') {
         if (this.barNav.move(action === 'left' ? -1 : 1)) sfx.move();

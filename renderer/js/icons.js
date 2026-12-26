@@ -143,7 +143,6 @@ const P = {
   backspace: '<path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><path d="m18 9-6 6M12 9l6 6"/>',
   shift: '<path d="M12 3 3 12h5v8h8v-8h5z"/>',
   space: '<path d="M4 10v4h16v-4"/>',
-  wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/>',
   steam: '<circle cx="12" cy="12" r="10"/><circle cx="15.5" cy="9.5" r="2.5"/><path d="m13.4 11.3-3.9 2.9M2.6 14.5l4.4 1.8"/><circle cx="8.6" cy="15.6" r="2"/>',
   pause: '<rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/>',
   skipNext: '<path d="M5 5.2v13.6a.8.8 0 0 0 1.25.66l9.4-6.8a.8.8 0 0 0 0-1.32l-9.4-6.8A.8.8 0 0 0 5 5.2z" fill="currentColor" stroke="none"/><rect x="16.6" y="4.5" width="2.6" height="15" rx="1" fill="currentColor" stroke="none"/>',

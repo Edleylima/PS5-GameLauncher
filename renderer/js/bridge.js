@@ -227,9 +227,6 @@
     btRadio: 'bt:radio',
     btConnect: 'bt:connect',
     btPadConnect: 'bt:pad-connect',
-    wifiState: 'wifi:state',
-    wifiConnect: 'wifi:connect',
-    wifiDisconnect: 'wifi:disconnect',
     btPadDisconnect: 'bt:pad-disconnect',
     btPair: 'bt:pair',
     btUnpair: 'bt:unpair',
@@ -456,7 +453,6 @@
     const el = webs.get(p.id);
     if (!el) return;
     if (p.url) el._url = p.url;
-    if (p.type === 'url') return;
     if (p.type === 'close') el._gone = true;
     if (p.type === 'dom-ready') {
       el._live = true;
@@ -543,7 +539,7 @@
     const r = rootPx() / z;
     const ease = getComputedStyle(document.documentElement).getPropertyValue('--ease').trim() || 'ease';
     const easeOut = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim() || 'ease-out';
-    const css = `.c{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .15s ${ease}}.c.on{opacity:1}.c::before{content:"";position:absolute;left:${-1.6 * r}px;top:${-1.6 * r}px;width:${3.2 * r}px;height:${3.2 * r}px;box-sizing:border-box;border-radius:50%;background:rgba(255,255,255,.32);border:${0.28 * r}px solid #fff;box-shadow:0 0 0 ${0.12 * r}px rgba(0,0,0,.45),0 ${0.5 * r}px ${1.4 * r}px rgba(0,0,0,.45)}.c.press::before{animation:p .22s ${easeOut}}@keyframes p{40%{transform:scale(.78);background:rgba(255,255,255,.6)}}`;
+    const css = `.c{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .15s ${ease}}.c.on{opacity:1}.c::before{content:"";position:absolute;left:${-2.1 * r}px;top:${-2.1 * r}px;width:${4.2 * r}px;height:${4.2 * r}px;box-sizing:border-box;border-radius:50%;background:rgba(255,255,255,.28);border:${0.34 * r}px solid #fff;box-shadow:0 0 0 ${0.16 * r}px rgba(0,0,0,.65),inset 0 0 0 ${0.12 * r}px rgba(0,0,0,.35),0 ${0.5 * r}px ${1.4 * r}px rgba(0,0,0,.5)}.c::after{content:"";position:absolute;left:${-0.35 * r}px;top:${-0.35 * r}px;width:${0.7 * r}px;height:${0.7 * r}px;border-radius:50%;background:#fff;box-shadow:0 0 0 ${0.14 * r}px rgba(0,0,0,.65)}.c.press::before{animation:p .22s ${easeOut}}@keyframes p{40%{transform:scale(.78);background:rgba(255,255,255,.6)}}`;
     return `(() => {
       let h = window.__ps5Pointer;
       if (!h || !h.isConnected) {
@@ -624,10 +620,16 @@
       }
       if (live) {
         const ck = cursorKey(el, box);
-        if (ck !== el._lastCursorKey) {
+        // A page that rebuilds itself (YouTube) can wipe the cursor's
+        // host out of its DOM; while the pointer is meant to be on
+        // show, put it back at most a little over once a second, so
+        // it never just disappears until the stick moves again.
+        const stale = box.classList.contains('pointing') && performance.now() - (el._cursorAtMs || 0) > 800;
+        if (ck !== el._lastCursorKey || stale) {
           el._lastCursorKey = ck;
+          el._cursorAtMs = performance.now();
           const cs = cursorScript(el, box);
-          if (cs !== el._lastCursor) {
+          if (cs !== el._lastCursor || stale) {
             el._lastCursor = cs;
             webCall('exec', { id: el._id, code: cs }).catch(() => {});
           }

@@ -117,13 +117,10 @@ const DEFAULT_SETTINGS = {
   // System › Appearance: ps5, or a PS5 30th Anniversary design: ps1 | ps2 | ps3 | ps4
   // (the background light, the colours, and the art made by scripts/ps5-themes.js)
   appearance: 'ps5',
-  interfaceMode: 'ps5', // 'ps5' | 'xbox' — the whole interface skin (V44)
   socialStartTab: 'discord', // Friends and Messages opens on this tab (V45)
   socialPointerSpeed: 'normal', // pointer speed in the chat web page: slow | normal | fast (V46)
   discordWithSocialScreen: true, // Discord app opens/closes with Friends and Messages (V47)
   minimizeSteamOnGameStart: true, // Steam minimizes when a game starts, never closes (V46)
-  xboxEffect: 'waves', // Xbox background effect: waves | ribbons | ripple | off
-  xboxAccent: '#107c10', // Xbox accent colour
   // With a design: also colour the focus ring, its glint and the menus (the
   // PS5 keeps those as in its own design), and show its band across Home.
   designFocus: false,
@@ -343,6 +340,23 @@ function start() {
   if (hadSettings && !/"setupDone"/.test(fs.readFileSync(settingsFile, 'utf8'))) {
     settings.data.setupDone = true;
     settings.saveSoon();
+  }
+  // V58: the Xbox interface mode and the quick menu's Wi-Fi card are gone.
+  // Drop their saved keys (a saved interfaceMode: 'xbox' lands on PS5, the
+  // only interface now) and the dead Wi-Fi id from the bar order/hidden
+  // list; library, avatar and every other setting stay as saved.
+  {
+    let migrated = false;
+    for (const k of ['interfaceMode', 'xboxEffect', 'xboxAccent']) {
+      if (k in settings.data) { delete settings.data[k]; migrated = true; }
+    }
+    for (const k of ['qmOrder', 'qmHidden']) {
+      if (Array.isArray(settings.data[k]) && settings.data[k].includes('wifi')) {
+        settings.data[k] = settings.data[k].filter((id) => id !== 'wifi');
+        migrated = true;
+      }
+    }
+    if (migrated) settings.saveSoon();
   }
   // Electron requires this before app readiness and before any windows exist.
   // Enabling again uses Electron's default GPU acceleration on the next launch.
@@ -2058,9 +2072,6 @@ function start() {
   ipcMain.handle('bt:radio', (_e, on) => system.bluetoothRadio(on));
   ipcMain.handle('bt:connect', (_e, address, connect) => system.bluetoothConnect(address, connect));
   ipcMain.handle('bt:pad-connect', (_e, address) => system.bluetoothPadConnect(address));
-  ipcMain.handle('wifi:state', () => system.wifiState());
-  ipcMain.handle('wifi:connect', (_e, ssid, password) => system.wifiConnect(ssid, password));
-  ipcMain.handle('wifi:disconnect', () => system.wifiDisconnect());
   ipcMain.handle('bt:pad-disconnect', (_e, address) => system.bluetoothPadDisconnect(address));
   ipcMain.handle('bt:pair', (_e, id) => system.bluetoothPair(id));
   ipcMain.handle('bt:unpair', (_e, id) => system.bluetoothUnpair(id));

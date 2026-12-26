@@ -9,7 +9,6 @@ let master = null;
 let sfxBus = null;
 let reverb = null;
 let enabled = true;
-let xboxSounds = false; // Xbox mode: short synthesized navigation sounds
 let volume = 0.6;
 
 /**
@@ -535,7 +534,6 @@ export const sfx = {
   // The home screen's start-up animation (after the welcome screen, or the boot).
   home() {
     if (!enabled || packSound('home')) return;
-    if (xboxSounds) { tone({ freq: 659.25, dur: 0.16, gain: 0.05, wet: 0.4 }); tone({ freq: 987.77, dur: 0.22, gain: 0.045, delay: 0.06, wet: 0.45 }); return; }
     // (The PS5's own when the theme has none and this PC has it.)
     const f = ps5Fallback.get('home');
     if (f) playBuffer(f.buffer, f.gain);
@@ -552,7 +550,6 @@ export const sfx = {
   // has it (ps5ChimeReady), else the theme's start-up sound; `delay` s from now.
   coldBoot(delay = 0) {
     if (!enabled) return;
-    if (xboxSounds) { setTimeout(() => this.boot(), delay * 1000); return; }
     const chime = ps5Boot && ps5Boot.chime;
     if (chime) playBuffer(chime, ps5Boot.chimeGain, delay);
     else setTimeout(() => this.boot(), delay * 1000);
@@ -567,7 +564,6 @@ export const sfx = {
     if (now - lastMove < 28) return;
     lastMove = now;
     if (packSound('move')) return;
-    if (xboxSounds) { tone({ freq: 1560, type: 'sine', dur: 0.045, gain: 0.06, wet: 0.12 }); return; }
     tone({ freq: 2350, dur: 0.035, gain: 0.07, wet: 0.15 });
     tone({ freq: 1175, type: 'triangle', dur: 0.06, gain: 0.05, wet: 0.2 });
   },
@@ -577,13 +573,11 @@ export const sfx = {
   },
   select() {
     if (!enabled || packSound('select')) return;
-    if (xboxSounds) { tone({ freq: 880, dur: 0.07, gain: 0.08, wet: 0.2 }); tone({ freq: 1318.5, dur: 0.1, gain: 0.06, delay: 0.035, wet: 0.25 }); return; }
     tone({ freq: 1318.5, dur: 0.12, gain: 0.09, wet: 0.35 });
     tone({ freq: 1975.5, dur: 0.18, gain: 0.07, delay: 0.045, wet: 0.45 });
   },
   back() {
     if (!enabled || packSound('back')) return;
-    if (xboxSounds) { tone({ freq: 740, dur: 0.06, gain: 0.07, wet: 0.18 }); tone({ freq: 523.25, dur: 0.09, gain: 0.06, delay: 0.03, wet: 0.2 }); return; }
     tone({ freq: 1046.5, dur: 0.09, gain: 0.08, wet: 0.3 });
     tone({ freq: 784, dur: 0.14, gain: 0.07, delay: 0.04, wet: 0.35 });
   },
@@ -617,7 +611,6 @@ export const sfx = {
   },
   boot() {
     if (!enabled || packSound('boot')) return;
-    if (xboxSounds) { [196, 392, 587.33, 783.99].forEach((f, i) => tone({ freq: f, dur: 2.2, gain: 0.04, attack: 0.35, delay: i * 0.16, wet: 0.9, type: 'sine' })); return; }
     [261.63, 392, 523.25, 659.25, 987.77].forEach((f, i) => tone({ freq: f, dur: 2.8, gain: 0.035, attack: 0.6, delay: i * 0.12, wet: 1, type: 'sine' }));
   },
   menuIn() {
@@ -706,7 +699,6 @@ for (const [key, fn] of Object.entries(sfx)) {
 
 export function configureSound(s) {
   const { uiSounds, uiVolume } = s;
-  xboxSounds = s.interfaceMode === 'xbox';
   configureHaptics(s);
   enabled = uiSounds !== false;
   volume = Math.max(0, Math.min(1, (uiVolume ?? 60) / 100));
