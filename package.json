@@ -2,7 +2,7 @@
   "name": "ps5-game-launcher",
   "productName": "PS5 Game Launcher",
   "version": "2.58.0",
-  "description": "A controller-first game launcher for Windows with a PS5-style interface",
+  "description": "A controller-first game launcher for Windows with a PS5-style interface (custom V58)",
   "main": "main/main.js",
   "private": true,
   "license": "MIT",
