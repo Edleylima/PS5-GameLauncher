@@ -374,6 +374,7 @@ export function externalStick(x, y) {
 }
 
 let hadFocus = true;
+let lastFocusAsk = 0; // last self-heal focus request (see poll)
 let stickPush = 0; // how far the right stick is pushed this poll (squared)
 
 /** Buttons currently held on all pads (used to swallow presses across focus changes). */
@@ -386,8 +387,12 @@ function currentPressed(pad, pressed = new Set()) {
   }
   // Snapshot stick directions too. A held stick must not move Home on wake.
   const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
-  if (Math.abs(ax) > 0.55 && Math.abs(ax) > Math.abs(ay)) pressed.add(ax < 0 ? 'left' : 'right');
-  else if (Math.abs(ay) > 0.55) pressed.add(ay < 0 ? 'up' : 'down');
+  // Stick dead zone for launcher navigation (Settings › Accessories):
+  // how far the left stick travels before it moves. Games keep whatever
+  // DS4Windows/the game itself set; this never touches the PS button.
+  const dz = { small: 0.35, normal: 0.55, large: 0.7 }[state.settings && state.settings.stickDeadzone] || 0.55;
+  if (Math.abs(ax) > dz && Math.abs(ax) > Math.abs(ay)) pressed.add(ax < 0 ? 'left' : 'right');
+  else if (Math.abs(ay) > dz) pressed.add(ay < 0 ? 'up' : 'down');
   return pressed;
 }
 
@@ -486,6 +491,18 @@ function poll(now) {
   // A web page in the launcher (the setup's SteamGridDB view) can have the
   // focus without the launcher losing it.
   const focused = document.hasFocus() || (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && state.window.focused !== false);
+  // Self-heal the restart road: the host says this window is in front but
+  // the page never got the input focus (boot handed over after the host
+  // gave it), so navigation stayed dead until a mouse click while PS
+  // still opened the quick menu. Ask for the focus back, at most once a
+  // second, only while the host insists we are the foreground window.
+  if (!focused && state.window.focused === true && !document.hidden && !state.asleep) {
+    const t = performance.now();
+    if (t - lastFocusAsk > 1000) {
+      lastFocusAsk = t;
+      try { window.focus(); } catch { /* the host retries too */ }
+    }
+  }
   if (!focused || !hadFocus) {
     held.clear();
     guideSince.clear(); // a Guide already held when focus returns is not a tap

@@ -64,6 +64,22 @@ fn kind_of(partition: &str) -> Option<Kind> {
             start: Regex::new(r"(?i)^https://steamcommunity\.com/chat").unwrap(),
             hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:steamcommunity\.com|steampowered\.com)$").unwrap(),
         }),
+        // YouTube / YouTube Music (ui/mediaweb.js): official pages, own
+        // Google sign-in profile each, destroyed on leaving.
+        "persist:youtube" => Some(Kind {
+            start: Regex::new(r"(?i)^https://www\.youtube\.com/").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:youtube\.com|google\.com|googlevideo\.com|ytimg\.com|gstatic\.com)$").unwrap(),
+        }),
+        "persist:ytmusic" => Some(Kind {
+            start: Regex::new(r"(?i)^https://music\.youtube\.com/").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:youtube\.com|google\.com|googlevideo\.com|ytimg\.com|gstatic\.com)$").unwrap(),
+        }),
+        // The in-launcher browser (ui/browserweb.js): sign-in/settings
+        // pages and quick searches, https only, destroyed on leaving.
+        "persist:browser" => Some(Kind {
+            start: Regex::new(r"(?i)^https://").unwrap(),
+            hosts: Regex::new(r"(?i)^[a-z0-9.-]+$").unwrap(),
+        }),
         _ => None,
     }
 }

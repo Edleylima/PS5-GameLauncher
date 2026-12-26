@@ -650,13 +650,9 @@ class SteamDownloads {
         done = Math.max(done, sp.shown || 0);
         sp.shown = done;
       } else sp.shown = 0;
-      // One stable number: while this download runs, the count shown
-      // never goes backwards, whichever source produced it.
-      if (working && total > 0) {
-        const prev = this.shownDone.get(a.appid);
-        if (!exactSnap && prev && prev.total === total && done < prev.done) done = prev.done;
-        this.shownDone.set(a.appid, { done: Math.min(done, total), total });
-      }
+      // The GB shown are Steam's exact manifest counters, never an
+      // estimate (estimating ran ahead of Steam itself, 2026-12-25).
+      if (a.toDownload > 0) { done = a.downloaded; staged = a.staged; }
       out.push({
         appid: a.appid,
         gameId: game ? game.id : null,

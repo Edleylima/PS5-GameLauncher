@@ -54,6 +54,7 @@ fn info(app: &AppHandle) -> Value {
         "epic": i.epic,
         "xbox": i.xbox,
         "ubisoft": i.ubisoft,
+        "gog": i.gog,
         "excluded": library::excluded_count(app),
     })
 }
@@ -1086,6 +1087,11 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             let cmd = if truthy(&arg(&args, 1)) { "btConnect" } else { "btDisconnect" };
             l.system.request(cmd, json!({ "address": arg(&args, 0) }), 15000).await
         }
+        "bt:pad-connect" => l.system.request("btPadConnect", json!({ "address": arg(&args, 0) }), 15000).await,
+        "wifi:state" => l.system.request("wifi", json!({}), 20000).await,
+        "wifi:connect" => l.system.request("wifiConnect", json!({ "ssid": arg(&args, 0), "password": arg(&args, 1) }), 30000).await,
+        "wifi:disconnect" => l.system.request("wifiDisconnect", json!({}), 15000).await,
+        "bt:pad-disconnect" => l.system.request("btPadDisconnect", json!({ "address": arg(&args, 0) }), 15000).await,
         "bt:pair" => l.system.request("btPair", json!({ "device": arg(&args, 0) }), 70000).await,
         "bt:unpair" => l.system.request("btUnpair", json!({ "device": arg(&args, 0) }), 35000).await,
         "bt:scan" => {

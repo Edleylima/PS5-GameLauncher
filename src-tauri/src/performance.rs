@@ -34,6 +34,11 @@ struct Inner {
     /// High performance, or powercfg unavailable): do not ask again
     /// until the game closes.
     power_settled: bool,
+    /// Downloads we paused for the game in front (Steam appids and
+    /// Legendary app names), owed a resume when the game closes.
+    paused_steam: Vec<String>,
+    paused_legendary: Vec<String>,
+    resuming: bool,
 }
 
 #[derive(Default)]
@@ -54,7 +59,10 @@ pub fn part(app: &AppHandle, key: &str) -> bool {
 /// from outside, so nothing here promises it: the renderer keeps Epic
 /// open while it downloads. The game being opened is never paused.
 pub async fn prepare(app: &AppHandle, game_id: &str) -> Value {
-    if !part(app, "performancePauseDownloads") || !launcher(app).monitor.is_empty() {
+    // Either Performance Mode's part, or the standalone Games option
+    // "Pause Downloads While Playing" (which also resumes afterwards).
+    let standalone = truthy(&setting(app, "pauseDownloadsWhilePlaying"));
+    if !(standalone || part(app, "performancePauseDownloads")) || !launcher(app).monitor.is_empty() {
         return json!({ "pausedSteamDownloads": false, "pausedLauncherDownloads": 0 });
     }
     let game = library::find(app, game_id);
@@ -64,14 +72,25 @@ pub async fn prepare(app: &AppHandle, game_id: &str) -> Value {
     let exclude_appid = game.as_ref().map(|g| crate::util::js_str(&g["steamAppId"])).unwrap_or_default();
     // Legendary first: it is instant, Steam's restart is the slow part.
     let mut paused_launcher = 0;
+    let mut paused_legendary: Vec<String> = Vec::new();
     for item in steamdownloads::public_state(app)["items"].as_array().cloned().unwrap_or_default() {
         let active = matches!(item["status"].as_str(), Some("starting" | "queued" | "downloading" | "installing"));
         let Some(app_name) = item["appid"].as_str().and_then(|a| a.strip_prefix("legendary:")) else { continue };
         if active && item["gameId"].as_str() != Some(game_id) && crate::legendary::control(app, app_name, "pause").is_ok() {
             paused_launcher += 1;
+            paused_legendary.push(app_name.to_string());
         }
     }
-    let paused_steam = steamdownloads::pause_active(app, &exclude_appid).await;
+    let paused_appids = steamdownloads::pause_active(app, &exclude_appid).await;
+    let paused_steam = !paused_appids.is_empty();
+    if standalone {
+        // Only what we paused is resumed later; a download the user had
+        // already paused by hand stays paused.
+        let l = launcher(app);
+        let mut i = l.performance.inner.lock().unwrap();
+        i.paused_steam = paused_appids;
+        i.paused_legendary = paused_legendary;
+    }
     crate::debug::note("performancePrepare", json!({ "game": game_id, "pausedSteamDownloads": paused_steam, "pausedLauncherDownloads": paused_launcher }));
     json!({ "pausedSteamDownloads": paused_steam, "pausedLauncherDownloads": paused_launcher })
 }
@@ -103,6 +122,31 @@ pub fn reconcile(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let l = launcher(&app);
         let _one = l.performance.reconcile_lock.lock().await;
+        // Pause Downloads While Playing: the game closed, give the
+        // downloads we paused back (Steam via its resume route,
+        // Legendary in place). Epic cannot be paused from outside, so
+        // nothing of Epic's is ever in these lists.
+        if l.monitor.is_empty() && truthy(&setting(&app, "pauseDownloadsWhilePlaying")) {
+            let (steam, legendary) = {
+                let mut i = l.performance.inner.lock().unwrap();
+                if i.resuming || (i.paused_steam.is_empty() && i.paused_legendary.is_empty()) {
+                    (Vec::new(), Vec::new())
+                } else {
+                    i.resuming = true;
+                    (std::mem::take(&mut i.paused_steam), std::mem::take(&mut i.paused_legendary))
+                }
+            };
+            if !steam.is_empty() || !legendary.is_empty() {
+                for name in &legendary {
+                    let _ = crate::legendary::control(&app, name, "resume");
+                }
+                for appid in &steam {
+                    let _ = steamdownloads::update(&app, appid).await;
+                }
+                crate::debug::note("downloadsResumedAfterGame", json!({ "steam": steam, "legendary": legendary }));
+                l.performance.inner.lock().unwrap().resuming = false;
+            }
+        }
         // Priority first: it is the part the player feels.
         let want = want_high(&app);
         let cur = l.performance.inner.lock().unwrap().high_pid;

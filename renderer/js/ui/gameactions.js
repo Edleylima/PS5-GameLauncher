@@ -570,7 +570,7 @@ ${t('You’ll lose any unsaved progress.')}`,
     // (Steam has to restart for that, so it cannot be done afterwards).
     // Best effort only: a failure here never stops the game opening.
     let prepared = null;
-    if (!isAppEntry(game) && performancePart(state.settings, 'performancePauseDownloads') && typeof api.performancePrepare === 'function') {
+    if (!isAppEntry(game) && (state.settings.pauseDownloadsWhilePlaying === true || performancePart(state.settings, 'performancePauseDownloads')) && typeof api.performancePrepare === 'function') {
       prepared = await api.performancePrepare(game.id).catch(() => null);
     }
     const result = await api.launch(game.id);

@@ -41,6 +41,7 @@ pub struct Info {
     pub epic: bool,
     pub xbox: bool,
     pub ubisoft: bool,
+    pub gog: bool,
     /// platform -> what the emulator is (emulators::detect_switch) and its game count
     pub emulators: Map<String, Value>,
 }
@@ -270,7 +271,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     // Signed in to Epic here (legendary.rs): its games come in even with the Epic scan off.
     let scan_epic = truthy(&settings["scanEpic"]) || crate::legendary::account(app).is_some();
     let data_dir = launcher(app).dirs.data.clone();
-    let (scan_xbox, scan_ubi) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false);
+    let (scan_xbox, scan_ubi, scan_gog) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false, settings["scanGog"] != false);
     let owned = settings["steamOwned"] != false;
     let epic_owned = settings["epicOwned"] != false;
     let folders: Vec<String> = settings["folders"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -287,9 +288,9 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
         }
     }
     let app2 = app.clone();
-    let (more, epic, xbox, ubi) = tauri::async_runtime::spawn_blocking(move || {
+    let (more, epic, xbox, ubi, gog) = tauri::async_runtime::spawn_blocking(move || {
         let mut found = Vec::new();
-        let (mut epic, mut xbox, mut ubi) = (None, None, None);
+        let (mut epic, mut xbox, mut ubi, mut gog) = (None, None, None, None);
         if scan_epic {
             let r = scanner::scan_epic(epic_owned);
             epic = Some(r.is_some());
@@ -306,12 +307,17 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
             ubi = Some(ok);
             found.extend(games);
         }
+        if scan_gog {
+            let (ok, games) = scanner::scan_gog();
+            gog = Some(ok);
+            found.extend(games);
+        }
         for folder in &folders {
             let name = basename(folder);
             progress(&app2, json!({ "active": true, "label": format!("Scanning {}…", if name.is_empty() { folder.as_str() } else { name.as_str() }), "current": 0, "total": 0 }));
             found.extend(scanner::scan_folder(folder));
         }
-        (found, epic, xbox, ubi)
+        (found, epic, xbox, ubi, gog)
     })
     .await
     .unwrap_or_default();
@@ -324,6 +330,9 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     }
     if let Some(u) = ubi {
         info.ubisoft = u;
+    }
+    if let Some(g) = gog {
+        info.gog = g;
     }
     // Each console's emulator (Switch, Switch 2), with its own game folders.
     for platform in emulators::PLATFORMS {
@@ -555,6 +564,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             "epic" => (truthy(&settings["scanEpic"]) || epic_signed_in) && seen.contains(id),
             "xbox" => settings["scanXbox"] != false && seen.contains(id),
             "ubisoft" => settings["scanUbisoft"] != false && seen.contains(id),
+            "gog" => settings["scanGog"] != false && seen.contains(id),
             "folder" => folders.contains(s(g, "folder")) && seen.contains(id),
             "emulator" => seen.contains(id),
             _ => true,

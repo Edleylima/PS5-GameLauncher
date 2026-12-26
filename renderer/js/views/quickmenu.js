@@ -10,6 +10,8 @@ import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dial
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { openChat } from '../ui/chat.js';
+import { openMediaWeb } from '../ui/mediaweb.js';
+import { openBrowser } from '../ui/browserweb.js';
 import { launchGame, continueGame, openApp, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
@@ -55,6 +57,9 @@ import {
   loadBluetooth,
   setBluetooth,
   connectDevice,
+  turnOffController,
+  turnOnController,
+  restartController,
   deviceIcon,
   deviceStatus,
 } from '../system.js';
@@ -269,7 +274,7 @@ export class QuickMenu {
     });
     on('nightlight', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('hdr', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
-    on('bluetooth', () => this.ctl && this.panelIs('bluetooth') && this.rebuildPanel());
+    on('bluetooth', () => this.ctl && (this.panelIs('bluetooth') || this.panelIs('accessories')) && this.rebuildPanel());
     on('discord', () => {
       if (!this.ctl) return;
       if (this.baseTab('party')) this.refreshParty();
@@ -341,7 +346,11 @@ export class QuickMenu {
       { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
       { id: 'sound', icon: 'volume', label: 'Sound', panel: () => this.soundPanel() },
       { id: 'bluetooth', icon: 'bluetooth', label: 'Bluetooth', panel: () => this.bluetoothPanel() },
-      { id: 'accessories', icon: 'gamepad', label: 'Accessories', panel: () => this.accessoriesPanel() },
+      { id: 'wifi', icon: 'wifi', label: 'Wi-Fi', panel: () => this.wifiPanel() },
+      { id: 'youtube', icon: 'play', label: 'YouTube', run: () => { close(); openMediaWeb('youtube'); } },
+      { id: 'ytmusic', icon: 'music', label: 'YouTube Music', run: () => { close(); openMediaWeb('ytmusic'); } },
+      { id: 'browser', icon: 'globe', label: 'Browser', run: () => { close(); openBrowser(); } },
+      { id: 'accessories', icon: 'gamepad', label: 'Controllers', panel: () => this.accessoriesPanel() },
       { id: 'display', icon: 'display', label: 'Screen', panel: () => this.displayPanel() },
       { id: 'settings', icon: 'settings', label: 'Settings', run: () => (close(), this.router.open('settings')) },
       // Appearance shortcut: themes, effects and colours in one press
@@ -2203,6 +2212,50 @@ export class QuickMenu {
     }
   }
 
+  wifiPanel() {
+    // Read only while this panel is open; nothing polls behind it.
+    if (!this._wifi) {
+      this._wifi = { loading: true, networks: [] };
+      api.wifiState().then((w) => { this._wifi = w || { networks: [] }; this.ctl && this.panelIs('wifi') && this.rebuildPanel(); }).catch(() => { this._wifi = { error: true, networks: [] }; this.ctl && this.panelIs('wifi') && this.rebuildPanel(); });
+    }
+    const w = this._wifi;
+    const rows = [];
+    if (w.loading) rows.push({ icon: 'wifi', label: 'Wi-Fi', value: 'Checking…' });
+    else if (w.error) rows.push({ icon: 'wifi', label: 'Wi-Fi', sub: 'No Wi-Fi adapter found', value: 'Unavailable' });
+    else {
+      if (!w.current) rows.push({ icon: 'wifi', label: 'Not connected', value: '' });
+      for (const n of (w.networks || []).slice(0, 8)) {
+        rows.push({
+          icon: 'wifi', label: n.ssid,
+          sub: n.connected ? 'Connected' : n.secured ? 'Password needed' : 'Open network',
+          value: n.signal >= 0 ? `${n.signal}%` : '',
+          run: async () => {
+            if (n.connected) {
+              if (await confirmDialog({ title: t('Disconnect from {name}?', { name: n.ssid }), message: 'The internet will stop until you connect again.', confirmLabel: 'Disconnect', danger: true })) {
+                await api.wifiDisconnect().catch(() => {});
+                this._wifi = null; this.ctl && this.panelIs('wifi') && this.rebuildPanel();
+              }
+              return;
+            }
+            let password = '';
+            if (n.secured) {
+              password = await textDialog({ title: t('Password for {name}', { name: n.ssid }), secret: true });
+              if (password == null) return;
+            }
+            try {
+              await api.wifiConnect(n.ssid, password || '');
+              pushNotification({ title: t('Connected to {name}', { name: n.ssid }), icon: 'wifi', kind: 'system' });
+            } catch (e) {
+              pushNotification({ error: true, title: t('Couldn’t connect to {name}', { name: n.ssid }), body: t(String((e && e.message) || e)), icon: 'info', kind: 'system' });
+            }
+            this._wifi = null; this.ctl && this.panelIs('wifi') && this.rebuildPanel();
+          },
+        });
+      }
+    }
+    return { title: 'Wi-Fi', rows };
+  }
+
   bluetoothPanel() {
     const bt = sys.bt;
     if (!bt) {
@@ -2258,36 +2311,107 @@ export class QuickMenu {
     el.classList.toggle('charging', p.power === 'charging');
   }
 
+  /** One controller's actions: turn it off, restart it, turn it on again.
+   *  Bluetooth only -- a USB pad is powered by the cable. Turning off the
+   *  pad in use leaves the room with no controller, so it asks first and
+   *  says how it comes back (its own PS button; the PC cannot wake a pad
+   *  that powered itself off). */
+  async controllerMenu(dev, anchor) {
+    const cur = () => (sys.bt && sys.bt.devices.find((x) => x.id === dev.id)) || dev;
+    const settings = () => {
+      this.close();
+      this.router.open('settings', { category: 'accessories' });
+    };
+    const ask = (title, message, confirmLabel) => confirmDialog({ title, message, confirmLabel, danger: true });
+    const items = [];
+    if (cur().connected) {
+      items.push(
+        {
+          label: 'Turn Off Controller', icon: 'power', danger: true,
+          run: async () => {
+            if (await ask(t('Turn off {name}?', { name: dev.name }), 'It disconnects and powers off. You will have no controller until you press its PS button to connect it again.', 'Turn Off')) {
+              this.close();
+              turnOffController(cur());
+            }
+          },
+        },
+        {
+          label: 'Restart Controller', icon: 'refresh',
+          run: async () => {
+            if (await ask(t('Restart {name}?', { name: dev.name }), 'It disconnects and the PC tries to reconnect it. If it powers off instead, press its PS button to connect it again.', 'Restart')) {
+              this.close();
+              restartController(cur());
+            }
+          },
+        }
+      );
+    } else {
+      items.push({
+        label: 'Turn On / Connect', icon: 'link',
+        run: () => turnOnController(cur()),
+      });
+    }
+    items.push({ label: 'Controller Settings', icon: 'settings', run: settings });
+    return optionsMenu({ title: dev.name, anchor, items });
+  }
+
   accessoriesPanel() {
-    // As the PS5's Accessories card: each controller with its icon (a USB
-    // one has its own), its name and its battery icon on the right; pressing
-    // one goes to Controller Settings. DualSense controllers come with what
-    // they report; the browser's own entry for them (the virtual one, too)
-    // is left out.
+    // Controllers, as the PS5's Accessories card: every paired Bluetooth
+    // controller (connected or not) with its state, pressing one opens
+    // Turn Off / Restart / Turn On; USB pads list as connected by cable.
+    // Battery only when the pad itself reports it -- through DS4Windows'
+    // Xbox emulation it reports none, and the row says so.
     const ds = state.dualsense || [];
     const settings = () => {
       this.close();
       this.router.open('settings', { category: 'accessories' });
     };
-    const rows = ds.map((p) => ({
-      icon: p.connection === 'usb' ? 'controllerUsb' : 'controller',
-      label: modelName(p),
-      // Connected through Xbox emulation (DS4Windows' virtual pad): it
-      // reports no battery, and the row says so rather than guessing one.
-      sub: p.power === 'notReported' ? 'Connected · battery not reported with Xbox emulation' : undefined,
-      rightHtml: () => batteryHtml(p),
-      run: settings,
-    }));
-    // (An Xbox controller with its battery is in ds already: not again from the browser's list.)
-    const xbox = ds.some((p) => p.model === 'xbox');
-    const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2|5c4|9cc)/i.test(p.id)) && !(xbox && /xinput|xbox/i.test(p.id)));
-    rows.push(
-      ...pads.map((p) => ({
+    const btPads = ((sys.bt && sys.bt.devices) || []).filter((d) => d.kind === 'gamepad');
+    const norm = (a) => String(a || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    const rows = btPads.map((d) => {
+      const cur = () => (sys.bt && sys.bt.devices.find((x) => x.id === d.id)) || d;
+      const pad = ds.find((p) => p.mac && norm(p.mac) === norm(d.address));
+      return {
         icon: 'controller',
-        label: p.id.replace(/\s*\(.*\)\s*$/, '') || 'Controller',
+        label: d.name,
+        sub: () => {
+          const c = cur();
+          if (c.busy) return c.busy;
+          if (!c.connected) return 'Not connected · Bluetooth';
+          return pad && pad.power === 'notReported'
+            ? 'Connected · Bluetooth · battery not reported with Xbox emulation'
+            : 'Connected · Bluetooth';
+        },
+        desc: () => (cur().connected ? 'Select to turn it off or restart it.' : 'Select to connect it. If it is powered off, press its PS button.'),
+        rightHtml: () => (pad ? batteryHtml(pad) : ''),
+        run: (el) => this.controllerMenu(cur(), el),
+      };
+    });
+    // Pads Windows sees but Bluetooth does not list: USB (or a virtual pad).
+    const btNames = new Set(btPads.map((d) => norm(d.address)));
+    for (const p of ds) {
+      if (p.mac && btNames.has(norm(p.mac))) continue;
+      if (p.connection !== 'usb' && btPads.length) continue;
+      rows.push({
+        icon: p.connection === 'usb' ? 'controllerUsb' : 'controller',
+        label: modelName(p),
+        sub: p.connection === 'usb' ? 'Connected · USB' : p.power === 'notReported' ? 'Connected · battery not reported with Xbox emulation' : 'Connected',
+        rightHtml: () => batteryHtml(p),
         run: settings,
-      }))
-    );
+      });
+    }
+    if (!rows.length) {
+      const xbox = ds.some((p) => p.model === 'xbox');
+      const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2|5c4|9cc)/i.test(p.id)) && !(xbox && /xinput|xbox/i.test(p.id)));
+      rows.push(
+        ...pads.map((p) => ({
+          icon: 'controller',
+          label: p.id.replace(/\s*\(.*\)\s*$/, '') || 'Controller',
+          sub: 'Connected',
+          run: settings,
+        }))
+      );
+    }
     // Controller passthrough: what games see the DualSense as. In a game that
     // has its own choice (Options › Emulated Controller) that one shows, and
     // changing it here changes it for that game.
@@ -2326,9 +2450,10 @@ export class QuickMenu {
       });
     }
     return {
-      title: 'Accessories',
+      title: 'Controllers',
       empty: 'No controllers connected. Press a button on your controller.',
       rows,
+      onOpen: () => loadBluetooth(),
     };
   }
 

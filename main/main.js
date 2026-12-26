@@ -40,6 +40,8 @@ const DEFAULT_SETTINGS = {
   scanEpic: true,
   scanXbox: true,
   scanUbisoft: true,
+  scanGog: true,
+  stickDeadzone: 'normal',
   preferDirect: false,
   rescanOnStartup: true,
   // Steam updates start as soon as one is out, instead of on Steam's own schedule
@@ -93,6 +95,7 @@ const DEFAULT_SETTINGS = {
   performanceMode: false,
   performanceCloseStores: true,
   performancePauseDownloads: true,
+  pauseDownloadsWhilePlaying: false,
   performanceHighPriority: true,
   performancePowerPlan: true,
   performancePreviousPowerPlan: null,
@@ -864,20 +867,31 @@ function start() {
     win.loadURL('app://ui/index.html');
     win.once('ready-to-show', () => {
       win.show();
-      // Restart Launcher's new copy: claim the focus through the helper
-      // until it lands once, then stop (never fight a later switch).
+      // Restart Launcher's new copy: claim the focus through the helper,
+      // then keep handing the page its focus for a few seconds while this
+      // window stays in front — landing once during boot lost it again as
+      // boot handed over, leaving navigation dead until a mouse click.
+      // Stop the moment something else takes the foreground.
       if (process.argv.includes('--restart-focus')) {
         let tries = 0;
+        let landed = false;
         const claim = async () => {
-          if (!win || win.isDestroyed() || win.isFocused() || ++tries > 24) {
-            if (win && !win.isDestroyed() && win.isFocused()) win.webContents.focus();
+          if (!win || win.isDestroyed() || ++tries > 40) return;
+          if (win.isFocused()) {
+            landed = true;
+            win.webContents.focus();
+            setTimeout(claim, 350);
             return;
           }
+          if (landed) return;
           if (win.isMinimized()) win.restore();
           const ok = await system.focusWindow(overlay.hwndOf(win)).catch(() => false);
           if (!ok && win && !win.isDestroyed()) win.focus();
-          if (win && !win.isDestroyed() && win.isFocused()) win.webContents.focus();
-          else setTimeout(claim, 350);
+          if (win && !win.isDestroyed() && win.isFocused()) {
+            landed = true;
+            win.webContents.focus();
+          }
+          setTimeout(claim, 350);
         };
         setTimeout(claim, 350);
       }
@@ -1161,7 +1175,7 @@ function start() {
         app.setLoginItemSettings(opts);
       } catch {}
     }
-    const rescanKeys = ['scanSteam', 'scanEpic', 'scanXbox', 'scanUbisoft', 'steamOwned', 'epicOwned'];
+    const rescanKeys = ['scanSteam', 'scanEpic', 'scanXbox', 'scanUbisoft', 'scanGog', 'steamOwned', 'epicOwned'];
     if (rescanKeys.some((k) => k in patch && patch[k] !== prev[k])) library.scan({ silent: true });
     return s;
   });
@@ -2043,6 +2057,11 @@ function start() {
   ipcMain.handle('bt:state', () => system.bluetooth());
   ipcMain.handle('bt:radio', (_e, on) => system.bluetoothRadio(on));
   ipcMain.handle('bt:connect', (_e, address, connect) => system.bluetoothConnect(address, connect));
+  ipcMain.handle('bt:pad-connect', (_e, address) => system.bluetoothPadConnect(address));
+  ipcMain.handle('wifi:state', () => system.wifiState());
+  ipcMain.handle('wifi:connect', (_e, ssid, password) => system.wifiConnect(ssid, password));
+  ipcMain.handle('wifi:disconnect', () => system.wifiDisconnect());
+  ipcMain.handle('bt:pad-disconnect', (_e, address) => system.bluetoothPadDisconnect(address));
   ipcMain.handle('bt:pair', (_e, id) => system.bluetoothPair(id));
   ipcMain.handle('bt:unpair', (_e, id) => system.bluetoothUnpair(id));
   ipcMain.handle('bt:scan', (_e, action) => system.bluetoothScan(action));

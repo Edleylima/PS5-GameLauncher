@@ -900,6 +900,64 @@ pub fn scan_ubisoft() -> (bool, Vec<Value>) {
     (true, games)
 }
 
+
+/* ------------------------------------------------------------------ */
+/* GOG (installed games from the registry GOG Galaxy/installers write) */
+/* ------------------------------------------------------------------ */
+
+/// Installed GOG games: HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id>
+/// carries gameName, path and exe. No Galaxy, no login, nothing running
+/// behind: absent registry simply means no GOG games. Owned-but-not-
+/// installed would need a GOG login, so it is not promised here.
+pub fn scan_gog() -> (bool, Vec<Value>) {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut games = Vec::new();
+    let mut found = false;
+    for root in [r"SOFTWARE\WOW6432Node\GOG.com\Games", r"SOFTWARE\GOG.com\Games"] {
+        let Ok(key) = hklm.open_subkey(root) else { continue };
+        found = true;
+        for id in key.enum_keys().flatten() {
+            if id.is_empty() || games.iter().any(|g: &Value| g["id"] == format!("gog-{id}")) {
+                continue;
+            }
+            let Ok(sub) = key.open_subkey(&id) else { continue };
+            let get = |k: &str| sub.get_value::<String, _>(k).unwrap_or_default();
+            let dir = normalize(&get("path")).trim_end_matches(['\\', '/']).to_string();
+            if dir.is_empty() || !exists(&dir) {
+                continue;
+            }
+            let name = tidy_name(&{
+                let n = get("gameName");
+                if n.is_empty() { basename(&dir) } else { n }
+            });
+            let exe_raw = get("exe");
+            let exe = if exe_raw.is_empty() {
+                find_best_exe(&dir, &name).map(|b| b.file)
+            } else if exe_raw.contains('\\') || exe_raw.contains('/') {
+                Some(normalize(&exe_raw))
+            } else {
+                Some(format!("{dir}\\{exe_raw}"))
+            };
+            let Some(exe) = exe.filter(|e| exists(e)) else { continue };
+            let cwd = {
+                let w = normalize(&get("workingDir"));
+                if w.is_empty() { dirname(&exe) } else { w }
+            };
+            games.push(json!({
+                "id": format!("gog-{id}"),
+                "name": name,
+                "source": "gog",
+                "installDir": dir,
+                "exe": exe,
+                "launch": { "type": "exe", "target": exe, "args": get("launchParam"), "cwd": cwd },
+                "direct": { "target": exe, "args": get("launchParam"), "cwd": cwd },
+                "directSafe": true,
+            }));
+        }
+    }
+    (found, games)
+}
+
 /* ------------------------------------------------------------------ */
 /* Xbox / Microsoft Store (PC Game Pass)                               */
 /* ------------------------------------------------------------------ */

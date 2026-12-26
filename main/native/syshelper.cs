@@ -272,6 +272,11 @@ namespace PS5GameLauncher
                 case "btRadio": return Bluetooth.SetRadio(Bool(req, "value"));
                 case "btConnect": return Bluetooth.SetConnection(Str(req, "address"), true);
                 case "btDisconnect": return Bluetooth.SetConnection(Str(req, "address"), false);
+                case "btPadConnect": return Bluetooth.PadConnect(Str(req, "address"));
+                case "btPadDisconnect": return Bluetooth.PadDisconnect(Str(req, "address"));
+                case "wifi": return Wifi.State();
+                case "wifiConnect": return Wifi.Connect(Str(req, "ssid"), Str(req, "password"));
+                case "wifiDisconnect": return Wifi.Disconnect();
                 case "btPair": return Bluetooth.Pair(Str(req, "device"));
                 case "btUnpair": return Bluetooth.Unpair(Str(req, "device"));
                 case "btScanStart": return BtScan.Start();
@@ -1721,6 +1726,94 @@ namespace PS5GameLauncher
             }
             if (sent == 0) throw new InvalidOperationException(connect ? "This device can't be connected from the PC. Turn it on to connect it." : "This device can't be disconnected from the PC.");
             return sent;
+        }
+
+        /* Controllers (HID over Bluetooth): SetConnection above only reaches
+           audio endpoints. A pad is disconnected by dropping its Bluetooth
+           link (IOCTL_BTH_DISCONNECT_DEVICE on the radio, a plain user-mode
+           call): a DualShock 4 / DualSense then powers itself off, pairing
+           kept. Turning it back on from the PC is not possible once it has
+           powered off -- PadConnect only re-requests the HID service, which
+           reconnects a pad that is still awake; a pad that went dark needs
+           its PS / Xbox button pressed. */
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FindRadioParams { public uint dwSize; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct BtDeviceInfo
+        {
+            public uint dwSize;
+            public ulong Address;
+            public uint ulClassofDevice;
+            [MarshalAs(UnmanagedType.Bool)] public bool fConnected;
+            [MarshalAs(UnmanagedType.Bool)] public bool fRemembered;
+            [MarshalAs(UnmanagedType.Bool)] public bool fAuthenticated;
+            public ushort stLastSeenYear, stLastSeenMonth, stLastSeenDow, stLastSeenDay, stLastSeenHour, stLastSeenMin, stLastSeenSec, stLastSeenMs;
+            public ushort stLastUsedYear, stLastUsedMonth, stLastUsedDow, stLastUsedDay, stLastUsedHour, stLastUsedMin, stLastUsedSec, stLastUsedMs;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)] public string szName;
+        }
+
+        [DllImport("BluetoothAPIs.dll", SetLastError = true)]
+        static extern IntPtr BluetoothFindFirstRadio(ref FindRadioParams p, out IntPtr radio);
+        [DllImport("BluetoothAPIs.dll", SetLastError = true)]
+        static extern bool BluetoothFindNextRadio(IntPtr find, out IntPtr radio);
+        [DllImport("BluetoothAPIs.dll")]
+        static extern bool BluetoothFindRadioClose(IntPtr find);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(IntPtr h, uint code, ref ulong inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint returned, IntPtr overlapped);
+        [DllImport("kernel32.dll", EntryPoint = "CloseHandle")]
+        static extern bool CloseHandleBt(IntPtr h);
+        [DllImport("BluetoothAPIs.dll")]
+        static extern uint BluetoothSetServiceState(IntPtr radio, ref BtDeviceInfo device, ref Guid service, uint flags);
+
+        static ulong AddressValue(string address)
+        {
+            var key = Norm(address);
+            ulong v;
+            if (key.Length != 12 || !ulong.TryParse(key, System.Globalization.NumberStyles.HexNumber, null, out v))
+                throw new ArgumentException("address required");
+            return v;
+        }
+
+        public static bool PadDisconnect(string address)
+        {
+            var addr = AddressValue(address);
+            var p = new FindRadioParams { dwSize = (uint)Marshal.SizeOf(typeof(FindRadioParams)) };
+            IntPtr radio;
+            var find = BluetoothFindFirstRadio(ref p, out radio);
+            if (find == IntPtr.Zero) throw new InvalidOperationException("No Bluetooth adapter found");
+            var done = false;
+            try
+            {
+                do
+                {
+                    uint returned;
+                    // IOCTL_BTH_DISCONNECT_DEVICE: drop this device's link.
+                    if (DeviceIoControl(radio, 0x41000c, ref addr, 8, IntPtr.Zero, 0, out returned, IntPtr.Zero)) done = true;
+                    CloseHandleBt(radio);
+                } while (BluetoothFindNextRadio(find, out radio));
+            }
+            finally { BluetoothFindRadioClose(find); }
+            if (!done) throw new InvalidOperationException("Windows couldn't disconnect this controller.");
+            return true;
+        }
+
+        public static bool PadConnect(string address)
+        {
+            var info = new BtDeviceInfo
+            {
+                dwSize = (uint)Marshal.SizeOf(typeof(BtDeviceInfo)),
+                Address = AddressValue(address),
+                fRemembered = true,
+                fAuthenticated = true,
+                szName = "",
+            };
+            var hid = new Guid("00001124-0000-1000-8000-00805f9b34fb");
+            var rc = BluetoothSetServiceState(IntPtr.Zero, ref info, ref hid, 1 /* BLUETOOTH_SERVICE_ENABLE */);
+            if (rc == 0) return true;
+            if (rc == 5) throw new InvalidOperationException("Windows refused to reconnect it from here. Press the controller's PS button to connect it.");
+            throw new InvalidOperationException("Couldn't reconnect it from the PC. Press the controller's PS button to connect it.");
         }
     }
 
@@ -7998,4 +8091,90 @@ namespace PS5GameLauncher
             return 0;
         }
     }
+    // Wi-Fi through netsh, only when the quick-menu panel is open:
+    // current network, visible networks, connect (saved profile, or a
+    // password from the on-screen keyboard) and disconnect.
+    static class Wifi
+    {
+        static string Netsh(string args)
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("netsh", args)
+                {
+                    UseShellExecute = false, RedirectStandardOutput = true,
+                    RedirectStandardError = true, CreateNoWindow = true,
+                };
+                using (var proc = System.Diagnostics.Process.Start(psi))
+                {
+                    string outText = proc.StandardOutput.ReadToEnd();
+                    proc.WaitForExit(15000);
+                    return outText;
+                }
+            }
+            catch { return ""; }
+        }
+        static string Field(string line)
+        {
+            int i = line.IndexOf(':');
+            return i < 0 ? "" : line.Substring(i + 1).Trim();
+        }
+        public static object State()
+        {
+            string current = "", signal = "";
+            foreach (var line in Netsh("wlan show interfaces").Split('\n'))
+            {
+                string l = line.Trim();
+                if (l.StartsWith("SSID") && !l.StartsWith("BSSID")) current = Field(l);
+                if (l.StartsWith("Signal") || l.StartsWith("Sinal")) signal = Field(l);
+            }
+            var nets = new List<object>();
+            string ssid = null; int best = -1; string auth = "";
+            Action flush = () =>
+            {
+                if (!string.IsNullOrEmpty(ssid))
+                    nets.Add(new Dictionary<string, object> { { "ssid", ssid }, { "signal", best }, { "secured", auth.Length > 0 && !auth.ToLowerInvariant().Contains("open") && !auth.ToLowerInvariant().Contains("abert") }, { "connected", ssid == current } });
+                ssid = null; best = -1; auth = "";
+            };
+            foreach (var line in Netsh("wlan show networks mode=bssid").Split('\n'))
+            {
+                string l = line.Trim();
+                if (l.StartsWith("SSID ") || l.StartsWith("SSID\t")) { flush(); ssid = Field(l); }
+                else if (l.StartsWith("Authentication") || l.StartsWith("Autentica")) auth = Field(l);
+                else if (l.StartsWith("Signal") || l.StartsWith("Sinal"))
+                {
+                    int v; if (int.TryParse(Field(l).TrimEnd('%'), out v) && v > best) best = v;
+                }
+            }
+            flush();
+            return new Dictionary<string, object> { { "current", current }, { "signal", signal }, { "networks", nets } };
+        }
+        static string Xml(string s)
+        {
+            return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+        }
+        public static object Connect(string ssid, string password)
+        {
+            if (string.IsNullOrEmpty(ssid)) throw new Exception("No network chosen.");
+            string q = "\"" + ssid.Replace("\"", "") + "\"";
+            if (!string.IsNullOrEmpty(password))
+            {
+                string hex = string.Concat(System.Text.Encoding.UTF8.GetBytes(ssid).Select(b => b.ToString("X2")));
+                string profile = "<?xml version=\"1.0\"?>\n<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>" + Xml(ssid) + "</name><SSIDConfig><SSID><hex>" + hex + "</hex><name>" + Xml(ssid) + "</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" + Xml(password) + "</keyMaterial></sharedKey></security></MSM></WLANProfile>";
+                string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ps5-wifi.xml");
+                System.IO.File.WriteAllText(file, profile);
+                try { Netsh("wlan add profile filename=\"" + file + "\" user=current"); }
+                finally { try { System.IO.File.Delete(file); } catch { } }
+            }
+            string outText = Netsh("wlan connect name=" + q + " ssid=" + q);
+            if (outText.ToLowerInvariant().Contains("success") || outText.ToLowerInvariant().Contains("xito")) return true;
+            throw new Exception("Windows could not connect to that network. Check the password and try again.");
+        }
+        public static object Disconnect()
+        {
+            Netsh("wlan disconnect");
+            return true;
+        }
+    }
+
 }

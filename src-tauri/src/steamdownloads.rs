@@ -1006,15 +1006,15 @@ fn items(app: &AppHandle) -> Vec<Value> {
                 l.t = now;
             }
         }
-        // One stable number: while this download runs, the count shown
-        // never goes backwards, whichever source produced it.
-        if working && total > 0.0 {
-            if let Some(prev) = i.shown_done.get(&a.appid).copied() {
-                if !exact_snap && prev.1 == total && done < prev.0 {
-                    done = prev.0;
-                }
-            }
-            i.shown_done.insert(a.appid.clone(), (done.min(total), total));
+        // The GB shown are Steam's own exact manifest counters, never an
+        // estimate: estimating from the process I/O between manifest
+        // writes ran ahead of Steam itself (launcher 44.5/47.3 GB and
+        // 44.2/49.3 GB written while Steam showed 43.0/47.3 GB, Edley's
+        // TV photos 2026-12-25), and the never-backwards lock kept the
+        // overshoot on screen. Speed still comes from the counters/log.
+        if a.to_download > 0.0 {
+            done = a.downloaded;
+            staged = a.staged;
         }
         let stage_total = if a.to_stage != 0.0 { a.to_stage } else { l.started.map(|s| s.stage_total).unwrap_or(0.0) };
         let since = l.started.map(|s| s.at).filter(|t| *t != 0).unwrap_or(l.at);
@@ -1472,9 +1472,9 @@ pub async fn control(app: &AppHandle, appid: &str, what: &str) -> Result<Value, 
 /// with no manifest yet, Steam refusing to close or sign in), so the caller
 /// keeps Steam open to protect it. Never called while a game is running:
 /// Steam restarts in the background, exactly as a manual pause does.
-pub async fn pause_active(app: &AppHandle, exclude_appid: &str) -> bool {
+pub async fn pause_active(app: &AppHandle, exclude_appid: &str) -> Vec<String> {
     if steam_path(app).is_none() || !launcher(app).monitor.is_empty() {
-        return false;
+        return Vec::new();
     }
     {
         let a = app.clone();
@@ -1487,14 +1487,14 @@ pub async fn pause_active(app: &AppHandle, exclude_appid: &str) -> bool {
         .filter(|appid| appid != exclude_appid)
         .collect();
     if active.is_empty() {
-        return true;
+        return Vec::new();
     }
     let targets: Vec<App> = {
         let i = d(app).inner.lock().unwrap();
         active.iter().filter_map(|appid| i.apps.iter().find(|a| &a.appid == appid).cloned()).collect()
     };
     if targets.len() != active.len() {
-        return false; // a starting install has no manifest to mark yet
+        return Vec::new(); // a starting install has no manifest to mark yet
     }
     let _one = d(app).restart_queue.lock().await;
     let was_running = steam_process();
@@ -1532,7 +1532,7 @@ pub async fn pause_active(app: &AppHandle, exclude_appid: &str) -> bool {
     let _ = tauri::async_runtime::spawn_blocking(move || read_all_manifests(&a2)).await;
     publish(app, true);
     schedule(app);
-    r.is_ok()
+    if r.is_ok() { active } else { Vec::new() }
 }
 
 /// Install a game the user owns: Steam's install dialog opens (in front of the

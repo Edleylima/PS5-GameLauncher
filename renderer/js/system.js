@@ -515,6 +515,50 @@ export async function connectDevice(dev, connect = true) {
   followUp([1500, 3500, 6000, 9500]);
 }
 
+/* Controllers over Bluetooth: disconnecting drops the link and the pad
+   powers itself off (pairing kept). A pad that powered off cannot be woken
+   from the PC -- connecting only works while it is still awake, otherwise
+   its PS / Xbox button does it. Nothing here runs outside the menu that
+   asked for it. */
+export async function turnOffController(dev) {
+  markBusy(dev, 'Turning off…');
+  try {
+    await api.btPadDisconnect(dev.address);
+    pushNotification({ title: dev.name, body: 'Controller turned off. Press its PS button to connect it again.', icon: 'gamepad', kind: 'system' });
+  } catch (err) {
+    pushNotification({ error: true, title: dev.name, body: cleanError(err), icon: 'gamepad', kind: 'system' });
+  }
+  setTimeout(() => markBusy(dev, null), 6000);
+  followUp([1200, 3000, 6000]);
+}
+
+export async function turnOnController(dev) {
+  markBusy(dev, 'Connecting…');
+  try {
+    await api.btPadConnect(dev.address);
+  } catch (err) {
+    pushNotification({ error: true, title: dev.name, body: cleanError(err), icon: 'gamepad', kind: 'system' });
+  }
+  setTimeout(() => markBusy(dev, null), 9000);
+  followUp([1500, 3500, 6000, 9500]);
+}
+
+/** Disconnect, wait a moment, then ask Windows to reconnect it. If the pad
+ *  powered itself off in between, only its own button brings it back. */
+export async function restartController(dev) {
+  markBusy(dev, 'Restarting…');
+  try {
+    await api.btPadDisconnect(dev.address);
+    await new Promise((r) => setTimeout(r, 2500));
+    await api.btPadConnect(dev.address);
+    pushNotification({ title: dev.name, body: 'Restarting the controller… if it does not come back, press its PS button.', icon: 'gamepad', kind: 'system' });
+  } catch (err) {
+    pushNotification({ error: true, title: dev.name, body: cleanError(err), icon: 'gamepad', kind: 'system' });
+  }
+  setTimeout(() => markBusy(dev, null), 9000);
+  followUp([1500, 4000, 7000, 10000]);
+}
+
 export async function unpairDevice(dev) {
   markBusy(dev, 'Removing…');
   try {

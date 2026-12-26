@@ -38,6 +38,9 @@ import {
   loadBluetooth,
   setBluetooth,
   connectDevice,
+  turnOffController,
+  turnOnController,
+  restartController,
   unpairDevice,
   startScan,
   stopScan,
@@ -113,6 +116,26 @@ function deviceMenu(d, anchor) {
         ? { label: 'Disconnect', icon: 'close', run: () => connectDevice(d, false) }
         : { label: 'Connect', icon: 'link', run: () => connectDevice(d, true) }
     );
+  } else if (d.kind === 'gamepad') {
+    // Same controller actions as the quick menu's Controllers card.
+    if (d.connected) {
+      items.push(
+        {
+          label: 'Turn Off Controller', icon: 'power', danger: true,
+          run: async () => {
+            if (await confirmDialog({ title: t('Turn off {name}?', { name: d.name }), message: 'It disconnects and powers off. You will have no controller until you press its PS button to connect it again.', confirmLabel: 'Turn Off', danger: true })) turnOffController(d);
+          },
+        },
+        {
+          label: 'Restart Controller', icon: 'refresh',
+          run: async () => {
+            if (await confirmDialog({ title: t('Restart {name}?', { name: d.name }), message: 'It disconnects and the PC tries to reconnect it. If it powers off instead, press its PS button to connect it again.', confirmLabel: 'Restart', danger: true })) restartController(d);
+          },
+        }
+      );
+    } else {
+      items.push({ label: 'Turn On / Connect', icon: 'link', run: () => turnOnController(d) });
+    }
   } else {
     items.push({
       label: d.connected ? 'Connected' : 'Turn the device on to connect it',
@@ -1080,6 +1103,7 @@ export function buildSchema(router) {
             onOff('epicOwned', 'Show Epic Games That Aren’t Installed', 'Games you own on Epic show in the Game Library, ready to install with the Epic Games Launcher.'),
             onOff('scanXbox', 'Scan Xbox / Microsoft Store Games', 'Add your installed Xbox and Microsoft Store games to the Game Library.'),
             onOff('scanUbisoft', 'Scan Ubisoft Connect Library', 'Add your installed Ubisoft Connect games to the Game Library.'),
+            onOff('scanGog', 'Scan GOG Library', 'Add your installed GOG games to the Game Library. No GOG Galaxy or login needed; games you own but have not installed do not show.'),
             onOff('rescanOnStartup', 'Scan for New Games at Startup', 'Look for newly installed games each time the launcher starts.'),
             onOff('steamAutoUpdate', 'Update Steam Games Right Away', 'When a game has an update, the launcher asks Steam to download it straight away instead of on Steam’s schedule.'),
             { type: 'action', label: 'Scan Now', icon: 'refresh', run: () => api.scan() },
@@ -1097,6 +1121,7 @@ export function buildSchema(router) {
             { type: 'info', label: 'Epic Games', value: state.info.epic ? 'Found' : state.settings.scanEpic ? 'Not found' : 'Off' },
             { type: 'info', label: 'Xbox', value: state.info.xbox ? 'Found' : state.settings.scanXbox !== false ? 'Not found' : 'Off' },
             { type: 'info', label: 'Ubisoft Connect', value: state.info.ubisoft ? 'Found' : state.settings.scanUbisoft !== false ? 'Not found' : 'Off' },
+            { type: 'info', label: 'GOG', value: state.info.gog ? 'Found' : state.settings.scanGog !== false ? 'Not found' : 'Off' },
             {
               type: 'action',
               label: 'Restore Removed Games',
@@ -1366,6 +1391,17 @@ export function buildSchema(router) {
                   { value: 'ps', label: 'PlayStation' },
                   { value: 'keyboard', label: 'Keyboard' },
                 ],
+              },
+              {
+                type: 'choice',
+                key: 'stickDeadzone',
+                label: 'Stick Dead Zone',
+                options: [
+                  { value: 'small', label: 'Small' },
+                  { value: 'normal', label: 'Normal' },
+                  { value: 'large', label: 'Large' },
+                ],
+                desc: 'How far the left stick travels before it moves in the launcher. It does not change games: with DS4Windows, button remapping and stick curves for games stay in DS4Windows itself.',
               },
               onOff('showControllerBattery', 'Show Controller Battery', 'Show the controller battery level on Home and in the quick menu, when the controller reports it.'),
               onOff('vibration', 'Vibration', 'Get feedback through vibrations on your controller while navigating the launcher.'),
@@ -1641,6 +1677,7 @@ export function buildSchema(router) {
               ],
             },
             onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
+            onOff('pauseDownloadsWhilePlaying', 'Pause Downloads While Playing', 'Before a game opens, pause Steam downloads and downloads running through the launcher, and resume them by themselves when the game closes. Steam restarts in the background to pause, so opening can take a little longer. The Epic Games Launcher does not let other programs pause its downloads, so an Epic download keeps going (and Epic stays open).'),
             onOff('closeUnusedStoresOnLaunch', 'Close Unused Stores When a Game Starts', 'After a game starts, close the other store apps to free memory and processor. The game’s own store stays open. Known Steam and Epic downloads are protected; downloads inside Ubisoft Connect or the EA App cannot be detected, so leave this off while they are downloading. Local shortcuts keep Steam and the EA App open, because a shortcut may depend on them.'),
             onOff('minimizeSteamOnGameStart', 'Minimize Steam When a Game Starts', 'When a game starts, Steam’s window is minimized instead of staying in front. Steam keeps running hidden, so the game never closes with it.'),
             onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),

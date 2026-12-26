@@ -4,6 +4,37 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.57.0': {
+    from: '2.56.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["Controllers in the Quick Menu", "The Accessories card is now Controllers: it lists paired Bluetooth controllers and USB pads, connected or not, with Turn Off Controller, Restart Controller and Connect, each with confirmation first. A controller that is physically off still needs its PS button pressed to wake; Connect reaches one that is on but disconnected. Battery only shows with a real reading. The same actions are in Settings › Accessories › Bluetooth."],
+          ["Wi-Fi in the Quick Menu", "A new Wi-Fi card shows the current network and the visible ones with signal strength. Connecting asks for the password on the on-screen keyboard, and disconnecting asks first. It only looks at networks while the panel is open."],
+          ["YouTube and YouTube Music", "New YouTube and YouTube Music cards open the official pages full screen inside the launcher, with the right stick as pointer and the on-screen keyboard for sign-in. Sign in once and the session stays on this PC; leaving closes the page completely. If 4K stutters, pick 1080p in the player."],
+          ["A Browser Inside the Launcher", "A new Browser card opens any HTTPS address or search without leaving the launcher, for sign-in pages and quick lookups, with back, reload, zoom, pointer and on-screen keyboard. Leaving closes and destroys the page; nothing stays running behind it."],
+        ],
+      },
+      {
+        id: 'downloads', icon: 'download', title: 'Downloads',
+        items: [
+          ["Exact Steam Gigabytes", "Steam download sizes were estimated ahead of Steam's own count and never went back, so the launcher could sit above Steam side by side — 44.5 GB here against 43.0 GB there. Now the exact downloaded and written counters Steam itself reports are shown, with no estimating ahead."],
+          ["The Button While Downloading", "While a game was downloading, its button still said Resume Download and did not open the Downloads screen. Now paused says Resume Download and downloading says View Download, opening the Downloads screen directly."],
+          ["Pause Downloads While Playing", "Settings › Games › Pause Downloads While Playing, off by default: turning it on pauses Steam and launcher downloads before a game opens and resumes the ones it paused when the game closes, freeing the connection and the processor for the game. Epic gives other programs no way to pause its downloads, so an Epic download keeps going."],
+        ],
+      },
+      {
+        id: 'library', icon: 'library', title: 'Library and Storage',
+        items: [
+          ["Installed GOG Games", "Games installed from GOG now join the library next to Steam and Epic, read from the install record on this PC — no GOG Galaxy open and no sign-in. Settings › Library › Look for GOG Games turns it off. Games you own but have not installed still need GOG itself."],
+          ["Games Not Opened in Months", "Storage now has a Not Opened in 3+ Months line with how many games and how much space, opening the list already sorted by longest unopened, each marked with how long, ready to tick and uninstall there with the same protections as always. It is only worked out when the screen opens."],
+          ["Stick Deadzone", "Settings › Accessories › Stick Deadzone sets how far the stick must move before the launcher reacts — small, normal or large — for navigation here. Remapping buttons inside games stays in DS4Windows, so nothing new runs while you play."],
+          ["Restarting Answers the Controller Again", "After Restart Launcher, the first screen sometimes did not answer navigation until a mouse click, even though PS still opened the quick menu: the window had the focus but the page had lost it as boot handed over. The restarted copy now keeps handing the page its focus until the first screen is up, and the page asks for it back itself if it ever finds the window in front without it."],
+        ],
+      },
+    ],
+  },
   '2.56.0': {
     from: '2.55.0',
     sections: [

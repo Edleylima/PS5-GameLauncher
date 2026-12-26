@@ -101,6 +101,17 @@ export function storageItems(router) {
         <div class="sb-free">${escapeHtml(t('Free space: {size}', { size: fmtSize(free) }))}</div>`,
     },
     { type: 'action', dot: 'games', label: 'Games and Apps', value: fmtSize(games), chev: false, run: (el) => openGamesAndApps(busiest && busiest.letter, { from: el }) },
+    ...(() => {
+      const stale = uniqueInstalls((st.games || []).filter((g) => staleText(g)));
+      if (!stale.length) return [];
+      const size = stale.reduce((n, g) => n + (g.size || 0), 0);
+      return [{
+        type: 'action', icon: 'clock', label: 'Not Opened in 3+ Months',
+        value: t('{n} games · {size}', { n: stale.length, size: fmtSize(size) }),
+        desc: 'Games you have not opened in about three months, biggest first to free space. Tick the ones to uninstall there.',
+        run: (el) => openGamesAndApps(busiest && busiest.letter, { from: el, sort: 'stale' }),
+      }];
+    })(),
     { type: 'action', dot: 'media', label: 'Media Gallery', value: fmtSize(media), chev: false, run: () => router && router.open('gallery') },
     { type: 'info', dot: 'other', label: 'Other', value: fmtSize(other) },
     { type: 'header', label: 'Drives' },
@@ -138,6 +149,16 @@ function uniqueInstalls(list) {
     seen.add(key);
     return true;
   });
+}
+
+const STALE_MS = 90 * 864e5; // not opened in about three months
+
+/** "Not opened in 5 months" for a game last used long ago, else ''. */
+export function staleText(g, now = Date.now()) {
+  const at = g.lastUsed || g.addedAt || 0;
+  if (!at || now - at < STALE_MS) return '';
+  const months = Math.floor((now - at) / (30 * 864e5));
+  return t('Not opened in {n} months', { n: months });
 }
 
 /**
@@ -249,6 +270,7 @@ export function offersDelete(game) {
 
 const SORTS = [
   { value: 'date', label: 'Usage Date' },
+  { value: 'stale', label: 'Not Opened for Longest' },
   { value: 'size', label: 'Size' },
   { value: 'name', label: 'Name' },
 ];
@@ -258,10 +280,10 @@ const SORTS = [
 /* ------------------------------------------------------------------ */
 
 /** from: the row it was opened from (the screen grows out of it, as between Settings' pages). */
-export function openGamesAndApps(letter, { from = null } = {}) {
+export function openGamesAndApps(letter, { from = null, sort: startSort = 'date' } = {}) {
   let drives = [];
   let drive = letter;
-  let sort = 'date';
+  let sort = startSort;
   let games = [];
   const picked = new Set();
   let zone = 'list';
@@ -330,6 +352,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   function sorted(list) {
     const by = {
       date: (a, b) => (b.lastUsed || b.addedAt || 0) - (a.lastUsed || a.addedAt || 0),
+      stale: (a, b) => (a.lastUsed || a.addedAt || 0) - (b.lastUsed || b.addedAt || 0) || (b.size || 0) - (a.size || 0),
       size: (a, b) => (b.size || 0) - (a.size || 0),
       name: (a, b) => a.name.localeCompare(b.name),
     }[sort];
@@ -369,7 +392,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
           <span class="ga-info"><span class="ga-name">${escapeHtml(g.name)}</span><span class="ga-badge">${escapeHtml(lib ? sourceLabel(lib) : 'PC')}</span>${
             blocked ? `<span class="ga-why">${escapeHtml(t(blockedText(g)))}</span>` : ''
           }</span>
-          <span class="ga-meta"><span class="ga-size">${g.size == null ? escapeHtml(t('Calculating…')) : fmtSize(g.size)}</span><span class="ga-date">${escapeHtml(g.lastUsed ? fmtDate(g.lastUsed) : t('Not played yet'))}</span></span>`,
+          <span class="ga-meta"><span class="ga-size">${g.size == null ? escapeHtml(t('Calculating…')) : fmtSize(g.size)}</span><span class="ga-date">${escapeHtml(staleText(g) || (g.lastUsed ? fmtDate(g.lastUsed) : t('Not played yet')))}</span></span>`,
       });
       // No art (or it doesn't load): the gamepad instead of a broken picture.
       const img = el.querySelector('.ga-art img');

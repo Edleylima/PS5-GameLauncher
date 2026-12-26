@@ -2263,7 +2263,7 @@ test('V51: download numbers match the store, Epic and Steam', async () => {
   await steam.sampleIo();
   assert.equal(steam.io.other - steamBefore, 20_000_000);
   const t0 = Date.now();
-  steam.apps.set('123', { appid: '123', name: 'Game', flags: 2 | 256 | 1024, toDownload: 40_000_000_000, downloaded: 0, toStage: 0, staged: 0, result: 0, mtime: t0 });
+  steam.apps.set('123', { appid: '123', name: 'Game', flags: 2 | 256 | 1024, toDownload: 40_000_000_000, downloaded: 13_000_000_000, toStage: 0, staged: 0, result: 0, mtime: t0 });
   steam.logs.set('123', {
     state: new Set(), update: new Set(['Running Update', 'Downloading']), steps: new Set(['Downloading']), at: t0,
     started: { done: 10_000_000_000, total: 40_000_000_000, staged: 0, stageTotal: 0, at: t0 - 100_000 },
@@ -2274,7 +2274,7 @@ test('V51: download numbers match the store, Epic and Steam', async () => {
   const [sItem] = steam.items();
   assert.equal(sItem.status, 'downloading');
   assert.equal(sItem.speed, 30_000_000);
-  assert.ok(sItem.done >= 12_900_000_000 && sItem.done <= 13_100_000_000, `done ${sItem.done}`);
+  assert.equal(sItem.done, 13_000_000_000); // exact manifest count, never estimated ahead (2026-12-25)
   // Both Rust backends carry the same fixes, and speed is MB/s.
   const epicRs = await read('src-tauri/src/epicdownloads.rs');
   assert.match(epicRs, /api\.json/);
@@ -2593,10 +2593,10 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
   assert.match(home, /btn\.hidden = !shown/);
   assert.match(home, /router\.open\('downloads'/);
   assert.match(await read('../renderer/css/xbox.css'), /tb-downloads/);
-  // PUBG on the TV (2026-12-20): the counter saw 5.5 GB at 15.6 MB/s,
-  // Steam's log rate was 29.3 MB/s and Steam itself showed 9.1 GiB of
-  // 47.6 GiB downloaded. The count must settle near Steam's own
-  // (~9.8 GB decimal), latch there, and never jump back.
+  // PUBG on the TV (2026-12-25): launcher showed 44,5/47,3 GB while
+  // Steam showed 43,0/47,3 — the I/O estimate ran ahead and the
+  // never-backwards lock kept it there. The GB shown are now Steam's
+  // exact manifest counters, whatever the process counters say.
   const Module = require('node:module');
   const load = Module._load;
   Module._load = function (name, ...rest) {
@@ -2617,46 +2617,19 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
     settings: { data: {} },
     send: () => {},
   });
-  steam.apps.set('578080', { appid: '578080', name: 'PUBG', flags: 2 | 256 | 1024, toDownload: 51_100_000_000, downloaded: 0, toStage: 0, staged: 0, result: 0, mtime: t0 });
+  steam.apps.set('578080', { appid: '578080', name: 'PUBG', flags: 2 | 256 | 1024, toDownload: Math.round(47.3 * 1024 ** 3), downloaded: Math.round(43.0 * 1024 ** 3), toStage: Math.round(49.3 * 1024 ** 3), staged: Math.round(42.9 * 1024 ** 3), result: 0, mtime: t0 });
   steam.logs.set('578080', {
     state: new Set(), update: new Set(['Running Update', 'Downloading']), steps: new Set(['Downloading']), at: t0,
-    started: { done: 0, total: 51_100_000_000, staged: 0, stageTotal: 0, at: t0 - 350_000 },
+    started: { done: 0, total: Math.round(47.3 * 1024 ** 3), staged: 0, stageTotal: 0, at: t0 - 350_000 },
   });
-  steam.live.set('578080', { done: 0, staged: 0, other: 0, write: 0, pid: 1, t: t0 - 350_000 });
+  steam.live.set('578080', { done: Math.round(44.5 * 1024 ** 3), staged: Math.round(44.2 * 1024 ** 3), other: 0, write: 0, pid: 1, t: t0 - 350_000 });
   steam.rate = { bps: 29_300_000, at: t0 };
   steam.io = { t: t0, pid: 1, other: 5_500_000_000, write: 0, read: 0 };
   steam.ioSpeed = 15_600_000;
   steam.ioWriteSpeed = 1_600_000;
   let [pubg] = steam.items();
-  assert.equal(pubg.done, 5_500_000_000); // still proving itself
-  steam.rateMode.get('578080').pendingSince -= 6000;
-  [pubg] = steam.items();
-  assert.ok(pubg.done > 9_500_000_000 && pubg.done < 11_000_000_000, `done ${pubg.done}`);
-  const settled = pubg.done;
-  // Counter speed wobbles back above the old flip line: no jump back.
-  steam.ioSpeed = 20_000_000;
-  steam.io.other += 15_600_000;
-  [pubg] = steam.items();
-  assert.ok(pubg.done >= settled, `done ${pubg.done} < ${settled}`);
-  // And a slow second never walks the number backwards.
-  steam.ioSpeed = 1_100_000;
-  [pubg] = steam.items();
-  assert.ok(pubg.done >= settled);
-  assert.equal(pubg.writeSpeed, 1_600_000);
-  // Later photos of the same PUBG download: Steam 13,6/47,6 GB
-  // (GiB), launcher counter at 10,4 GB decimal and 8,3 MB/s against
-  // Steam's 15 MB/s. The manifest's exact count re-anchors and
-  // recalibrates the scale, so the shown count is Steam's own.
-  const app = steam.apps.get('578080');
-  app.downloaded = Math.round(9.1 * 1024 ** 3);
-  [pubg] = steam.items();
-  app.downloaded = Math.round(13.6 * 1024 ** 3);
-  steam.io.other = 10_400_000_000;
-  steam.ioSpeed = 8_300_000;
-  steam.rate = { bps: 15_000_000, at: Date.now() };
-  [pubg] = steam.items();
-  assert.equal(pubg.done, Math.round(13.6 * 1024 ** 3));
-  assert.equal(Math.floor((pubg.done / pubg.total) * 100), 28);
+  assert.equal(pubg.done, Math.round(43.0 * 1024 ** 3));
+  assert.equal(pubg.staged, Math.round(42.9 * 1024 ** 3));
   // Units match each store side by side: Steam's 47,6 GB total is the
   // same bytes Epic-style decimal calls 51,1 GB.
   const dlUi = await read('../renderer/js/ui/downloads.js');
@@ -2784,4 +2757,38 @@ test('V56: resuming a paused fresh install takes the restart route, not validate
   assert.match(releaseNotes('2.56.0'), /Retomar download da Epic também funciona/);
   assert.match(releaseNotes('2.56.0'), /Retomar instalação pausada da Steam funciona/);
   assert.doesNotMatch(releaseNotes('2.56.0'), /Resuming a Paused|still installing/);
+});
+
+test('V57: controllers, exact GB, download button, pause while playing, storage center', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /Turn Off Controller/);
+  assert.match(quick, /Restart Controller/);
+  assert.match(quick, /loadBluetooth\(\)/);
+  const helper = await read('../main/native/syshelper.cs');
+  assert.match(helper, /IOCTL_BTH_DISCONNECT_DEVICE|0x41000C/);
+  assert.match(helper, /BluetoothSetServiceState/);
+  const hub = await read('../renderer/js/ui/gamehub.js');
+  assert.match(hub, /active-paused/);
+  assert.match(hub, /openView\('downloads'\)/);
+  const steamRs = await read('../src-tauri/src/steamdownloads.rs');
+  assert.match(steamRs, /done = a\.downloaded;/);
+  const perf = await read('../src-tauri/src/performance.rs');
+  assert.match(perf, /pauseDownloadsWhilePlaying/);
+  assert.match(perf, /downloadsResumedAfterGame/);
+  const storage = await read('../renderer/js/views/storage.js');
+  assert.match(storage, /Not Opened in 3\+ Months/);
+  assert.match(storage, /staleText/);
+  const pt = await read('../renderer/js/locales/pt.js');
+  for (const needle of ['Desligar controle', 'Reiniciar controle', 'Pausar downloads ao jogar', 'Não abertos há 3+ meses']) {
+    assert.ok(pt.includes(needle), needle);
+  }
+  // Restart focus: the claim keeps handing the page its focus past boot,
+  // and the page asks for it back if the host says we are in front.
+  const gamesRs = await read('../src-tauri/src/games.rs');
+  assert.match(gamesRs, /something else took the foreground on purpose/);
+  const input = await read('../renderer/js/input.js');
+  assert.match(input, /lastFocusAsk/);
+  assert.match(input, /state\.window\.focused === true/);
 });

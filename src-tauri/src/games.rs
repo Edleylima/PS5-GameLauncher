@@ -565,15 +565,22 @@ pub fn eco_pid(app: &AppHandle) -> Option<u32> {
 /// showed without input focus — controller dead until a mouse click,
 /// only on this road (a normal start is the user's, and AnyFSE hands the
 /// home app the focus). Claim it the way show_launcher does, through the
-/// helper, until it lands once; then stop, so a later switch away (Xbox
-/// switcher, a game) is never fought.
+/// helper. Landing once is not enough: the window can be foreground
+/// while the page is still on the boot screen, and the page focus given
+/// then is lost as boot hands over to the first screen — the launcher
+/// showed, PS still opened the quick menu, but navigation stayed dead
+/// until a mouse click. So keep handing the page its focus for a few
+/// seconds while this window stays in front, and stop the moment
+/// something else takes the foreground (Xbox switcher, a game), so a
+/// later switch away is never fought.
 pub fn claim_focus_on_restart(app: &AppHandle) {
     if !std::env::args().any(|a| a == "--restart-focus") {
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        for _ in 0..24 {
+        let mut landed = false;
+        for _ in 0..40 {
             tokio::time::sleep(Duration::from_millis(350)).await;
             let Some(win) = main_window(&app) else { continue };
             let h = hwnd_of(&win);
@@ -582,8 +589,14 @@ pub fn claim_focus_on_restart(app: &AppHandle) {
             }
             if winapi::foreground_hwnd() == h && !winapi::is_iconic(h) {
                 crate::webview2::focus_page(&win);
-                on_focus(&app);
-                return;
+                if !landed {
+                    landed = true;
+                    on_focus(&app);
+                }
+                continue;
+            }
+            if landed {
+                return; // something else took the foreground on purpose
             }
             winapi::restore_and_show(h);
             if !launcher(&app).system.focus_window(h).await {
@@ -591,8 +604,17 @@ pub fn claim_focus_on_restart(app: &AppHandle) {
             }
             if winapi::foreground_hwnd() == h {
                 crate::webview2::focus_page(&win);
+                landed = true;
                 on_focus(&app);
-                return;
+            }
+        }
+        // One last hand-over once the boot screen is long gone.
+        if landed {
+            if let Some(win) = main_window(&app) {
+                if winapi::foreground_hwnd() == hwnd_of(&win) {
+                    crate::webview2::focus_page(&win);
+                    on_focus(&app);
+                }
             }
         }
     });

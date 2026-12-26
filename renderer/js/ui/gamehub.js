@@ -153,7 +153,11 @@ export class HubPanel {
     if (!this.item || this.item.type !== 'game') return;
     const g = findGame(this.item.game.id) || this.item.game;
     const d = downloadFor(g);
-    const mode = d ? (ACTIVE.has(d.status) ? 'active' : 'update') : isInstalled(g) ? 'play' : 'download';
+    // Paused and downloading are different buttons (Resume Download vs
+    // View Download): folding both into 'active' left Resume on screen
+    // while it was already downloading, and pressing it opened nothing
+    // (Edley's PUBG photo, 2026-12-25).
+    const mode = d ? (ACTIVE.has(d.status) ? (d.status === 'paused' ? 'active-paused' : 'active') : 'update') : isInstalled(g) ? 'play' : 'download';
     if (mode !== this.dlMode) {
       // Update ↔ Play: rebuild the buttons (focus stays on the same one).
       this.setItem({ ...this.item, game: g }, { animate: false });
@@ -259,12 +263,12 @@ export class HubPanel {
     // A Steam update waiting: "Update" instead of "Play" (like the PS5).
     // While it downloads, the button opens Downloads and the strip below shows how far it is.
     const dl = downloadFor(g);
-    this.dlMode = dl ? (ACTIVE.has(dl.status) ? 'active' : 'update') : isInstalled(g) ? 'play' : 'download';
+    this.dlMode = dl ? (ACTIVE.has(dl.status) ? (dl.status === 'paused' ? 'active-paused' : 'active') : 'update') : isInstalled(g) ? 'play' : 'download';
     const primary = running
       ? { label: isAppEntry(g) ? 'Open' : 'Continue', icon: 'play', primary: true, run: (el) => launchGame(findGame(g.id) || g, { from: el }) }
       : this.dlMode === 'update'
         ? { label: resumable(dl) && !isInstalled(g) ? 'Resume Download' : dl.status === 'error' ? 'Try Again' : 'Update', icon: 'download', primary: true, run: () => (isInstalled(g) || resumable(dl) ? startUpdate : startInstall)(findGame(g.id) || g) }
-        : this.dlMode === 'active'
+        : this.dlMode === 'active' || this.dlMode === 'active-paused'
           ? { label: dl.status === 'paused' ? 'Resume Download' : 'View Download', icon: 'download', primary: true, run: () => (dl.status === 'paused' ? startUpdate(findGame(g.id) || g) : this.host.openView('downloads')) }
           : this.dlMode === 'download'
             ? { label: 'Download', icon: 'download', primary: true, run: () => startInstall(findGame(g.id) || g) }
@@ -274,7 +278,7 @@ export class HubPanel {
       this.actionDefs.push({ label: 'Watch Video', icon: 'play', withIcon: true, run: () => openGameVideo(findGame(g.id) || g) });
     }
     this.actionDefs.push({ icon: 'more', round: true, label: 'Options', run: (el) => gameOptions(findGame(g.id) || g, el) });
-    if (this.dlMode === 'active' && dl.status === 'paused' && isInstalled(g)) this.actionDefs.splice(1, 0, { label: 'Play', icon: 'play', run: (el) => launchGame(findGame(g.id) || g, { from: el }) });
+    if (this.dlMode === 'active-paused' && isInstalled(g)) this.actionDefs.splice(1, 0, { label: 'Play', icon: 'play', run: (el) => launchGame(findGame(g.id) || g, { from: el }) });
 
     const shots = g.screenshots || [];
     const m = g.meta || {};
