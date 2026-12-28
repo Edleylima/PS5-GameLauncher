@@ -20,6 +20,33 @@ export const sanitizeQuickMenuStyle = (value) => (QM_STYLES.includes(value) ? va
 // item stays in the grouped bar below, in the user's saved order.
 export const QM_FREQUENT = ['home', 'game', 'accessories', 'notifications', 'power'];
 
+// Always shown in every style; Customize can neither hide nor (for the
+// anchored ones) move them. Controllers is deliberately not here: it can
+// be hidden even from the frequent row. Settings sits in the lower bar in
+// the panel styles and is fixed there too.
+export const QM_FIXED = ['home', 'game', 'apptray', 'notifications', 'settings', 'power'];
+const FIXED = new Set(QM_FIXED);
+
+/**
+ * One style's Customize order and hidden set (V64: each style keeps its
+ * own). A style that was never customized has no slice saved yet (the
+ * defaults hold null), so it seeds from the legacy shared config — the
+ * starting point is exactly what the user had — with the frequent row
+ * filtered out of a panel style's order, since that row's order is fixed
+ * and only the lower bar is the user's to arrange. An empty saved slice
+ * is a real choice (nothing hidden) and is never re-seeded.
+ */
+export function quickConfigForStyle(settings, style) {
+  const s = sanitizeQuickMenuStyle(style);
+  const clean = (list) => [...new Set((Array.isArray(list) ? list : []).filter((id) => typeof id === 'string' && id))];
+  const orderSlice = settings && settings.qmOrderByStyle ? settings.qmOrderByStyle[s] : null;
+  const hiddenSlice = settings && settings.qmHiddenByStyle ? settings.qmHiddenByStyle[s] : null;
+  let order = clean(Array.isArray(orderSlice) ? orderSlice : settings && settings.qmOrder);
+  if (s !== 'classic') order = order.filter((id) => !QM_FREQUENT.includes(id));
+  const hidden = clean(Array.isArray(hiddenSlice) ? hiddenSlice : settings && settings.qmHidden).filter((id) => !FIXED.has(id));
+  return { order, hidden };
+}
+
 /**
  * Split the visible items for a panel style: the frequent row and the
  * grouped bar under it. Nothing is invented or dropped — the two lists

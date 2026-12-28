@@ -69,11 +69,12 @@ function fields(line) {
   return out;
 }
 
+// Store units: Epic labels binary GiB as GB (V64), so divide by 1024.
 function fmtBytes(n) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
-  while (n >= 1000 && i < u.length - 1) {
-    n /= 1000;
+  while (n >= 1024 && i < u.length - 1) {
+    n /= 1024;
     i++;
   }
   return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;

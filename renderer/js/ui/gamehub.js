@@ -14,7 +14,7 @@ import { preparePicture } from './pictures.js';
 import { sliderHtml, setSlider, dragSlider } from './slider.js';
 import { sys, mediaCommand, mediaPosition, seekLocal, selectSession, appName, fmtTime } from '../system.js';
 import { t, language } from '../i18n.js';
-import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, startUpdate, startInstall, pulsing, resumable } from './downloads.js';
+import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, fmtDownloadBytes, startUpdate, startInstall, pulsing, resumable } from './downloads.js';
 import { ExploreHub } from './explore.js';
 import { hasAchievements, cachedAchievements, achievementsFor, trophyBoxHtml, trophyCardHtml, openAchievements } from './achievements.js';
 import { openGameVideo, trailersEnabled, localizedDetails } from './gamevideo.js';
@@ -178,7 +178,8 @@ export class HubPanel {
     const bits = [];
     if (active && d.total) bits.push(`${Math.floor(progressOf(d) * 100)}%`);
     if (d.status === 'downloading') bits.push(fmtSpeed(d.speed), fmtLeft(d.eta));
-    if (!active && d.total) bits.push(t('{size} to download', { size: fmtBytes(d.total) }));
+    // Store units with the store's own decimal (37,0 GB), not a rounded 37 GB.
+    if (!active && d.total) bits.push(t('{size} to download', { size: fmtDownloadBytes(d.total, d.source) }));
     el.querySelector('.hdl-info').textContent = bits.filter(Boolean).join(' · ');
     el.querySelector('.hdl-bar').style.display = active ? '' : 'none';
     el.querySelector('.hdl-bar').classList.toggle('pulse', pulsing(d));

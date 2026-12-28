@@ -8,6 +8,9 @@
 //   * monitor brightness over DDC/CI, with a WMI fallback for laptop panels
 //   * Bluetooth: radio on/off, paired devices, scanning, pairing and
 //     connecting audio devices
+//   * Wi-Fi: scan/connect/disconnect over Native Wi-Fi (wlanapi.dll), only
+//     when the UI asks — the WinRT route needs a package capability this
+//     unpackaged helper does not have, so it always came back empty
 //   * Windows Night Light on/off
 //   * controller Guide/PS button + navigation for the in-game overlay
 //   * running-game detection and closing games, foreground window handling
@@ -64,6 +67,7 @@ namespace PS5GameLauncher
             "captureButton", "padMuteLed",
             "setVolume", "setMute", "setAppVolume", "setAppMute", "setAudioOutput", "setAudioInput",
             "setBrightness", "setNightLight", "setHdr", "fgSet", "focusProc",
+            "wifiConnect", "wifiDisconnect",
         };
         static readonly Queue<Dictionary<string, object>> SerialQueue = new Queue<Dictionary<string, object>>();
         static readonly AutoResetEvent SerialWake = new AutoResetEvent(false);
@@ -279,6 +283,9 @@ namespace PS5GameLauncher
                 case "btScanStart": return BtScan.Start();
                 case "btScan": return BtScan.Results();
                 case "btScanStop": BtScan.Stop(); return true;
+                case "wifiScan": return Wifi.Scan();
+                case "wifiConnect": return Wifi.Connect(Str(req, "ssidHex"), Str(req, "ssid"), Str(req, "security"), Str(req, "profileName"), Str(req, "password"));
+                case "wifiDisconnect": return Wifi.Disconnect();
                 case "procs": return Procs.List();
                 case "procPath": return Procs.ImagePath(Int(req, "pid", 0));
                 case "closeWindows": return Procs.CloseWindows(Int(req, "pid", 0));
@@ -1874,6 +1881,1212 @@ namespace PS5GameLauncher
             }
             catch { }
             watcher = null;
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Wi-Fi (Native Wi-Fi, wlanapi.dll)                                   */
+    /* ------------------------------------------------------------------ */
+
+    // Scan/connect/disconnect for the quick menu's Wi-Fi card, only when the
+    // UI asks: nothing here runs in the background. This goes through
+    // wlanapi.dll directly because the WinRT Wi-Fi APIs need the
+    // wiFiControl capability, which an unpackaged desktop helper does not
+    // have — that route was denied by the system and found no networks at
+    // all (the card was pulled in V58 for exactly that). Native Wi-Fi needs
+    // no capability and no extra reference at build time.
+    //
+    // Windows 11 gates WlanScan / WlanGetAvailableNetworkList /
+    // WlanQueryInterface(current_connection) behind the Location privacy
+    // switch: with location off (or denied to desktop apps) they fail with
+    // ERROR_ACCESS_DENIED. That is reported as reason "location-denied",
+    // never as an empty list; the ConsentStore registry values are read
+    // only as a hint for the checks block — location is never switched on
+    // from here, and the WLAN service is never started either.
+    //
+    // A typed password goes into the Windows profile XML and nowhere else:
+    // it is never logged, stored by the launcher, or put in a result or an
+    // exception (every entry point catches everything and answers with the
+    // contract object).
+    static class Wifi
+    {
+        const uint ERROR_ACCESS_DENIED = 5;
+        const uint ERROR_NOT_FOUND = 1168;
+        const uint ERROR_SERVICE_NOT_ACTIVE = 1062;
+        const uint RPC_S_SERVER_UNAVAILABLE = 1722;
+        const uint NOTIF_SOURCE_ACM = 0x00000008;
+        const int ACM_SCAN_COMPLETE = 7;
+        const int ACM_SCAN_FAIL = 8;
+        const int ACM_CONNECTION_COMPLETE = 10;
+        const int ACM_CONNECTION_ATTEMPT_FAIL = 11;
+        const int ACM_DISCONNECTED = 21;
+        const int IFACE_NOT_READY = 0;
+        const int IFACE_CONNECTED = 1;
+        const int OPCODE_RADIO_STATE = 3;
+        const int OPCODE_CURRENT_CONNECTION = 6;
+
+        // One scan at a time; a second caller waits for the first and then
+        // scans afresh. Connect/disconnect ride the helper's serial queue
+        // instead (see SerialCmds), so they never invert with each other.
+        static readonly object ScanGate = new object();
+
+        delegate void WlanNotificationCallback(IntPtr data, IntPtr context);
+
+        [DllImport("wlanapi.dll")] static extern uint WlanOpenHandle(uint clientVersion, IntPtr reserved, out uint negotiatedVersion, out IntPtr clientHandle);
+        [DllImport("wlanapi.dll")] static extern uint WlanCloseHandle(IntPtr clientHandle, IntPtr reserved);
+        [DllImport("wlanapi.dll")] static extern uint WlanEnumInterfaces(IntPtr clientHandle, IntPtr reserved, out IntPtr interfaceList);
+        [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr memory);
+        [DllImport("wlanapi.dll")] static extern uint WlanRegisterNotification(IntPtr clientHandle, uint notifSource, bool ignoreDuplicate, WlanNotificationCallback callback, IntPtr callbackContext, IntPtr reserved, out uint prevNotifSource);
+        [DllImport("wlanapi.dll")] static extern uint WlanScan(IntPtr clientHandle, ref Guid interfaceGuid, IntPtr dot11Ssid, IntPtr ieData, IntPtr reserved);
+        [DllImport("wlanapi.dll")] static extern uint WlanGetAvailableNetworkList(IntPtr clientHandle, ref Guid interfaceGuid, uint flags, IntPtr reserved, out IntPtr availableNetworkList);
+        [DllImport("wlanapi.dll")] static extern uint WlanGetNetworkBssList(IntPtr clientHandle, ref Guid interfaceGuid, IntPtr dot11Ssid, int dot11BssType, bool securityEnabled, IntPtr reserved, out IntPtr wlanBssList);
+        [DllImport("wlanapi.dll")] static extern uint WlanQueryInterface(IntPtr clientHandle, ref Guid interfaceGuid, int opCode, IntPtr reserved, out uint dataSize, out IntPtr data, IntPtr opcodeValueType);
+        [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern uint WlanGetProfile(IntPtr clientHandle, ref Guid interfaceGuid, string profileName, IntPtr reserved, out IntPtr profileXml, out uint flags, out uint grantedAccess);
+        [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern uint WlanSetProfile(IntPtr clientHandle, ref Guid interfaceGuid, uint flags, string profileXml, string allUserProfileSecurity, bool overwrite, IntPtr reserved, out uint reasonCode);
+        [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern uint WlanDeleteProfile(IntPtr clientHandle, ref Guid interfaceGuid, string profileName, IntPtr reserved);
+        [DllImport("wlanapi.dll")] static extern uint WlanConnect(IntPtr clientHandle, ref Guid interfaceGuid, ref WLAN_CONNECTION_PARAMETERS connectionParameters, IntPtr reserved);
+        [DllImport("wlanapi.dll")] static extern uint WlanDisconnect(IntPtr clientHandle, ref Guid interfaceGuid, IntPtr reserved);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenSCManager(string machineName, string databaseName, uint desiredAccess);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenService(IntPtr scManager, string serviceName, uint desiredAccess);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool QueryServiceStatusEx(IntPtr service, int infoLevel, byte[] buffer, uint bufferSize, out uint bytesNeeded);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool CloseServiceHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct DOT11_SSID
+        {
+            public uint uSSIDLength;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] ucSSID;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WLAN_INTERFACE_INFO
+        {
+            public Guid InterfaceGuid;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strInterfaceDescription;
+            public int isState;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WLAN_AVAILABLE_NETWORK
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strProfileName;
+            public DOT11_SSID dot11Ssid;
+            public int dot11BssType;
+            public uint uNumberOfBssids;
+            [MarshalAs(UnmanagedType.Bool)] public bool bNetworkConnectable;
+            public uint wlanNotConnectableReason;
+            public uint uNumberOfPhyTypes;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)] public int[] dot11PhyTypes;
+            [MarshalAs(UnmanagedType.Bool)] public bool bMorePhyTypes;
+            public uint wlanSignalQuality;
+            [MarshalAs(UnmanagedType.Bool)] public bool bSecurityEnabled;
+            public int dot11DefaultAuthAlgorithm;
+            public uint dot11DefaultCipherAlgorithm;
+            public uint dwFlags;
+            public uint dwReserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WLAN_ASSOCIATION_ATTRIBUTES
+        {
+            public DOT11_SSID dot11Ssid;
+            public int dot11BssType;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)] public byte[] dot11Bssid;
+            public int dot11PhyType;
+            public uint uDot11PhyIndex;
+            public uint wlanSignalQuality;
+            public uint ulRxRate;
+            public uint ulTxRate;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WLAN_SECURITY_ATTRIBUTES
+        {
+            [MarshalAs(UnmanagedType.Bool)] public bool bSecurityEnabled;
+            [MarshalAs(UnmanagedType.Bool)] public bool bOneXEnabled;
+            public int dot11AuthAlgorithm;
+            public uint dot11CipherAlgorithm;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WLAN_CONNECTION_ATTRIBUTES
+        {
+            public int isState;
+            public int wlanConnectionMode;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strProfileName;
+            public WLAN_ASSOCIATION_ATTRIBUTES wlanAssociationAttributes;
+            public WLAN_SECURITY_ATTRIBUTES wlanSecurityAttributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WLAN_NOTIFICATION_DATA
+        {
+            public uint NotificationSource;
+            public uint NotificationCode;
+            public Guid InterfaceGuid;
+            public uint dwDataSize;
+            public IntPtr pData;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WLAN_CONNECTION_PARAMETERS
+        {
+            public int wlanConnectionMode;
+            [MarshalAs(UnmanagedType.LPWStr)] public string strProfile;
+            public IntPtr pDot11Ssid;
+            public IntPtr pDesiredBssidList;
+            public int dot11BssType;
+            public uint dwFlags;
+        }
+
+        class Iface
+        {
+            public Guid Guid;
+            public string Description;
+            public int State;
+        }
+
+        class Net
+        {
+            public string Ssid;
+            public string SsidHex;
+            public int Signal;
+            public string Security;
+            public bool Saved;
+            public string ProfileName;
+            public bool Connected;
+            public int Auth;
+            public uint Cipher;
+        }
+
+        /* -------------------------------------------------------------- */
+        /* Diagnostics: location hint + WLAN service state                 */
+        /* -------------------------------------------------------------- */
+
+        static string RegString(RegistryKey hive, string path, string name)
+        {
+            try
+            {
+                using (var k = hive.OpenSubKey(path))
+                {
+                    return k == null ? null : k.GetValue(name) as string;
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// "on" / "off" / "unknown" from the ConsentStore values. A hint
+        /// only: the deciding evidence is ERROR_ACCESS_DENIED from wlanapi.
+        /// Any Deny (machine, user, or desktop-apps) means off.
+        /// </summary>
+        static string LocationCheck()
+        {
+            bool sawAllow = false;
+            string[] paths =
+            {
+                @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location",
+                @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location\NonPackaged",
+                @"Software\Microsoft\Windows\CurrentVersion\DeviceAccess\Global\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}",
+            };
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                foreach (var path in paths)
+                {
+                    var v = RegString(hive, path, "Value");
+                    if (string.Equals(v, "Deny", StringComparison.OrdinalIgnoreCase)) return "off";
+                    if (string.Equals(v, "Allow", StringComparison.OrdinalIgnoreCase)) sawAllow = true;
+                }
+            }
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors"))
+                {
+                    if (k != null && k.GetValue("DisableLocation") is int && (int)k.GetValue("DisableLocation") == 1) return "off";
+                }
+            }
+            catch { }
+            return sawAllow ? "on" : "unknown";
+        }
+
+        /// <summary>"running" / "stopped" / "disabled" / "unknown". Read-only: the service is never started from here.</summary>
+        static string WlanServiceCheck()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\WlanSvc"))
+                {
+                    if (k == null) return "unknown";
+                    var start = k.GetValue("Start");
+                    if (start is int && (int)start == 4) return "disabled";
+                }
+            }
+            catch { }
+            IntPtr scm = IntPtr.Zero, svc = IntPtr.Zero;
+            try
+            {
+                scm = OpenSCManager(null, null, 0x0001); // SC_MANAGER_CONNECT
+                if (scm == IntPtr.Zero) return "unknown";
+                svc = OpenService(scm, "WlanSvc", 0x0004); // SERVICE_QUERY_STATUS
+                if (svc == IntPtr.Zero) return "unknown";
+                var buf = new byte[64];
+                uint needed;
+                if (!QueryServiceStatusEx(svc, 0, buf, (uint)buf.Length, out needed)) return "unknown";
+                uint state = BitConverter.ToUInt32(buf, 4); // dwCurrentState
+                if (state == 4) return "running"; // SERVICE_RUNNING
+                if (state == 1) return "stopped"; // SERVICE_STOPPED
+                return "unknown";
+            }
+            catch { return "unknown"; }
+            finally
+            {
+                if (svc != IntPtr.Zero) CloseServiceHandle(svc);
+                if (scm != IntPtr.Zero) CloseServiceHandle(scm);
+            }
+        }
+
+        /* -------------------------------------------------------------- */
+        /* Small helpers                                                   */
+        /* -------------------------------------------------------------- */
+
+        static byte[] SsidBytes(DOT11_SSID ssid)
+        {
+            int len = (int)Math.Min(ssid.uSSIDLength, 32u);
+            var bytes = new byte[len];
+            if (ssid.ucSSID != null) Array.Copy(ssid.ucSSID, bytes, Math.Min(len, ssid.ucSSID.Length));
+            return bytes;
+        }
+
+        static bool IsHidden(byte[] bytes)
+        {
+            foreach (var b in bytes) if (b != 0) return false;
+            return true; // zero length, or a zeroed SSID from a hidden AP
+        }
+
+        static string Hex(byte[] bytes)
+        {
+            var sb = new StringBuilder(bytes.Length * 2);
+            foreach (var b in bytes) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
+
+        static byte[] ParseHex(string hex)
+        {
+            if (string.IsNullOrEmpty(hex) || hex.Length % 2 != 0 || hex.Length > 64) return null;
+            var bytes = new byte[hex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                int hi = HexDigit(hex[i * 2]), lo = HexDigit(hex[i * 2 + 1]);
+                if (hi < 0 || lo < 0) return null;
+                bytes[i] = (byte)(hi * 16 + lo);
+            }
+            return bytes;
+        }
+
+        static int HexDigit(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        }
+
+        static string DecodeSsid(byte[] bytes)
+        {
+            string s;
+            try { s = new UTF8Encoding(false, true).GetString(bytes); }
+            catch { s = Encoding.GetEncoding(28591).GetString(bytes); } // legacy Latin-1 SSIDs
+            return s.TrimEnd('\0');
+        }
+
+        /// <summary>DOT11_AUTH_ALGORITHM + cipher to the contract's security names.</summary>
+        static string Classify(int auth, uint cipher)
+        {
+            bool wepCipher = cipher == 1 || cipher == 5 || cipher == 0x101; // WEP40 / WEP104 / WEP
+            if (auth == 2) return "wep"; // 802.11 shared key
+            if (auth == 1) return wepCipher ? "wep" : "open"; // 802.11 open
+            switch (auth)
+            {
+                case 3: // WPA (802.1X)
+                case 6: // RSNA / WPA2 (802.1X)
+                case 8: // WPA3 (802.1X)
+                case 11: // WPA3-Enterprise
+                    return "enterprise";
+                case 4: // WPA-PSK
+                case 7: // RSNA-PSK / WPA2-PSK; BSS AKMs may upgrade this to wpa2wpa3
+                    return "wpa2";
+                case 9: // WPA3-SAE; BSS AKMs may upgrade this to wpa2wpa3
+                    return "wpa3";
+                case 10: // OWE: encrypted, but joins like an open network
+                    return "open";
+                default: // WPA-none ad hoc, IHV algorithms, anything unknown
+                    return "unknown";
+            }
+        }
+
+        static uint Open(out IntPtr handle)
+        {
+            uint negotiated;
+            return WlanOpenHandle(2, IntPtr.Zero, out negotiated, out handle);
+        }
+
+        static List<Iface> EnumIfaces(IntPtr handle, out uint err)
+        {
+            IntPtr list;
+            err = WlanEnumInterfaces(handle, IntPtr.Zero, out list);
+            if (err != 0 || list == IntPtr.Zero) return null;
+            try
+            {
+                uint count = (uint)Marshal.ReadInt32(list, 0);
+                int size = Marshal.SizeOf(typeof(WLAN_INTERFACE_INFO));
+                var ifaces = new List<Iface>();
+                for (uint i = 0; i < count; i++)
+                {
+                    var info = (WLAN_INTERFACE_INFO)Marshal.PtrToStructure(list + 8 + (int)i * size, typeof(WLAN_INTERFACE_INFO));
+                    ifaces.Add(new Iface { Guid = info.InterfaceGuid, Description = info.strInterfaceDescription, State = info.isState });
+                }
+                return ifaces;
+            }
+            finally { WlanFreeMemory(list); }
+        }
+
+        /// <summary>The adapter to work with: the connected one, else the first that is ready, else the first.</summary>
+        static Iface PickIface(List<Iface> ifaces)
+        {
+            if (ifaces == null || ifaces.Count == 0) return null;
+            foreach (var i in ifaces) if (i.State == IFACE_CONNECTED) return i;
+            foreach (var i in ifaces) if (i.State != IFACE_NOT_READY) return i;
+            return ifaces[0];
+        }
+
+        /// <summary>True when every PHY's software or hardware radio state is off (airplane mode / radio switch).</summary>
+        static bool RadioOff(IntPtr handle, Guid guid, out uint err)
+        {
+            uint dataSize;
+            IntPtr data;
+            err = WlanQueryInterface(handle, ref guid, OPCODE_RADIO_STATE, IntPtr.Zero, out dataSize, out data, IntPtr.Zero);
+            if (err != 0 || data == IntPtr.Zero) return false;
+            try
+            {
+                uint phys = (uint)Marshal.ReadInt32(data, 0);
+                if (phys == 0 || dataSize < 4 + phys * 12) return false;
+                for (uint i = 0; i < phys; i++)
+                {
+                    int software = Marshal.ReadInt32(data, 4 + (int)i * 12 + 4);
+                    int hardware = Marshal.ReadInt32(data, 4 + (int)i * 12 + 8);
+                    if (software != 2 && hardware != 2) return false; // DOT11_RADIO_STATE: 1 on, 2 off
+                }
+                return true;
+            }
+            finally { WlanFreeMemory(data); }
+        }
+
+        /// <summary>
+        /// The current connection as the contract's "connected" object, or
+        /// null when not connected. ssidHex comes back for matching against
+        /// the network list.
+        /// </summary>
+        static Dictionary<string, object> CurrentConnection(IntPtr handle, Guid guid, out string ssidHex, out uint err)
+        {
+            ssidHex = null;
+            uint dataSize;
+            IntPtr data;
+            err = WlanQueryInterface(handle, ref guid, OPCODE_CURRENT_CONNECTION, IntPtr.Zero, out dataSize, out data, IntPtr.Zero);
+            if (err != 0 || data == IntPtr.Zero) return null;
+            try
+            {
+                var attr = (WLAN_CONNECTION_ATTRIBUTES)Marshal.PtrToStructure(data, typeof(WLAN_CONNECTION_ATTRIBUTES));
+                if (attr.isState != IFACE_CONNECTED) return null;
+                var bytes = SsidBytes(attr.wlanAssociationAttributes.dot11Ssid);
+                ssidHex = Hex(bytes);
+                return new Dictionary<string, object>
+                {
+                    { "ssid", DecodeSsid(bytes) },
+                    { "signal", (int)Math.Min(attr.wlanAssociationAttributes.wlanSignalQuality, 100u) },
+                    { "security", Classify(attr.wlanSecurityAttributes.dot11AuthAlgorithm, attr.wlanSecurityAttributes.dot11CipherAlgorithm) },
+                    { "profileName", string.IsNullOrEmpty(attr.strProfileName) ? null : attr.strProfileName },
+                };
+            }
+            finally { WlanFreeMemory(data); }
+        }
+
+        /* -------------------------------------------------------------- */
+        /* BSS list: WPA2/WPA3 transition-mode detection                   */
+        /* -------------------------------------------------------------- */
+
+        // The available-network list reports one auth algorithm, so a
+        // WPA2/WPA3 transition AP shows up as plain wpa2 or wpa3. The RSN /
+        // WPA information elements in the BSS list carry every AKM suite the
+        // AP offers; PSK + SAE together means transition mode, which the
+        // contract calls "wpa2wpa3" (and which connects with a WPA2PSK
+        // profile, the compatible choice). Best effort: any failure here
+        // just leaves the classification from the network list standing.
+        // Flags per SSID hex: 1 = PSK AKM seen, 2 = SAE AKM seen.
+        static Dictionary<string, int> BssAkmFlags(IntPtr handle, Guid guid)
+        {
+            var map = new Dictionary<string, int>();
+            IntPtr list;
+            uint err = WlanGetNetworkBssList(handle, ref guid, IntPtr.Zero, 3, false, IntPtr.Zero, out list);
+            if (err != 0 || list == IntPtr.Zero) return map;
+            try
+            {
+                uint totalSize = (uint)Marshal.ReadInt32(list, 0);
+                uint count = (uint)Marshal.ReadInt32(list, 4);
+                const int EntrySize = 360; // sizeof(WLAN_BSS_ENTRY)
+                for (uint i = 0; i < count; i++)
+                {
+                    long entryOffset = 8 + (long)i * EntrySize;
+                    if (entryOffset + EntrySize > totalSize) break;
+                    IntPtr entry = list + (int)entryOffset;
+                    int ssidLen = Marshal.ReadInt32(entry, 0);
+                    if (ssidLen <= 0 || ssidLen > 32) continue;
+                    var bytes = new byte[ssidLen];
+                    Marshal.Copy(entry + 4, bytes, 0, ssidLen);
+                    if (IsHidden(bytes)) continue;
+                    uint ieOffset = (uint)Marshal.ReadInt32(entry, 352);
+                    uint ieSize = (uint)Marshal.ReadInt32(entry, 356);
+                    if (ieSize == 0 || entryOffset + ieOffset + ieSize > totalSize) continue;
+                    int flags = IeAkmFlags(entry + (int)ieOffset, (int)ieSize);
+                    if (flags == 0) continue;
+                    var hex = Hex(bytes);
+                    int old;
+                    map[hex] = (map.TryGetValue(hex, out old) ? old : 0) | flags;
+                }
+            }
+            catch { }
+            finally { WlanFreeMemory(list); }
+            return map;
+        }
+
+        static int IeAkmFlags(IntPtr ies, int len)
+        {
+            int flags = 0;
+            int pos = 0;
+            while (pos + 2 <= len)
+            {
+                int id = Marshal.ReadByte(ies, pos);
+                int size = Marshal.ReadByte(ies, pos + 1);
+                if (pos + 2 + size > len) break;
+                if (id == 48) // RSN
+                {
+                    flags |= RsnAkmFlags(ies + pos + 2, size);
+                }
+                else if (id == 221 && size >= 4 // vendor specific: WPA is 00:50:F2 type 1
+                    && Marshal.ReadByte(ies, pos + 2) == 0x00
+                    && Marshal.ReadByte(ies, pos + 3) == 0x50
+                    && Marshal.ReadByte(ies, pos + 4) == 0xF2
+                    && Marshal.ReadByte(ies, pos + 5) == 0x01)
+                {
+                    flags |= RsnAkmFlags(ies + pos + 6, size - 4);
+                }
+                pos += 2 + size;
+            }
+            return flags;
+        }
+
+        // RSN/WPA body: version(2) group cipher(4) pairwise count(2) list
+        // AKM count(2) list of 4-byte suites (OUI 00-0F-AC + type).
+        static int RsnAkmFlags(IntPtr p, int len)
+        {
+            if (len < 8) return 0;
+            int pairwise = Marshal.ReadByte(p, 6) | (Marshal.ReadByte(p, 7) << 8);
+            int akmCountAt = 8 + pairwise * 4;
+            if (akmCountAt + 2 > len) return 0;
+            int akms = Marshal.ReadByte(p, akmCountAt) | (Marshal.ReadByte(p, akmCountAt + 1) << 8);
+            int flags = 0;
+            for (int i = 0; i < akms; i++)
+            {
+                int at = akmCountAt + 2 + i * 4;
+                if (at + 4 > len) break;
+                if (Marshal.ReadByte(p, at) != 0x00 || Marshal.ReadByte(p, at + 1) != 0x0F || Marshal.ReadByte(p, at + 2) != 0xAC) continue;
+                int type = Marshal.ReadByte(p, at + 3);
+                if (type == 2 || type == 4 || type == 6) flags |= 1; // PSK / FT-PSK / PSK-SHA256
+                if (type == 8 || type == 9) flags |= 2; // SAE / FT-SAE
+            }
+            return flags;
+        }
+
+        /* -------------------------------------------------------------- */
+        /* Scan                                                            */
+        /* -------------------------------------------------------------- */
+
+        public static object Scan()
+        {
+            lock (ScanGate)
+            {
+                try { return ScanLocked(); }
+                catch { return ScanResult("error", "unknown", "unknown"); }
+            }
+        }
+
+        static Dictionary<string, object> ScanResult(string reason, string location, string service)
+        {
+            return new Dictionary<string, object>
+            {
+                { "ok", reason == "ok" },
+                { "reason", reason },
+                { "adapter", null },
+                { "connected", null },
+                { "networks", new List<object>() },
+                { "hiddenCount", 0 },
+                { "rawCount", 0 },
+                { "scanCompleted", false },
+                { "waitedMs", 0 },
+                { "checks", new Dictionary<string, object> { { "location", location }, { "wlanService", service } } },
+            };
+        }
+
+        static object ScanLocked()
+        {
+            string location = LocationCheck();
+            string service = WlanServiceCheck();
+            var res = ScanResult("error", location, service);
+            var checks = (Dictionary<string, object>)res["checks"];
+
+            // Diagnosis order: location first, then the service. With the
+            // service down there is no API left to test location with, so a
+            // registry "off" is named first; with the service up, the scan
+            // itself decides (ERROR_ACCESS_DENIED) and the registry stays a
+            // hint — a stale Deny must not hide networks that do show up.
+            if (service == "stopped" || service == "disabled")
+            {
+                res["reason"] = location == "off" ? "location-denied" : "service-stopped";
+                return res;
+            }
+
+            IntPtr handle;
+            uint err = Open(out handle);
+            if (err != 0)
+            {
+                if (err == ERROR_ACCESS_DENIED) res["reason"] = "location-denied";
+                else if (err == ERROR_SERVICE_NOT_ACTIVE || err == RPC_S_SERVER_UNAVAILABLE)
+                {
+                    checks["wlanService"] = "stopped";
+                    res["reason"] = "service-stopped";
+                }
+                return res;
+            }
+            try
+            {
+                uint enumErr;
+                var ifaces = EnumIfaces(handle, out enumErr);
+                if (ifaces == null)
+                {
+                    res["reason"] = enumErr == ERROR_ACCESS_DENIED ? "location-denied" : "error";
+                    return res;
+                }
+                var iface = PickIface(ifaces);
+                if (iface == null)
+                {
+                    res["reason"] = "no-adapter";
+                    return res;
+                }
+                res["adapter"] = iface.Description ?? "";
+                var guid = iface.Guid;
+
+                uint radioErr;
+                bool radioOff = RadioOff(handle, guid, out radioErr);
+                if (radioErr == ERROR_ACCESS_DENIED)
+                {
+                    res["reason"] = "location-denied";
+                    return res;
+                }
+                if (radioOff && iface.State != IFACE_CONNECTED)
+                {
+                    res["reason"] = "radio-off";
+                    return res;
+                }
+
+                string connectedHex;
+                uint connErr;
+                var connected = CurrentConnection(handle, guid, out connectedHex, out connErr);
+                if (connErr == ERROR_ACCESS_DENIED)
+                {
+                    res["reason"] = "location-denied";
+                    return res;
+                }
+                res["connected"] = connected;
+
+                // Register for ACM notifications BEFORE scanning, then wait
+                // for scan_complete / scan_fail before reading the list.
+                // Reading the cached list straight after WlanScan is the
+                // classic way to get an empty result on a healthy adapter.
+                var done = new ManualResetEvent(false);
+                int scanEvent = 0;
+                WlanNotificationCallback cb = delegate(IntPtr data, IntPtr context)
+                {
+                    try
+                    {
+                        var n = (WLAN_NOTIFICATION_DATA)Marshal.PtrToStructure(data, typeof(WLAN_NOTIFICATION_DATA));
+                        if (n.NotificationSource == NOTIF_SOURCE_ACM && n.InterfaceGuid == guid
+                            && (n.NotificationCode == ACM_SCAN_COMPLETE || n.NotificationCode == ACM_SCAN_FAIL))
+                        {
+                            scanEvent = (int)n.NotificationCode;
+                            done.Set();
+                        }
+                    }
+                    catch { }
+                };
+                uint prevSource;
+                uint regErr = WlanRegisterNotification(handle, NOTIF_SOURCE_ACM, false, cb, IntPtr.Zero, IntPtr.Zero, out prevSource);
+                var started = DateTime.UtcNow;
+                uint scanErr = WlanScan(handle, ref guid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                bool awaited = false;
+                if (scanErr == 0 && regErr == 0)
+                {
+                    awaited = true;
+                    done.WaitOne(8000);
+                }
+                else if (scanErr == 0)
+                {
+                    // No notifications: give the scan time to land in the
+                    // list before reading it, and say it did not complete.
+                    Thread.Sleep(4000);
+                }
+                res["waitedMs"] = (int)(DateTime.UtcNow - started).TotalMilliseconds;
+                res["scanCompleted"] = scanEvent == ACM_SCAN_COMPLETE;
+                uint ignored;
+                WlanRegisterNotification(handle, 0, false, null, IntPtr.Zero, IntPtr.Zero, out ignored);
+                GC.KeepAlive(cb);
+                done.Dispose();
+
+                if (scanErr == ERROR_ACCESS_DENIED)
+                {
+                    res["reason"] = "location-denied";
+                    return res;
+                }
+
+                IntPtr listPtr;
+                uint listErr = WlanGetAvailableNetworkList(handle, ref guid, 0, IntPtr.Zero, out listPtr);
+                if (listErr == ERROR_ACCESS_DENIED)
+                {
+                    res["reason"] = "location-denied";
+                    return res;
+                }
+                if (listErr != 0 || listPtr == IntPtr.Zero)
+                {
+                    res["reason"] = iface.State == IFACE_NOT_READY ? "radio-off" : "error";
+                    return res;
+                }
+
+                int rawCount = 0, hiddenCount = 0;
+                var byKey = new Dictionary<string, Net>();
+                try
+                {
+                    uint count = (uint)Marshal.ReadInt32(listPtr, 0);
+                    rawCount = (int)count;
+                    int size = Marshal.SizeOf(typeof(WLAN_AVAILABLE_NETWORK));
+                    for (uint i = 0; i < count; i++)
+                    {
+                        var entry = (WLAN_AVAILABLE_NETWORK)Marshal.PtrToStructure(listPtr + 8 + (int)i * size, typeof(WLAN_AVAILABLE_NETWORK));
+                        var bytes = SsidBytes(entry.dot11Ssid);
+                        if (IsHidden(bytes))
+                        {
+                            // Hidden SSIDs are counted, not listed: there is
+                            // no name to show or connect to by name.
+                            hiddenCount++;
+                            continue;
+                        }
+                        var net = new Net
+                        {
+                            Ssid = DecodeSsid(bytes),
+                            SsidHex = Hex(bytes),
+                            Signal = (int)Math.Min(entry.wlanSignalQuality, 100u),
+                            Security = Classify(entry.dot11DefaultAuthAlgorithm, entry.dot11DefaultCipherAlgorithm),
+                            Saved = (entry.dwFlags & 0x2) != 0 || !string.IsNullOrEmpty(entry.strProfileName),
+                            ProfileName = string.IsNullOrEmpty(entry.strProfileName) ? null : entry.strProfileName,
+                            Connected = (entry.dwFlags & 0x1) != 0,
+                            Auth = entry.dot11DefaultAuthAlgorithm,
+                            Cipher = entry.dot11DefaultCipherAlgorithm,
+                        };
+                        // No signal/band/security filtering; the same SSID
+                        // seen through several APs collapses only when auth
+                        // and cipher match exactly, keeping the strongest
+                        // signal and any saved/connected mark.
+                        var key = net.SsidHex + "|" + net.Auth + "|" + net.Cipher;
+                        Net existing;
+                        if (byKey.TryGetValue(key, out existing))
+                        {
+                            if (net.Signal > existing.Signal) existing.Signal = net.Signal;
+                            existing.Saved = existing.Saved || net.Saved;
+                            if (existing.ProfileName == null) existing.ProfileName = net.ProfileName;
+                            existing.Connected = existing.Connected || net.Connected;
+                        }
+                        else byKey[key] = net;
+                    }
+                }
+                finally { WlanFreeMemory(listPtr); }
+
+                var nets = new List<Net>(byKey.Values);
+
+                // WPA2/WPA3 transition mode from the BSS AKM suites.
+                bool refine = false;
+                foreach (var n in nets) if (n.Security == "wpa2" || n.Security == "wpa3") refine = true;
+                if (refine)
+                {
+                    var akms = BssAkmFlags(handle, guid);
+                    foreach (var n in nets)
+                    {
+                        int flags;
+                        if ((n.Security == "wpa2" || n.Security == "wpa3")
+                            && akms.TryGetValue(n.SsidHex, out flags) && (flags & 1) != 0 && (flags & 2) != 0)
+                        {
+                            n.Security = "wpa2wpa3";
+                        }
+                    }
+                }
+
+                if (connectedHex != null)
+                {
+                    foreach (var n in nets) if (n.SsidHex == connectedHex) n.Connected = true;
+                }
+                nets.Sort(delegate(Net a, Net b)
+                {
+                    int c = b.Connected.CompareTo(a.Connected);
+                    if (c != 0) return c;
+                    c = b.Saved.CompareTo(a.Saved);
+                    if (c != 0) return c;
+                    c = b.Signal.CompareTo(a.Signal);
+                    if (c != 0) return c;
+                    return string.Compare(a.Ssid, b.Ssid, StringComparison.OrdinalIgnoreCase);
+                });
+
+                var networks = new List<object>();
+                foreach (var n in nets)
+                {
+                    networks.Add(new Dictionary<string, object>
+                    {
+                        { "ssid", n.Ssid },
+                        { "ssidHex", n.SsidHex },
+                        { "signal", n.Signal },
+                        { "security", n.Security },
+                        { "saved", n.Saved },
+                        { "profileName", n.ProfileName },
+                        { "connected", n.Connected },
+                        { "hidden", false },
+                    });
+                }
+                res["networks"] = networks;
+                res["hiddenCount"] = hiddenCount;
+                res["rawCount"] = rawCount;
+
+                // An empty list always names its cause.
+                string reason;
+                if (nets.Count > 0) reason = "ok";
+                else if (scanErr != 0) reason = iface.State == IFACE_NOT_READY ? "radio-off" : "error";
+                else if (awaited && scanEvent == 0) reason = "scan-timeout";
+                else if (scanEvent == ACM_SCAN_FAIL) reason = "error";
+                else if (location == "off") reason = "location-denied";
+                else if (iface.State == IFACE_NOT_READY) reason = "radio-off";
+                else reason = "no-networks";
+                res["reason"] = reason;
+                res["ok"] = reason == "ok";
+                return res;
+            }
+            finally { WlanCloseHandle(handle, IntPtr.Zero); }
+        }
+
+        /* -------------------------------------------------------------- */
+        /* Connect / disconnect                                            */
+        /* -------------------------------------------------------------- */
+
+        static Dictionary<string, object> ConnResult(bool ok, string reason, uint code)
+        {
+            var res = new Dictionary<string, object> { { "ok", ok }, { "reason", reason } };
+            if (code != 0) res["code"] = (long)code;
+            return res;
+        }
+
+        public static object Connect(string ssidHex, string ssid, string security, string profileName, string password)
+        {
+            try { return ConnectInner(ssidHex, ssid, security, profileName, password); }
+            catch { return ConnResult(false, "error", 0); } // never let a message carry the password out
+        }
+
+        static bool IsPsk(string security)
+        {
+            return security == "wpa2" || security == "wpa3" || security == "wpa2wpa3";
+        }
+
+        static bool ProfileExists(IntPtr handle, Guid guid, string name)
+        {
+            IntPtr xml;
+            uint flags, access;
+            uint err = WlanGetProfile(handle, ref guid, name, IntPtr.Zero, out xml, out flags, out access);
+            if (err != 0) return false;
+            if (xml != IntPtr.Zero) WlanFreeMemory(xml);
+            return true;
+        }
+
+        static string XmlEscape(string s)
+        {
+            var sb = new StringBuilder(s.Length);
+            foreach (var c in s)
+            {
+                if (c == '&') sb.Append("&amp;");
+                else if (c == '<') sb.Append("&lt;");
+                else if (c == '>') sb.Append("&gt;");
+                else if (c == '"') sb.Append("&quot;");
+                else if (c == '\'') sb.Append("&apos;");
+                else if (c >= 0x20 || c == '\t') sb.Append(c);
+                // other control characters cannot appear in profile XML
+            }
+            return sb.ToString();
+        }
+
+        static uint SetProfile(IntPtr handle, Guid guid, string name, byte[] ssidBytes, string ssid, string authentication, string encryption, string password, out uint reasonCode)
+        {
+            var xml = new StringBuilder();
+            xml.Append("<?xml version=\"1.0\"?>");
+            xml.Append("<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">");
+            xml.Append("<name>").Append(XmlEscape(name)).Append("</name>");
+            xml.Append("<SSIDConfig><SSID><hex>").Append(Hex(ssidBytes)).Append("</hex>");
+            // The SSID name element only when it round-trips to the same
+            // bytes; the hex is the authoritative form either way.
+            if (Hex(Encoding.UTF8.GetBytes(ssid)) == Hex(ssidBytes))
+            {
+                xml.Append("<name>").Append(XmlEscape(ssid)).Append("</name>");
+            }
+            xml.Append("</SSID></SSIDConfig>");
+            xml.Append("<connectionType>ESS</connectionType><connectionMode>auto</connectionMode>");
+            xml.Append("<MSM><security><authEncryption>");
+            xml.Append("<authentication>").Append(authentication).Append("</authentication>");
+            xml.Append("<encryption>").Append(encryption).Append("</encryption>");
+            xml.Append("<useOneX>false</useOneX></authEncryption>");
+            if (!string.IsNullOrEmpty(password))
+            {
+                // A 64-hex-digit key is the raw PSK, anything else a passphrase.
+                bool rawKey = password.Length == 64 && ParseHex(password) != null;
+                xml.Append("<sharedKey><keyType>").Append(rawKey ? "networkKey" : "passPhrase").Append("</keyType>");
+                xml.Append("<protected>false</protected><keyMaterial>").Append(XmlEscape(password)).Append("</keyMaterial></sharedKey>");
+            }
+            xml.Append("</security></MSM></WLANProfile>");
+            return WlanSetProfile(handle, ref guid, 0, xml.ToString(), null, true, IntPtr.Zero, out reasonCode);
+        }
+
+        static bool IsWrongPassword(uint reasonCode)
+        {
+            return reasonCode == 0x00020010 // WLAN_REASON_CODE_KEY_MISMATCH
+                || reasonCode == 0x00040006 // MSM connect: security failure
+                || reasonCode == 0x00040007 // MSM connect: security timeout
+                || reasonCode == 0x00040012; // MSM connect: too many security attempts
+        }
+
+        static object ConnectInner(string ssidHex, string ssid, string security, string profileName, string password)
+        {
+            ssid = ssid ?? "";
+            security = (security ?? "").ToLowerInvariant();
+            profileName = string.IsNullOrWhiteSpace(profileName) ? null : profileName;
+            password = password ?? "";
+            var ssidBytes = ParseHex(ssidHex);
+            if (ssidBytes == null && ssid.Length > 0) ssidBytes = Encoding.UTF8.GetBytes(ssid);
+            if (ssidBytes != null && (ssidBytes.Length == 0 || ssidBytes.Length > 32)) ssidBytes = null;
+            if (ssid.Length == 0 && ssidBytes != null) ssid = DecodeSsid(ssidBytes);
+            if (ssidBytes == null && profileName == null) return ConnResult(false, "error", 0);
+
+            // Enterprise and WEP join only through a profile Windows already
+            // has; there is no password to ask for here.
+            if ((security == "enterprise" || security == "wep") && profileName == null)
+            {
+                return ConnResult(false, "enterprise", 0);
+            }
+
+            string service = WlanServiceCheck();
+            if (service == "stopped" || service == "disabled")
+            {
+                return ConnResult(false, "error", ERROR_SERVICE_NOT_ACTIVE);
+            }
+
+            IntPtr handle;
+            uint err = Open(out handle);
+            if (err != 0) return ConnResult(false, "error", err);
+            try
+            {
+                uint enumErr;
+                var iface = PickIface(EnumIfaces(handle, out enumErr));
+                if (iface == null) return ConnResult(false, "error", enumErr != 0 ? enumErr : ERROR_NOT_FOUND);
+                var guid = iface.Guid;
+
+                string useProfile = null;
+                bool existedBefore = false;
+                bool createdProfile = false;
+                if (profileName != null && ProfileExists(handle, guid, profileName))
+                {
+                    useProfile = profileName;
+                    existedBefore = true;
+                }
+
+                // A typed password (re)writes the profile under the SSID
+                // name; without one, an existing profile connects as-is and
+                // an open network gets a fresh open profile.
+                bool wantCreate = false;
+                if (password.Length > 0 && IsPsk(security)) wantCreate = true;
+                else if (useProfile == null)
+                {
+                    if (security == "open") wantCreate = true;
+                    else if (IsPsk(security))
+                    {
+                        if (ssid.Length > 0 && ProfileExists(handle, guid, ssid))
+                        {
+                            useProfile = ssid;
+                            existedBefore = true;
+                        }
+                        else return ConnResult(false, "error", 0); // no password, no profile
+                    }
+                    else if (security == "enterprise" || security == "wep")
+                    {
+                        return ConnResult(false, "enterprise", 0); // named profile is gone
+                    }
+                    else return ConnResult(false, "error", 0);
+                }
+
+                if (wantCreate)
+                {
+                    if (ssidBytes == null || ssid.Length == 0) return ConnResult(false, "error", 0);
+                    existedBefore = ProfileExists(handle, guid, ssid);
+                    string authentication = security == "wpa3" ? "WPA3SAE" : security == "open" ? "open" : "WPA2PSK";
+                    string encryption = security == "open" ? "none" : "AES";
+                    uint reasonCode;
+                    err = SetProfile(handle, guid, ssid, ssidBytes, ssid, authentication, encryption, password, out reasonCode);
+                    if (err != 0 && authentication == "WPA3SAE")
+                    {
+                        // Older Windows may not take a WPA3SAE profile; a
+                        // transition-mode AP still accepts WPA2PSK.
+                        err = SetProfile(handle, guid, ssid, ssidBytes, ssid, "WPA2PSK", "AES", password, out reasonCode);
+                    }
+                    if (err != 0) return ConnResult(false, "error", reasonCode != 0 ? reasonCode : err);
+                    useProfile = ssid;
+                    createdProfile = !existedBefore;
+                }
+
+                // Already on this network: nothing to do (unless a new
+                // password was just written, which reconnects to prove it).
+                if (!wantCreate && ssidBytes != null)
+                {
+                    string currentHex;
+                    uint connErr;
+                    var current = CurrentConnection(handle, guid, out currentHex, out connErr);
+                    if (current != null && currentHex == Hex(ssidBytes))
+                    {
+                        return ConnResult(true, "connected", 0);
+                    }
+                }
+
+                var stateLock = new object();
+                var done = new AutoResetEvent(false);
+                int finalEvent = 0;
+                uint finalReason = 0;
+                bool attemptFailed = false;
+                uint attemptReason = 0;
+                var attemptAt = DateTime.MinValue;
+                string targetHex = ssidBytes == null ? null : Hex(ssidBytes);
+                WlanNotificationCallback cb = delegate(IntPtr data, IntPtr context)
+                {
+                    try
+                    {
+                        var n = (WLAN_NOTIFICATION_DATA)Marshal.PtrToStructure(data, typeof(WLAN_NOTIFICATION_DATA));
+                        if (n.NotificationSource != NOTIF_SOURCE_ACM || n.InterfaceGuid != guid) return;
+                        if (n.NotificationCode != ACM_CONNECTION_COMPLETE && n.NotificationCode != ACM_CONNECTION_ATTEMPT_FAIL) return;
+                        uint reason = 0;
+                        if (n.pData != IntPtr.Zero && n.dwDataSize >= 564)
+                        {
+                            // WLAN_CONNECTION_NOTIFICATION_DATA: profile name
+                            // at +4, SSID at +516, reason code at +560.
+                            var name = Marshal.PtrToStringUni(n.pData + 4, 256) ?? "";
+                            int nul = name.IndexOf('\0');
+                            if (nul >= 0) name = name.Substring(0, nul);
+                            int ssidLen = Marshal.ReadInt32(n.pData, 516);
+                            string eventHex = null;
+                            if (ssidLen > 0 && ssidLen <= 32)
+                            {
+                                var bytes = new byte[ssidLen];
+                                Marshal.Copy(n.pData + 520, bytes, 0, ssidLen);
+                                eventHex = Hex(bytes);
+                            }
+                            bool matches = (useProfile != null && string.Equals(name, useProfile, StringComparison.OrdinalIgnoreCase))
+                                || (targetHex != null && eventHex == targetHex)
+                                || (name.Length == 0 && eventHex == null);
+                            if (!matches) return;
+                            reason = (uint)Marshal.ReadInt32(n.pData, 560);
+                        }
+                        lock (stateLock)
+                        {
+                            if (n.NotificationCode == ACM_CONNECTION_COMPLETE)
+                            {
+                                finalEvent = ACM_CONNECTION_COMPLETE;
+                                finalReason = reason;
+                            }
+                            else
+                            {
+                                attemptFailed = true;
+                                attemptReason = reason;
+                                attemptAt = DateTime.UtcNow;
+                            }
+                        }
+                        done.Set();
+                    }
+                    catch { }
+                };
+                uint prevSource;
+                WlanRegisterNotification(handle, NOTIF_SOURCE_ACM, false, cb, IntPtr.Zero, IntPtr.Zero, out prevSource);
+
+                var parameters = new WLAN_CONNECTION_PARAMETERS
+                {
+                    wlanConnectionMode = 0, // wlan_connection_mode_profile
+                    strProfile = useProfile,
+                    pDot11Ssid = IntPtr.Zero,
+                    pDesiredBssidList = IntPtr.Zero,
+                    dot11BssType = 1, // infrastructure
+                    dwFlags = 0,
+                };
+                err = WlanConnect(handle, ref guid, ref parameters, IntPtr.Zero);
+                if (err != 0)
+                {
+                    uint ignored;
+                    WlanRegisterNotification(handle, 0, false, null, IntPtr.Zero, IntPtr.Zero, out ignored);
+                    GC.KeepAlive(cb);
+                    done.Dispose();
+                    if (createdProfile) WlanDeleteProfile(handle, ref guid, useProfile, IntPtr.Zero);
+                    return ConnResult(false, "error", err);
+                }
+
+                // Wait for the outcome: connection_complete is final; an
+                // attempt failure gets a short grace period for the complete
+                // event (or a retry on another AP) before it counts. Polling
+                // the current connection covers a missed notification; with
+                // location off that query is denied and simply ignored.
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                bool success = false, failed = false, timedOut = false;
+                uint failReason = 0;
+                while (true)
+                {
+                    done.WaitOne(500);
+                    int ev;
+                    uint evReason, attReason;
+                    bool attFailed;
+                    DateTime attAt;
+                    lock (stateLock)
+                    {
+                        ev = finalEvent;
+                        evReason = finalReason;
+                        attFailed = attemptFailed;
+                        attReason = attemptReason;
+                        attAt = attemptAt;
+                    }
+                    if (ev == ACM_CONNECTION_COMPLETE)
+                    {
+                        if (evReason == 0) success = true;
+                        else { failed = true; failReason = evReason; }
+                        break;
+                    }
+                    if (targetHex != null)
+                    {
+                        string currentHex;
+                        uint connErr;
+                        var current = CurrentConnection(handle, guid, out currentHex, out connErr);
+                        if (current != null && currentHex == targetHex)
+                        {
+                            success = true;
+                            break;
+                        }
+                    }
+                    if (attFailed && (DateTime.UtcNow - attAt).TotalSeconds >= 6)
+                    {
+                        failed = true;
+                        failReason = attReason;
+                        break;
+                    }
+                    if (DateTime.UtcNow >= deadline)
+                    {
+                        timedOut = true;
+                        failReason = attReason;
+                        break;
+                    }
+                }
+                uint ignored2;
+                WlanRegisterNotification(handle, 0, false, null, IntPtr.Zero, IntPtr.Zero, out ignored2);
+                GC.KeepAlive(cb);
+                done.Dispose();
+
+                if (success) return ConnResult(true, "connected", 0);
+                // A profile created for this attempt does not stay behind
+                // after a failure; one that existed before is left alone.
+                if (createdProfile) WlanDeleteProfile(handle, ref guid, useProfile, IntPtr.Zero);
+                if ((failed || timedOut) && IsWrongPassword(failReason)) return ConnResult(false, "wrong-password", failReason);
+                if (timedOut) return ConnResult(false, "timeout", failReason);
+                return ConnResult(false, "error", failReason);
+            }
+            finally { WlanCloseHandle(handle, IntPtr.Zero); }
+        }
+
+        public static object Disconnect()
+        {
+            try { return DisconnectInner(); }
+            catch { return new Dictionary<string, object> { { "ok", false }, { "reason", "error" } }; }
+        }
+
+        static object DisconnectInner()
+        {
+            string service = WlanServiceCheck();
+            if (service == "stopped" || service == "disabled")
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "reason", "service-stopped" } };
+            }
+            IntPtr handle;
+            uint err = Open(out handle);
+            if (err != 0)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", false },
+                    { "reason", err == ERROR_ACCESS_DENIED ? "location-denied" : "error" },
+                };
+            }
+            try
+            {
+                uint enumErr;
+                var iface = PickIface(EnumIfaces(handle, out enumErr));
+                if (iface == null)
+                {
+                    return new Dictionary<string, object> { { "ok", false }, { "reason", "no-adapter" } };
+                }
+                // PickIface prefers the connected adapter, so a picked
+                // adapter that is not connected means nothing is connected.
+                if (iface.State == IFACE_NOT_READY || iface.State == 4) // not ready / disconnected
+                {
+                    return new Dictionary<string, object> { { "ok", true }, { "reason", "disconnected" } };
+                }
+                var guid = iface.Guid;
+                var done = new ManualResetEvent(false);
+                WlanNotificationCallback cb = delegate(IntPtr data, IntPtr context)
+                {
+                    try
+                    {
+                        var n = (WLAN_NOTIFICATION_DATA)Marshal.PtrToStructure(data, typeof(WLAN_NOTIFICATION_DATA));
+                        if (n.NotificationSource == NOTIF_SOURCE_ACM && n.InterfaceGuid == guid
+                            && n.NotificationCode == ACM_DISCONNECTED)
+                        {
+                            done.Set();
+                        }
+                    }
+                    catch { }
+                };
+                uint prevSource;
+                WlanRegisterNotification(handle, NOTIF_SOURCE_ACM, false, cb, IntPtr.Zero, IntPtr.Zero, out prevSource);
+                err = WlanDisconnect(handle, ref guid, IntPtr.Zero);
+                if (err == 0) done.WaitOne(5000);
+                uint ignored;
+                WlanRegisterNotification(handle, 0, false, null, IntPtr.Zero, IntPtr.Zero, out ignored);
+                GC.KeepAlive(cb);
+                done.Dispose();
+                return new Dictionary<string, object>
+                {
+                    { "ok", err == 0 },
+                    { "reason", err == 0 ? "disconnected" : "error" },
+                };
+            }
+            finally { WlanCloseHandle(handle, IntPtr.Zero); }
         }
     }
 

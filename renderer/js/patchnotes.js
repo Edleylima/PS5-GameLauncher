@@ -4,6 +4,26 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.64.0': {
+    from: '2.63.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["Quick Menu Opens Inside Epic Again", "Tapping PS inside Epic could open nothing at all. Epic is several processes, and when its window changed process the menu guard read that as the Xbox switcher and closed the menu before it even drew. The guard now knows the family of an app — Epic and its helper, Steam and its helper, the same folder — and gives the menu its first moments before judging. A stuck menu also frees itself, so the next PS tap opens fresh. Holding PS stays Xbox, closing returns control to the app or game, and nothing runs behind a game."],
+          ["Back to Epic Without the Black Screen", "Going back to Epic from the quick menu could land on a black screen, with only the Xbox window to escape. The launcher stepped aside before checking Epic had really come to the front. Now it checks first, steps aside, and checks again: if Epic is not really in front, the launcher comes back and says so instead of leaving a black screen. The same check covers games and apps."],
+          ["Wi-Fi Is Back, and It Finds Networks", "Wi-Fi returns to the quick menu and to Settings › System › Wi-Fi: see networks, signal and security, connect and disconnect, controller only. The old Wi-Fi found no networks at all, so this one searches the way Windows itself does and waits for the search to finish before listing. If the list ever comes back empty, it names the reason — Windows Location permission off, the WLAN service stopped, radio off, no adapter, or really no network in reach — never a bare empty list. It searches only when you open the tab, never while you play. A password is typed on the on-screen keyboard and only Windows keeps it, like any saved network."],
+          ["Customize Follows the Style", "Customize used to show the Classic screen even in the New Panel styles, and one order and hidden list served all three styles. Now each style — Classic, New Panel and New Panel With Information — has its own Customize screen in its own look, with its real items, and its own order and hidden shortcuts: hiding Controllers in the Panel no longer hides it in Classic. A style you have not customized yet starts from your current setup, so nothing you already arranged is lost."],
+        ],
+      },
+      {
+        id: 'downloads', icon: 'fSystem', title: 'Downloads',
+        items: [
+          ["Download Sizes Match the Store", "The same LEGO Star Wars download read 12.4/37.0 GB on Epic's screen and 13.5/39.7 GB here. The bytes were right; the unit was wrong — Epic, like Steam, counts binary GB, and the launcher was formatting Epic in decimal GB, inflating downloaded and total by the same 7%. Both stores now show in the store's own unit everywhere: Downloads screen, quick menu, Explore card, game page and the start notification."],
+        ],
+      },
+    ],
+  },
   '2.63.0': {
     from: '2.62.0',
     sections: [
@@ -168,7 +188,7 @@ export const NOTES = {
       {
         id: 'downloads', icon: 'download', title: 'Downloads',
         items: [
-          ["Downloads Screen Like Epic's", "The Downloads screen now looks like the Epic Games Launcher's, colours and all: the game's art washed across the big card with its cover on the left, Epic's yellow progress bar, percent, downloaded and written bytes and time left, square pause and cancel buttons on the right, the blue Download and magenta Write speed waves rising and falling with the speed, the storage bars under it, and the queue below. Sizes show in each store's own units, so they match side by side: Epic's decimal GB and Steam's binary GB. Pause, resume and cancel work right there with the pad; an Epic download still opens Epic for that, since only Epic can pause its own. Written bytes and write speed only show when the store reports them."],
+          ["Downloads Screen Like Epic's", "The Downloads screen now looks like the Epic Games Launcher's, colours and all: the game's art washed across the big card with its cover on the left, Epic's yellow progress bar, percent, downloaded and written bytes and time left, square pause and cancel buttons on the right, the blue Download and magenta Write speed waves rising and falling with the speed, the storage bars under it, and the queue below. Sizes show in each store's own units, so they match side by side: the binary GB both Epic and Steam count. Pause, resume and cancel work right there with the pad; an Epic download still opens Epic for that, since only Epic can pause its own. Written bytes and write speed only show when the store reports them."],
           ["Downloads Button on Top", "While a Steam or Epic game is downloading, a download button with its percent appears in Home\u2019s top bar, console-style; pressing it opens the Downloads screen on that game. When the download finishes, the button goes away on its own."],
           ["Download Numbers Stop Jumping", "A Steam download could jump back and forth between two counts every second. Now the number settles near the one Steam itself shows and only moves forward."],
         ],
@@ -218,7 +238,7 @@ export const NOTES = {
         id: 'fixes', icon: 'check', title: 'Fixes',
         items: [
           ["Download Numbers That Match the Store", "An Epic download showed 0%, 95 MB of 53 GB and 78 hours left while Epic itself showed 27%, 14.6 GB downloaded and 20 minutes left. The launcher was estimating progress from one Epic process's traffic counter, and the download was not in the process it picked. Now the Epic numbers come from the Epic launcher's own download service on this PC — the same downloaded and total bytes its Downloads screen shows — with the old estimate only as a fallback. Steam downloads were checked the same way: every steam.exe process is counted, and if those counters ever crawl far under the rate Steam itself logs, Steam's own rate drives the speed and the count instead."],
-          ["Speed in MB/s, Like the Stores", "Download speed now shows in MB/s, the unit Steam and Epic use on their download screens, instead of Mb/s, and the sizes in their decimal GB (14.6/53.2 GB, not 14/50) — so the numbers here can be compared with the store's at a glance."],
+          ["Speed in MB/s, Like the Stores", "Download speed now shows in MB/s, the unit Steam and Epic use on their download screens, instead of Mb/s, and the sizes in the binary GB both stores count — so the numbers here can be compared with the store's at a glance."],
         ],
       },
     ],

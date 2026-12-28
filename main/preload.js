@@ -151,6 +151,9 @@ contextBridge.exposeInMainWorld('api', {
   btPair: invoke('bt:pair'),
   btUnpair: invoke('bt:unpair'),
   btScan: invoke('bt:scan'),
+  wifiScan: invoke('wifi:scan'),
+  wifiConnect: invoke('wifi:connect'),
+  wifiDisconnect: invoke('wifi:disconnect'),
   cacheSize: invoke('cache:size'),
   dataDir: invoke('app:dataDir'),
 

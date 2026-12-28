@@ -52,6 +52,8 @@
   "freezeGameOnQuickMenu": true,
   "qmHidden": [],
   "qmOrder": [],
+  "qmOrderByStyle": { "classic": null, "panel": null, "info": null },
+  "qmHiddenByStyle": { "classic": null, "panel": null, "info": null },
   "qmStyle": "classic",
   "restoreOnExit": true,
   "welcomeScreen": true,

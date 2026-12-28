@@ -1099,6 +1099,21 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             };
             l.system.request(cmd, json!({}), 10000).await
         }
+        "wifi:scan" => l.system.request("wifiScan", json!({}), 20000).await,
+        "wifi:connect" => {
+            // The password passes straight through to the helper (and into
+            // the Windows profile); it is never stored or logged here.
+            let a = arg(&args, 0);
+            let f = |k: &str| a.get(k).cloned().unwrap_or(Value::Null);
+            l.system.request("wifiConnect", json!({
+                "ssidHex": f("ssidHex"),
+                "ssid": f("ssid"),
+                "security": f("security"),
+                "profileName": f("profileName"),
+                "password": f("password"),
+            }), 45000).await
+        }
+        "wifi:disconnect" => l.system.request("wifiDisconnect", json!({}), 15000).await,
 
         /* ---------------- Updates, friends, Discord ---------------- */
         "update:state" => Ok(updater::public_state(&app)),

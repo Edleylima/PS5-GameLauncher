@@ -56,6 +56,14 @@ import {
   loadInputs,
   inputIcon,
   setInput,
+  loadWifi,
+  wifiSearchAgain,
+  wifiChooseNetwork,
+  wifiAskDisconnect,
+  wifiNetworkSub,
+  wifiSignalLabel,
+  wifiSecurityLabel,
+  wifiNotes,
 } from '../system.js';
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText } from '../discord.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
@@ -496,6 +504,68 @@ async function saveRa(patch) {
     pushNotification({ error: true, title: 'RetroAchievements', body: String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system', template: 'A' });
   }
 }
+// Wi-Fi (V64): the same state and actions as the quick menu's Wi-Fi
+// panel. The search runs when this section is entered or asked for
+// again — never in the background and never while a game runs.
+function wifiItems() {
+  const w = sys.wifi;
+  const r = w.result;
+  const busy = !!w.busy;
+  const items = [];
+  if (!r || w.scanning) items.push({ type: 'header', label: 'Searching for networks', busy: true });
+  if (r && r.connected) {
+    items.push({
+      type: 'action',
+      icon: 'wifi',
+      // wifi| keeps t() from translating a network named like a UI word.
+      label: `wifi|${r.connected.ssid}`,
+      value:
+        w.busy && w.busy.kind === 'disconnect'
+          ? 'Disconnecting…'
+          : t('Connected · {signal} · {security}', {
+              signal: wifiSignalLabel(r.connected.signal),
+              security: wifiSecurityLabel(r.connected.security),
+            }),
+      valueClass: 'ok',
+      desc: 'Select to disconnect. The network stays saved and Windows may reconnect to it by itself.',
+      disabled: busy || w.scanning,
+      run: () => wifiAskDisconnect(),
+    });
+  }
+  const nets = r ? (r.networks || []).filter((n) => !n.connected) : [];
+  if (nets.length) {
+    items.push({ type: 'header', label: 'Networks' });
+    for (const net of nets) {
+      items.push({
+        type: 'action',
+        icon: 'wifi',
+        label: `wifi|${net.ssid}`,
+        value: wifiNetworkSub(net),
+        desc:
+          (net.security === 'enterprise' || net.security === 'wep') && !net.saved
+            ? 'Needs a Windows profile already set up. Select to see how.'
+            : net.saved
+              ? 'Saved by Windows. Select to connect.'
+              : net.security === 'open'
+                ? 'Open network, no password. Select to connect.'
+                : 'Select to connect. You will type its password with the controller.',
+        disabled: busy || w.scanning,
+        run: () => wifiChooseNetwork(net),
+      });
+    }
+  }
+  for (const note of wifiNotes()) items.push({ type: 'note', label: note });
+  items.push({
+    type: 'action',
+    icon: 'refresh',
+    label: 'Search Again',
+    desc: 'Searches again now. Wi-Fi is only read when you open this section or ask here; nothing searches while you play.',
+    disabled: busy || w.scanning,
+    run: () => wifiSearchAgain(),
+  });
+  return items;
+}
+
 // Connection test (V61): runs only when asked, result lives on this screen.
 let netTest = { busy: false, result: null, error: '' };
 function connectionItems() {
@@ -1832,7 +1902,7 @@ export function buildSchema(router) {
                 { value: 'panel', label: 'New Panel' },
                 { value: 'info', label: 'New Panel With Information' },
               ],
-              desc: 'Classic is the quick menu as it has always been. New Panel puts Home, the running game, Controllers, Notifications and Power in a large row, with the other shortcuts grouped below and the usual cards and panels. New Panel With Information adds an information centre — game updates, free games in the menu only, downloads, achievements, friends online, news and free space — read when the menu opens, never watched while you play. Your Customize order and hidden shortcuts stay as they are in every style.',
+              desc: 'Classic is the quick menu as it has always been. New Panel puts Home, the running game, Controllers, Notifications and Power in a large row, with the other shortcuts grouped below and the usual cards and panels. New Panel With Information adds an information centre — game updates, free games in the menu only, downloads, achievements, friends online, news and free space — read when the menu opens, never watched while you play. Customize order and hidden shortcuts are separate for each style: changing one style does not change the others, and a style you have not customized yet starts from your current order and hidden shortcuts.',
             },
             onOff('reduceMotion', 'Reduce Motion'),          ],
         },
@@ -1909,6 +1979,7 @@ export function buildSchema(router) {
       desc: 'Software, language, startup and debug',
       sections: [
         { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
+        { label: 'Wi-Fi', items: wifiItems, onEnter: () => loadWifi() },
         { label: 'Connection', items: connectionItems },
         { label: 'Console System', items: consoleSystemItems, onEnter: () => loadConsoleSystem() },
         {

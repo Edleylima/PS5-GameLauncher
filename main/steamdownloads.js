@@ -654,6 +654,7 @@ class SteamDownloads {
       // estimate (estimating ran ahead of Steam itself, 2026-12-25).
       if (a.toDownload > 0) { done = a.downloaded; staged = a.staged; }
       out.push({
+        source: 'steam', // store units in the renderer (binary GiB labelled GB)
         appid: a.appid,
         gameId: game ? game.id : null,
         name: game ? game.name : a.name,
@@ -685,6 +686,7 @@ class SteamDownloads {
         continue;
       }
       out.push({
+        source: 'steam',
         appid,
         gameId: inst.gameId,
         name: inst.name,
@@ -1326,12 +1328,13 @@ class SteamDownloads {
   }
 }
 
+// Store units: Steam labels binary GiB as GB, so divide by 1024.
 function fmtBytes(n) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   let v = Number(n) || 0;
-  while (v >= 1000 && i < u.length - 1) {
-    v /= 1000;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
     i++;
   }
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;

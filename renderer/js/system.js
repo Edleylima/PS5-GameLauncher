@@ -4,6 +4,7 @@
 
 import { api, state, emit, pushNotification } from './state.js';
 import { t } from './i18n.js';
+import { escapeHtml } from './util.js';
 
 export const sys = {
   media: null, // last media state from the helper
@@ -19,6 +20,10 @@ export const sys = {
   hdr: null, // [{ name, supported, on }] per display, null = not read yet
   bt: null, // { available, on, devices: [...] }
   btScan: null, // { scanning, devices: [...] }
+  // Wi-Fi (V64): result is the backend's last scan, message the last
+  // connect/disconnect outcome worth keeping on screen. Nothing here is
+  // read until a Wi-Fi panel or Settings section is opened.
+  wifi: { scanning: false, busy: null, result: null, message: null },
 };
 
 /* ------------------------------------------------------------------ */
@@ -642,4 +647,282 @@ export function deviceIcon(dev) {
 export function deviceStatus(dev) {
   if (dev.busy) return dev.busy;
   return dev.connected ? 'Connected' : 'Not connected';
+}
+
+/* ------------------------------------------------------------------ */
+/* Wi-Fi                                                               */
+/* ------------------------------------------------------------------ */
+
+// Searched only when the user opens the Wi-Fi panel or the Settings
+// section, or asks to search again — never warmed up with the menu and
+// never watched while a game runs. The panel and Settings share this
+// state and these actions, so both always show the same real networks.
+let wifiLoading = null;
+let wifiToken = 0;
+
+function emitWifi() {
+  emit('wifi');
+  // Settings re-renders its System category on 'network' (settings.js).
+  emit('network');
+}
+
+/** Search once; a second ask while one runs joins it instead of doubling. */
+export function loadWifi() {
+  if (wifiLoading) return wifiLoading;
+  const token = ++wifiToken;
+  sys.wifi.scanning = true;
+  emitWifi();
+  wifiLoading = (async () => {
+    try {
+      const result = await api.wifiScan();
+      if (token !== wifiToken) return sys.wifi.result; // superseded: discard
+      sys.wifi.result = {
+        ok: !!(result && result.ok),
+        reason: (result && result.reason) || 'error',
+        adapter: (result && result.adapter) || null,
+        connected: (result && result.connected) || null,
+        networks: result && Array.isArray(result.networks) ? result.networks : [],
+        hiddenCount: (result && result.hiddenCount) || 0,
+        scanCompleted: !result || result.scanCompleted !== false,
+      };
+    } catch {
+      if (token !== wifiToken) return sys.wifi.result;
+      sys.wifi.result = { ok: false, reason: 'error', adapter: null, connected: null, networks: [], hiddenCount: 0, scanCompleted: false };
+    } finally {
+      if (token === wifiToken) {
+        wifiLoading = null;
+        sys.wifi.scanning = false;
+        emitWifi();
+      }
+    }
+    return sys.wifi.result;
+  })();
+  return wifiLoading;
+}
+
+/** "Search again": the old outcome goes, a fresh search starts. */
+export function wifiSearchAgain() {
+  sys.wifi.message = null;
+  return loadWifi();
+}
+
+export function wifiSecurityLabel(security) {
+  return t(
+    {
+      open: 'Open network',
+      wpa2: 'WPA2',
+      wpa3: 'WPA3',
+      wpa2wpa3: 'WPA2/WPA3',
+      wep: 'WEP',
+      enterprise: 'Enterprise (802.1X)',
+      unknown: 'Unknown security',
+    }[security] || 'Unknown security'
+  );
+}
+
+export function wifiSignalLabel(signal) {
+  return typeof signal === 'number' && Number.isFinite(signal)
+    ? t('Signal {n}%', { n: Math.max(0, Math.min(100, Math.round(signal))) })
+    : t('Signal unknown');
+}
+
+/** One network's second line: state, signal and security, all real. */
+export function wifiNetworkSub(net) {
+  const busy = sys.wifi.busy;
+  if (busy && busy.ssidHex && net.ssidHex && busy.ssidHex === net.ssidHex) return t(busy.kind === 'disconnect' ? 'Disconnecting…' : 'Connecting…');
+  const parts = [];
+  if (net.connected) parts.push(t('Connected'));
+  else if (net.saved) parts.push(t('Saved'));
+  parts.push(wifiSignalLabel(net.signal), wifiSecurityLabel(net.security));
+  return parts.join(' · ');
+}
+
+/**
+ * Why a search came back empty (or thin), naming the real cause in plain
+ * words and the exact Windows place to fix it. Null when there is nothing
+ * to explain.
+ */
+export function wifiReasonText(result) {
+  if (!result) return null;
+  const found = (result.networks || []).length;
+  switch (result.reason) {
+    case 'location-denied':
+      return t('Windows is not letting the launcher see Wi-Fi networks. Turn Location on in Windows Settings › Privacy & security › Location, and allow desktop apps to access your location, then search again.');
+    case 'service-stopped':
+      return t('The Windows WLAN AutoConfig service is stopped, so Wi-Fi cannot be searched. Start the WLAN AutoConfig service in Windows, then search again.');
+    case 'no-adapter':
+      return t('No Wi-Fi adapter was found on this PC. Plug in a Wi-Fi adapter or turn Wi-Fi on in Windows, then search again.');
+    case 'radio-off':
+      return t('Wi-Fi is turned off on this PC. Turn Wi-Fi on in Windows, then search again.');
+    case 'scan-timeout':
+      return found
+        ? t('The search took too long, so this list may be incomplete. Search again to refresh it.')
+        : t('The search took too long and found nothing yet. Search again.');
+    case 'no-networks':
+      return result.adapter
+        ? t('No Wi-Fi networks were found by {adapter}. Move closer to the router, then search again.', { adapter: result.adapter })
+        : t('No Wi-Fi networks were found. Move closer to the router, then search again.');
+    case 'error':
+      return t('Wi-Fi could not be searched on this PC. Search again; if it keeps failing, check Wi-Fi in Windows.');
+    default:
+      return null;
+  }
+}
+
+/** The notes under the list: last outcome, empty-search cause, hidden count. */
+export function wifiNotes() {
+  const notes = [];
+  const w = sys.wifi;
+  if (w.message) notes.push(w.message.text);
+  const reason = wifiReasonText(w.result);
+  if (reason) notes.push(reason);
+  else if (w.result && w.result.scanCompleted === false && (w.result.networks || []).length)
+    notes.push(t('The search did not finish, so this list may be incomplete. Search again to refresh it.'));
+  const hidden = (w.result && w.result.hiddenCount) || 0;
+  if (hidden > 0)
+    notes.push(
+      hidden === 1
+        ? t('1 hidden network is not shown. Hidden networks need a Windows profile to connect here.')
+        : t('{n} hidden networks are not shown. Hidden networks need a Windows profile to connect here.', { n: hidden })
+    );
+  return notes;
+}
+
+function wifiSetMessage(error, text) {
+  sys.wifi.message = { error: !!error, text };
+  pushNotification({ error: !!error, title: 'Wi-Fi', body: text, icon: 'wifi', kind: 'system' });
+  emitWifi();
+}
+
+/**
+ * Connect to one network. The password goes straight to the backend and
+ * nowhere else: never logged, never saved in settings by the launcher
+ * (Windows keeps the profile, as it does for its own Wi-Fi list).
+ */
+export async function connectWifi(net, password) {
+  if (!net || sys.wifi.busy) return null;
+  // A search still running is stale the moment we act on its list.
+  wifiToken++;
+  wifiLoading = null;
+  sys.wifi.scanning = false;
+  sys.wifi.message = null;
+  sys.wifi.busy = { kind: 'connect', ssidHex: net.ssidHex || null, ssid: net.ssid };
+  emitWifi();
+  let res = null;
+  try {
+    res = await api.wifiConnect({
+      ssidHex: net.ssidHex,
+      ssid: net.ssid,
+      security: net.security,
+      profileName: net.profileName || null,
+      password: password || null,
+    });
+  } catch {
+    res = null;
+  }
+  password = null;
+  sys.wifi.busy = null;
+  const reason = (res && res.reason) || 'error';
+  if (res && res.ok) wifiSetMessage(false, t('Connected to {name}.', { name: net.ssid }));
+  else if (reason === 'wrong-password') wifiSetMessage(true, t('Wrong password for {name}. Check the password and try again.', { name: net.ssid }));
+  else if (reason === 'timeout') wifiSetMessage(true, t('Connecting to {name} took too long and Windows gave up. Try again, closer to the router if you can.', { name: net.ssid }));
+  else if (reason === 'enterprise')
+    wifiSetMessage(true, t('{name} needs a Windows profile with its sign-in already set up. Connect once in Windows, then it can be connected from here.', { name: net.ssid }));
+  else wifiSetMessage(true, t('Could not connect to {name}. Search again, then try once more.', { name: net.ssid }));
+  // The real state after the attempt, searched fresh.
+  await loadWifi();
+  return res;
+}
+
+export async function disconnectWifi(name) {
+  if (sys.wifi.busy) return null;
+  wifiToken++;
+  wifiLoading = null;
+  sys.wifi.scanning = false;
+  sys.wifi.message = null;
+  const connected = sys.wifi.result && sys.wifi.result.connected;
+  sys.wifi.busy = { kind: 'disconnect', ssidHex: null, ssid: name || (connected && connected.ssid) || '' };
+  emitWifi();
+  let res = null;
+  try {
+    res = await api.wifiDisconnect();
+  } catch {
+    res = null;
+  }
+  sys.wifi.busy = null;
+  if (res && res.ok) wifiSetMessage(false, name ? t('Disconnected from {name}.', { name }) : t('Disconnected from Wi-Fi.'));
+  else wifiSetMessage(true, t('Could not disconnect from Wi-Fi. Try again.'));
+  await loadWifi();
+  return res;
+}
+
+/** Ask, then disconnect: the profile stays and Windows may reconnect alone. */
+export async function wifiAskDisconnect() {
+  const connected = sys.wifi.result && sys.wifi.result.connected;
+  if (!connected || sys.wifi.busy) return;
+  const { confirmDialog } = await import('./ui/dialogs.js');
+  const ok = await confirmDialog({
+    title: t('Disconnect from {name}?', { name: connected.ssid }),
+    message: t('The network stays saved and Windows may reconnect to it by itself. This does not forget the network.'),
+    confirmLabel: 'Disconnect',
+    danger: true,
+  });
+  if (ok) await disconnectWifi(connected.ssid);
+}
+
+/**
+ * Picking a network, shared by the panel and Settings: saved/open asks
+ * first (naming the network that will drop), a new password is typed on
+ * the on-screen keyboard, and enterprise/WEP without a Windows profile
+ * is explained instead of asking for a password that cannot work.
+ */
+export async function wifiChooseNetwork(net) {
+  if (!net || sys.wifi.busy || sys.wifi.scanning) return;
+  if (net.connected) return wifiAskDisconnect();
+  const { confirmDialog, textDialog, infoDialog } = await import('./ui/dialogs.js');
+  const connected = sys.wifi.result && sys.wifi.result.connected;
+  const drops = connected && connected.ssid !== net.ssid ? connected : null;
+  if ((net.security === 'enterprise' || net.security === 'wep') && !net.saved) {
+    await infoDialog({
+      title: t('Connect to {name}?', { name: net.ssid }),
+      html: `<p>${escapeHtml(
+        net.security === 'enterprise'
+          ? t('{name} is an enterprise network. It needs a Windows profile with its sign-in already set up; connect once in Windows, then it shows here as saved and can be connected from the launcher.', { name: net.ssid })
+          : t('{name} uses old WEP security. It needs a Windows profile already set up; connect once in Windows, then it shows here as saved and can be connected from the launcher.', { name: net.ssid })
+      )}</p>`,
+    });
+    return;
+  }
+  if (net.saved || net.security === 'open') {
+    const ok = await confirmDialog({
+      title: t('Connect to {name}?', { name: net.ssid }),
+      message: drops
+        ? t('The current network, {current}, will disconnect.', { current: drops.ssid })
+        : net.security === 'open' && !net.saved
+          ? t('This is an open network with no password.')
+          : t('Windows already has this network saved, so no password is needed.'),
+      confirmLabel: 'Connect',
+    });
+    if (ok) await connectWifi(net, null);
+    return;
+  }
+  let password = await textDialog({ title: t('Password for {name}', { name: net.ssid }), secret: true, placeholder: 'Wi-Fi password', okLabel: 'Connect' });
+  if (password === null) return;
+  if (!password) {
+    wifiSetMessage(true, t('Type the Wi-Fi password for {name}, or go back to cancel.', { name: net.ssid }));
+    return;
+  }
+  if (drops) {
+    const ok = await confirmDialog({
+      title: t('Connect to {name}?', { name: net.ssid }),
+      message: t('The current network, {current}, will disconnect.', { current: drops.ssid }),
+      confirmLabel: 'Connect',
+    });
+    if (!ok) {
+      password = null;
+      return;
+    }
+  }
+  await connectWifi(net, password);
+  password = null;
 }

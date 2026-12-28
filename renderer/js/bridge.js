@@ -233,6 +233,9 @@
     btPair: 'bt:pair',
     btUnpair: 'bt:unpair',
     btScan: 'bt:scan',
+    wifiScan: 'wifi:scan',
+    wifiConnect: 'wifi:connect',
+    wifiDisconnect: 'wifi:disconnect',
     cacheSize: 'cache:size',
     dataDir: 'app:dataDir',
 

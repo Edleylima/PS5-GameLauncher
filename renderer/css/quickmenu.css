@@ -3229,80 +3229,87 @@ html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--
   box-shadow: 0 0 0 0.25rem rgba(23, 26, 35, 0.95);
 }
 
-/* Customize keeps its proven all-items arrangement in every style. */
-.qm.customizing .qm-frequent-row,
-.qm.customizing .qm-shell-divider,
-.qm.customizing .qm-info-head,
-.qm.customizing .qm-info-grid {
-  display: none;
+/* Customize in a panel style (V64) keeps that style's own shape: the
+   large frequent row and the grouped bar below, every real item in
+   place, hidden ones dimmed with their checkbox. The cards / information
+   centre stay visible behind, dimmed and out of the focus. Only the
+   lower bar moves with L1/R1; the frequent row's order is fixed. */
+.qm.style-panel.customizing .qm-shade,
+.qm.style-info.customizing .qm-shade {
+  opacity: 1;
 }
-.qm.customizing .qm-shell {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 48rem;
-  padding: 0;
-  border-radius: 0;
-  background: linear-gradient(180deg, rgba(5, 6, 9, 0) 0%, rgba(5, 6, 9, 0.9) 16%, rgb(5, 6, 9) 24%, rgb(5, 6, 9) 100%);
-  box-shadow: none;
+.qm.style-panel.customizing .qm-cards {
+  opacity: 0.35;
   transform: none;
+  pointer-events: none;
 }
-.qm.customizing .qm-shell .qm-bar {
-  position: absolute;
-  inset: 0;
-  height: 48rem;
+.qm.style-info.customizing .qm-info-head,
+.qm.style-info.customizing .qm-info-grid {
+  opacity: 0.35;
+  pointer-events: none;
 }
-.qm.customizing .qm-shell .qm-bar-row {
-  position: absolute;
-  left: 50%;
-  bottom: 6.4rem;
-  transform: translateX(-50%);
-  justify-content: center;
-  gap: 1rem;
-}
-.qm.style-panel.customizing .qm-shell .qm-btn,
-.qm.style-info.customizing .qm-shell .qm-btn {
-  flex: none;
-  width: 7.8rem;
-  height: 13.8rem;
-  margin-left: 0;
-  padding-top: 2.2rem;
-  gap: 2.2rem;
-}
-.qm.style-panel.customizing .qm-shell .qm-btn.group-start::after,
-.qm.style-info.customizing .qm-shell .qm-btn.group-start::after {
-  display: none;
-}
-.qm.style-panel.customizing .qm-shell .qm-btn .qm-ic,
-.qm.style-info.customizing .qm-shell .qm-btn .qm-ic {
-  width: auto;
-  height: auto;
-  border-radius: 0;
-  background: none;
-  overflow: visible;
-}
-.qm.style-panel.customizing .qm-shell .qm-btn .qm-ic svg,
-.qm.style-info.customizing .qm-shell .qm-btn .qm-ic svg {
-  width: 3.7rem;
-  height: 3.7rem;
-}
-.qm.style-panel.customizing .qm-shell .qm-btn .qm-label,
-.qm.style-info.customizing .qm-shell .qm-btn .qm-label {
-  position: absolute;
-  bottom: calc(100% + 1.2rem);
-  left: 50%;
-  transform: translate(-50%, 0.8rem);
+.qm.style-panel.customizing .qm-panel-host,
+.qm.style-info.customizing .qm-panel-host {
   opacity: 0;
-  white-space: nowrap;
+  pointer-events: none;
+}
+/* The message names the style being customized, above the shell. */
+.qm.style-panel .qm-custom-msg,
+.qm.style-info .qm-custom-msg {
+  bottom: calc(2.4rem + min(37.6rem, 35vh) + 2rem);
+  font-size: 2.2rem;
+  text-shadow: 0 0.2rem 1.2rem rgba(0, 0, 0, 0.8);
+}
+/* Checkbox in the corner of a frequent card / lower-bar button, reusing
+   .qm-check; the move arrows (.qm-move) only ever sit on the lower bar. */
+.qm-frequent .qm-check {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  width: 2.8rem;
+  height: 2.8rem;
+  font-size: 2.2rem;
+}
+.qm-frequent.focused .qm-check {
+  background: rgba(17, 19, 24, 0.14);
+  box-shadow: inset 0 0 0 0.18rem rgba(17, 19, 24, 0.35);
+}
+.qm-frequent.focused .qm-check.on {
+  background: rgba(17, 19, 24, 0.82);
+  box-shadow: none;
+  color: #fff;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn .qm-check,
+.qm.style-info.customizing .qm-shell .qm-btn .qm-check {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: 2.6rem;
+  height: 2.6rem;
   font-size: 2rem;
 }
-.qm.style-panel.customizing .qm-shell .qm-btn.focused .qm-label,
-.qm.style-info.customizing .qm-shell .qm-btn.focused .qm-label {
-  opacity: 1;
-  transform: translate(-50%, 0);
+/* Hidden in this style: dimmed in place, in both rows. */
+.qm-frequent.off .qm-ic,
+.qm-frequent.off .qm-frequent-label,
+.qm-frequent.off .qm-frequent-sub {
+  opacity: 0.38;
 }
-.qm.customizing .qm-shell .qm-hints {
-  display: none;
+.qm.style-panel.customizing .qm-shell .qm-btn.off .qm-label,
+.qm.style-info.customizing .qm-shell .qm-btn.off .qm-label {
+  opacity: 0.38;
+}
+/* The hints' space stays, so the shell does not sag while customizing. */
+.qm.style-panel.customizing .qm-shell .qm-hints,
+.qm.style-info.customizing .qm-shell .qm-hints {
+  display: block;
+  visibility: hidden;
+}
+/* Fixed frequent cards (no checkbox) step back, as fixed bar buttons do. */
+.qm.customizing .qm-frequent:not(:has(.qm-check)) .qm-ic {
+  opacity: 0.45;
+}
+.qm.customizing .qm-frequent.press {
+  animation: qmPress 0.34s cubic-bezier(0.3, 0.6, 0.35, 1);
 }
 
 /* Game themes tint the new surfaces like the classic ones. */
@@ -3317,4 +3324,37 @@ html[data-appearance^="game-"] .qm-frequent {
 }
 html[data-appearance^="game-"] .qm-frequent.focused {
   background: #f4f5f7;
+}
+
+/* Customize in a panel style must not inherit the Classic band's
+   geometry (bar lifted 6.4rem, 48rem tall): inside the shell the bar
+   sits in flow under the frequent row, exactly as when not customizing.
+   The message rides in a pill above the shell so it never collides
+   with the dimmed cards behind it. */
+.qm.style-panel.customizing .qm-shell .qm-bar,
+.qm.style-info.customizing .qm-shell .qm-bar {
+  height: auto;
+  background: none;
+}
+.qm.style-panel.customizing .qm-shell .qm-bar-row,
+.qm.style-info.customizing .qm-shell .qm-bar-row {
+  bottom: auto;
+  gap: 0.4rem;
+  align-items: flex-start;
+}
+.qm.style-panel.customizing .qm-custom-msg,
+.qm.style-info.customizing .qm-custom-msg {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 150rem;
+  padding: 1.1rem 2.4rem;
+  border-radius: 1.6rem;
+  background: rgba(10, 11, 16, 0.88);
+  box-shadow: 0 1.2rem 3.6rem rgba(0, 0, 0, 0.5);
+}
+.qm.style-panel.customizing .qm-custom-msg,
+.qm.style-info.customizing .qm-custom-msg {
+  opacity: 1;
 }

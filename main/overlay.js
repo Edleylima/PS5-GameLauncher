@@ -5,6 +5,26 @@
 const { BrowserWindow, screen } = require('electron');
 const path = require('path');
 
+// Store clients whose window can belong to a helper process while the
+// recorded foreground was the main client's (EpicWebHelper for
+// EpicGamesLauncher, steamwebhelper for Steam): same app for focus.
+// Mirrors stores.rs STORE_FAMILIES / overlay.rs same_app_family (the
+// Electron build has no process snapshot handy, so name/pid only).
+const STORE_FAMILIES = [
+  ['steam', 'steamwebhelper'],
+  ['epicgameslauncher', 'epicwebhelper'],
+  ['ubisoftconnect', 'upc', 'uplaywebcore'],
+  ['eadesktop', 'ealauncher'],
+];
+const SHELL_NAMES = new Set(['explorer', 'gamebar', 'gamebarftserver', 'xboxgamebar', 'shellexperiencehost', 'startmenuexperiencehost', 'searchhost', 'searchui', 'textinputhost', 'applicationframehost', 'lockapp']);
+const stem = (n) => String(n || '').split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
+function sameAppFamily(a, b) {
+  if (!a || !b || !a.pid || !b.pid) return false;
+  if (a.pid === b.pid) return true;
+  const na = stem(a.name); const nb = stem(b.name);
+  return STORE_FAMILIES.some((fam) => fam.includes(na) && fam.includes(nb));
+}
+
 class OverlayManager {
   /**
    * @param {object} o
@@ -21,6 +41,8 @@ class OverlayManager {
     this.win = null;
     this.visible = false;
     this.prevForeground = null;
+    this.prevIdentity = null;
+    this.openedAt = 0;
     this.overLauncher = false;
     this.hideTimer = null;
   }
@@ -142,10 +164,12 @@ class OverlayManager {
     this.win.setIgnoreMouseEvents(false);
     this.visible = true;
     this.opened = false;
+    this.openedAt = 0;
     this.overLauncher = false;
     this.shownAt = Date.now();
     const fg = await this.system.foreground();
     this.prevForeground = fg && fg.hwnd ? fg.hwnd : null;
+    this.prevIdentity = fg && fg.pid ? { pid: fg.pid, name: fg.name || '' } : null;
     const display = fg && fg.w > 0 ? screen.getDisplayMatching({ x: fg.x, y: fg.y, width: fg.w, height: fg.h }) : screen.getPrimaryDisplay();
     this.win.setBounds(display.bounds);
     this.win.showInactive();
@@ -217,10 +241,24 @@ class OverlayManager {
         await this.hideNow({ restoreFocus: false });
         return;
       }
-      if (this.prevForeground && fgHwnd === Number(this.prevForeground)) {
+      if (this.opened && !this.openedAt) this.openedAt = Date.now();
+      const fgIdent = { pid: fg.pid, name: fg.name || '' };
+      const sameApp = !SHELL_NAMES.has(stem(fg.name))
+        && ((this.prevForeground && fgHwnd === Number(this.prevForeground)) || sameAppFamily(this.prevIdentity, fgIdent));
+      if (sameApp) {
+        // Same app, possibly another of its processes (stores swap
+        // foreground windows/pids): reclaim, and remember that window.
         elsewhere = 0;
+        this.prevForeground = fgHwnd;
+        this.prevIdentity = fgIdent;
         await this.system.focusWindow(hwnd);
         this.win.moveTop();
+      } else if (!this.opened || Date.now() - (this.openedAt || Date.now()) < 2000) {
+        // Grace: not before the page answered overlay:open + ~2 s —
+        // a foreign foreground while opening is often the app under
+        // the menu still swapping processes. The watchdog in show()
+        // is the fail-safe when the page never answers.
+        elsewhere = 0;
       } else if (++elsewhere >= 2) {
         // Game Bar / Xbox switcher / another app: don't fight it.
         await this.hideNow({ restoreFocus: false });
@@ -230,7 +268,12 @@ class OverlayManager {
 
   /** Ask the overlay page to play its closing animation (it calls hideNow after). */
   stuck() {
-    return this.visible && !this.opened && Date.now() - (this.shownAt || 0) > 4000;
+    if (!this.visible) return false;
+    const age = Date.now() - (this.shownAt || 0);
+    // Never answered, or host thinks it is up but its window is not on
+    // screen (no leaving state in this build): next PS starts fresh.
+    return (!this.opened && age > 4000)
+      || (age > 800 && this.win && !this.win.isDestroyed() && !this.win.isVisible());
   }
 
   requestClose() {
@@ -265,8 +308,15 @@ class OverlayManager {
     }
     // Resume a paused game before it gets focus back.
     await this.onVisibility(false, restoreFocus);
-    if (restoreFocus && this.prevForeground) await this.system.focusWindow(this.prevForeground);
+    if (restoreFocus && this.prevForeground) {
+      const ok = await this.system.focusWindow(this.prevForeground).catch(() => false);
+      // That window died: the same app through its helper process.
+      if (!ok && this.prevIdentity && this.prevIdentity.pid) {
+        await this.system.request('focusProc', { pid: this.prevIdentity.pid }, 4000).catch(() => false);
+      }
+    }
     this.prevForeground = null;
+    this.prevIdentity = null;
   }
 
   toggle(info) {

@@ -257,6 +257,30 @@ class SystemBridge extends EventEmitter {
     return this.request(cmd, {}, 10000);
   }
 
+  /** Wi-Fi scan (Native Wi-Fi in the helper); only ever on demand. */
+  wifiScan() {
+    return this.request('wifiScan', {}, 20000);
+  }
+
+  /**
+   * Connect to a network from wifiScan(). The password goes to the helper
+   * and into the Windows profile only — never stored or logged here.
+   */
+  wifiConnect(args) {
+    const a = args || {};
+    return this.request('wifiConnect', {
+      ssidHex: String(a.ssidHex || ''),
+      ssid: String(a.ssid || ''),
+      security: String(a.security || ''),
+      profileName: a.profileName ? String(a.profileName) : null,
+      password: typeof a.password === 'string' ? a.password : '',
+    }, 45000);
+  }
+
+  wifiDisconnect() {
+    return this.request('wifiDisconnect', {}, 15000);
+  }
+
   setPadForward(on) {
     this.forward = !!on;
     // Sequenced and applied at once in the helper, never queued behind a

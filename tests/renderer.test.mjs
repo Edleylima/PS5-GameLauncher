@@ -912,7 +912,7 @@ test('V33 game news translated, quick menu never open frozen', async () => {
   assert.match(page, /api\.overlayOpened\(\)/);
   const overlayRs = await readFile(new URL('../src-tauri/src/overlay.rs', import.meta.url), 'utf8');
   assert.match(overlayRs, /pageAsleep/);
-  assert.match(overlayRs, /hide_now\(&app, true\)\.await;/);
+  assert.match(overlayRs, /hide_now_reason\(&app, .*?"page-dead"\)\.await;/);
   assert.match(overlayRs, /games::refreeze_after_menu\(app\);/);
   const overlayJs = await readFile(new URL('../main/overlay.js', import.meta.url), 'utf8');
   assert.match(overlayJs, /this\.opened/);
@@ -1574,7 +1574,7 @@ test('V40: emergency return — hold L1 + R1 + Options for two seconds', async (
   // forward, retrying the focus claim; the game is never closed.
   const controllerRs = await read('../src-tauri/src/controller.rs');
   assert.match(controllerRs, /"emergency" => on_emergency\(app\),/);
-  assert.match(controllerRs, /overlay::hide_now\(&app, false\)\.await;/);
+  assert.match(controllerRs, /overlay::hide_now_reason\(&app, false, "emergency"\)\.await;/);
   assert.match(controllerRs, /games::show_launcher\(&app, None\)\.await;/);
   const mainJs = await read('../main/main.js');
   assert.match(mainJs, /system\.on\('emergency', onEmergency\);/);
@@ -1700,7 +1700,7 @@ test('V41: avatar reacts on quiet screens only, editor search/spin, stores retry
   assert.doesNotMatch(releaseNotes('2.41.0'), /He Reacts|Settings in the Right/);
 });
 
-test('V58: Xbox interface mode and quick-menu Wi-Fi removed, PS5 only', async () => {
+test('V58/V64: Xbox interface mode removed, PS5 only; Wi-Fi back in V64', async () => {
   const { readFile, access } = await import('node:fs/promises');
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
   const gone = async (p) => assert.rejects(access(new URL(p, import.meta.url)), p);
@@ -1726,25 +1726,30 @@ test('V58: Xbox interface mode and quick-menu Wi-Fi removed, PS5 only', async ()
   assert.equal('xboxAccent' in defaults, false);
   // Migration: a saved interfaceMode: 'xbox' is dropped on load in both
   // backends (PS5 is the only interface; library/avatar/other settings
-  // untouched), and the dead Wi-Fi id leaves the bar order/hidden list.
+  // untouched). V64 brought Wi-Fi back at his request, so the dead-id
+  // strip is gone too — it would erase the new card's order every boot.
   const main = await read('../main/main.js');
   assert.match(main, /for \(const k of \['interfaceMode', 'xboxEffect', 'xboxAccent'\]\)/);
   assert.match(main, /delete settings\.data\[k\]/);
-  assert.match(main, /settings\.data\[k\]\.filter\(\(id\) => id !== 'wifi'\)/);
+  assert.doesNotMatch(main, /filter\(\(id\) => id !== 'wifi'\)/);
   const rust = await read('../src-tauri/src/main.rs');
   assert.match(rust, /for k in \["interfaceMode", "xboxEffect", "xboxAccent"\]/);
   assert.match(rust, /obj\.remove\(k\)/);
-  assert.match(rust, /arr\.retain\(\|id\| id\.as_str\(\) != Some\("wifi"\)\)/);
-  // Wi-Fi is gone end to end: card/panel, bridge, both IPCs, helper.
+  assert.doesNotMatch(rust, /retain\(\|id\| id\.as_str\(\) != Some\("wifi"\)\)/);
+  // Wi-Fi is back end to end (V64): panel, bridge, both IPCs, helper —
+  // through wlanapi, never the WinRT route that found no networks.
   const quick = await read('../renderer/js/views/quickmenu.js');
-  assert.doesNotMatch(quick, /wifiPanel|id: 'wifi'|api\.wifi/);
-  assert.doesNotMatch(await read('../renderer/js/bridge.js'), /wifi(State|Connect|Disconnect)/);
-  assert.doesNotMatch(await read('../main/preload.js'), /wifi(State|Connect|Disconnect)/);
-  assert.doesNotMatch(await read('../main/system.js'), /wifi(State|Connect|Disconnect)\(/);
-  assert.doesNotMatch(main, /wifi:(state|connect|disconnect)/);
-  assert.doesNotMatch(await read('../src-tauri/src/ipc.rs'), /"wifi:(state|connect|disconnect)"/);
+  assert.match(quick, /wifiPanel/);
+  assert.match(quick, /id: 'wifi'/);
+  assert.match(await read('../renderer/js/bridge.js'), /wifiScan/);
+  assert.match(await read('../main/preload.js'), /wifiScan/);
+  assert.match(await read('../main/system.js'), /wifiScan\(/);
+  assert.match(main, /wifi:scan/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /"wifi:scan"/);
   const helper = await read('../main/native/syshelper.cs');
-  assert.doesNotMatch(helper, /case "wifi|static class Wifi/);
+  assert.match(helper, /static class Wifi/);
+  assert.match(helper, /wlanapi\.dll/);
+  assert.doesNotMatch(helper, /Windows\.Devices\.WiFi/);
   // The Xbox library/account and Xbox-controller prompts are NOT the
   // interface mode and stay.
   assert.match(await read('../renderer/js/xbox.js'), /xboxState/);
@@ -1754,7 +1759,7 @@ test('V58: Xbox interface mode and quick-menu Wi-Fi removed, PS5 only', async ()
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.equal(pt['Xbox Background Effect'], undefined);
   assert.equal(pt['My Games and Apps'], undefined);
-  assert.equal(pt['No Wi-Fi adapter found'], undefined);
+  assert.ok(pt['Wi-Fi']); // V64: the surface and its Portuguese are back
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.44.0'), /Novidades da V44/);
   assert.match(releaseNotes('2.44.0'), /Modo Xbox/);
@@ -2023,8 +2028,10 @@ test('V47: returning to a running app verifies the front and steps aside', async
   // windows, and minimize the launcher out of the way.
   const gamesRs = await read('src-tauri/src/games.rs');
   assert.match(gamesRs, /fn step_aside_for_app/);
-  assert.match(gamesRs, /winapi::window_pid\(fg\) == r\.pid/);
-  assert.match(gamesRs, /step_aside_for_app\(app\);\s*\n\s*return json!\(\{ "continued": true \}\)/);
+  // V64: one success predicate (family, visible, not iconic/cloaked)
+  // and a re-check after stepping aside — never a black screen.
+  assert.match(gamesRs, /fn continue_success/);
+  assert.match(gamesRs, /verify_after_step_aside/);
   const mainJs = await read('main/main.js');
   assert.match(mainJs, /const stepAside = \(\) =>/);
   assert.match(mainJs, /fg\.pid === r\.pid/);
@@ -2300,9 +2307,12 @@ test('V51: download numbers match the store, Epic and Steam', async () => {
   assert.match(steamRs, /log_rate \* 0\.65/);
   const { fmtSpeed, fmtDownloadBytes, infoLine } = await import('../renderer/js/ui/downloads.js');
   assert.equal(fmtSpeed(34_500_000), '34,5 MB/s');
-  // Sizes in the store's decimal GB too: 14.6/53.2, not binary 14/50.
-  assert.equal(fmtDownloadBytes(14_600_000_000), '14,6 GB');
-  assert.match(infoLine({ status: 'downloading', total: 53_200_000_000, done: 14_600_000_000, speed: 34_500_000, eta: 1119 }), /^27% · 14,6 GB\/53,2 GB · 34,5 MB\/s · 19 min/);
+  // Sizes in the binary GB both stores count (V64: his LEGO photos —
+  // Epic 12,4/37,0, launcher decimal read 13,5/39,7, exactly 2^30/1e9).
+  assert.equal(fmtDownloadBytes(37 * 1024 ** 3, 'epic'), '37,0 GB');
+  assert.equal(fmtDownloadBytes(12.4 * 1024 ** 3, 'epic'), '12,4 GB');
+  assert.equal(fmtDownloadBytes(37 * 1024 ** 3, 'steam'), '37,0 GB');
+  assert.match(infoLine({ source: 'epic', status: 'downloading', total: 37 * 1024 ** 3, done: 12.4 * 1024 ** 3, speed: 34_500_000, eta: 1119 }), /^33% · 12,4 GB\/37,0 GB · 34,5 MB\/s/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.51.0'), /Novidades da V51/);
   assert.match(releaseNotes('2.51.0'), /Números de download batendo com a loja/);
@@ -2643,13 +2653,13 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
   let [pubg] = steam.items();
   assert.equal(pubg.done, Math.round(43.0 * 1024 ** 3));
   assert.equal(pubg.staged, Math.round(42.9 * 1024 ** 3));
-  // Units match each store side by side: Steam's 47,6 GB total is the
-  // same bytes Epic-style decimal calls 51,1 GB.
+  // Units match each store side by side: Steam and Epic both count
+  // binary GB (V64); the Electron Steam item carries its source too.
+  assert.equal(pubg.source, 'steam');
   const dlUi = await read('../renderer/js/ui/downloads.js');
-  assert.match(dlUi, /source === 'steam' \|\| source === 'binary'/);
+  assert.match(dlUi, /source === 'steam' \|\| source === 'epic' \|\| source === 'binary'/);
   assert.match(dlUi, /1024 \*\* 3/);
   assert.equal((51_100_000_000 / 1024 ** 3).toFixed(1), '47.6');
-  assert.equal((53_200_000_000 / 1e9).toFixed(1), '53.2');
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.54.0'), /Novidades da V54/);
   assert.match(releaseNotes('2.54.0'), /Tela de downloads igual à da Epic/);
@@ -3281,7 +3291,7 @@ test('Block Controller on: menu responds, game behind stays blocked', async () =
   // handing the controller back — never open and dead.
   const overlay = await read('../src-tauri/src/overlay.rs');
   assert.match(overlay, /same_app/);
-  assert.match(overlay, /window_pid\(fg as isize\) == winapi::window_pid\(p as isize\)/);
+  assert.match(overlay, /fg_is_prev_family/); // V64: same app through another of its processes (EpicWebHelper)
   assert.match(overlay, /overlay:ping/);
   assert.match(overlay, /pageHeal/);
   assert.match(overlay, /pageDead/);
@@ -3319,4 +3329,47 @@ test('connection test: fallback servers, partial results, honest error', async (
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.equal(pt['Test Server'], 'Servidor do teste');
   assert.match(pt['Could not reach any connection test server: the connection timed out. Check the internet and try again.'], /demorou demais/);
+});
+
+test('V64: wifi scan-only-on-open, customize per style, Epic family focus', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Customize slices: seeded from the legacy setup, isolated per style.
+  const { quickConfigForStyle } = await import('../renderer/js/ui/quickorder.js');
+  const legacy = { qmOrder: ['browser', 'accessories', 'library'], qmHidden: ['music', 'home'] };
+  assert.deepEqual(quickConfigForStyle(legacy, 'classic').order, ['browser', 'accessories', 'library']);
+  assert.deepEqual(quickConfigForStyle(legacy, 'panel').order, ['browser', 'library']); // frequent filtered
+  assert.deepEqual(quickConfigForStyle(legacy, 'panel').hidden, ['music']); // fixed never hidden
+  const saved = { ...legacy, qmOrderByStyle: { panel: [] }, qmHiddenByStyle: { panel: ['accessories'] } };
+  assert.deepEqual(quickConfigForStyle(saved, 'panel').hidden, ['accessories']);
+  assert.deepEqual(quickConfigForStyle(saved, 'classic').hidden, ['music']); // Panel hide does not leak
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.deepEqual(defaults.qmOrderByStyle, { classic: null, panel: null, info: null });
+  // Wi-Fi: scan only when the tab opens, empty names its reason.
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /id: 'wifi'/);
+  assert.match(quick, /onOpen: \(\) => loadWifi\(\)/);
+  const sys = await read('../renderer/js/system.js');
+  for (const reason of ['location-denied', 'service-stopped', 'no-adapter', 'radio-off', 'scan-timeout', 'no-networks']) {
+    assert.match(sys, new RegExp(reason), reason);
+  }
+  const helper = await read('../main/native/syshelper.cs');
+  assert.match(helper, /WlanScan/);
+  assert.match(helper, /scan_complete|ScanComplete/i); // waits for the scan, no empty cache
+  assert.match(helper, /ERROR_ACCESS_DENIED|AccessDenied|== 5/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /label: 'Wi-Fi', items: wifiItems, onEnter: \(\) => loadWifi\(\)/);
+  // Epic focus family + grace + re-verify (menu nem abre / tela preta).
+  const overlay = await read('../src-tauri/src/overlay.rs');
+  assert.match(overlay, /same_app_family/);
+  assert.match(overlay, /elsewhere_grace/);
+  const stores = await read('../src-tauri/src/stores.rs');
+  assert.match(stores, /epicwebhelper/);
+  const games = await read('../src-tauri/src/games.rs');
+  assert.match(games, /verify_after_step_aside/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.64.0'), /Novidades da V64/);
+  assert.match(releaseNotes('2.64.0'), /Wi-Fi de volta/);
+  assert.match(releaseNotes('2.64.0'), /12,4\/37,0 GB/);
+  assert.doesNotMatch(releaseNotes('2.64.0'), /Wi-Fi Is Back|Download Sizes Match/);
 });

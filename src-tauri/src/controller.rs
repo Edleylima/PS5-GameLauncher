@@ -127,13 +127,16 @@ pub fn on_guide(app: &AppHandle) {
         return;
     }
     c.last_guide.store(now, Ordering::SeqCst);
+    if crate::debug::on() {
+        crate::debug::note("guide", json!({ "overlayVisible": overlay::visible(app), "overlayStuck": overlay::stuck(app), "overlayLeaving": overlay::leaving(app), "launcherInFront": games::launcher_in_front(app) }));
+    }
     if overlay::stuck(app) {
         // A menu the host thinks is open but that never showed: clear it
         // (pad back, game resumed) and treat this press as a fresh one, so
         // PS in the launcher opens the menu instead of returning to the game.
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            overlay::hide_now(&app, !games::launcher_in_front(&app)).await;
+            overlay::hide_now_reason(&app, !games::launcher_in_front(&app), "stuck-guide").await;
             on_guide_fresh(&app);
         });
         return;
@@ -173,7 +176,7 @@ pub fn on_emergency(app: &AppHandle) {
         // A quick menu open (or stuck invisible) over the game goes away
         // first, without handing focus back to the game.
         if overlay::visible(&app) {
-            overlay::hide_now(&app, false).await;
+            overlay::hide_now_reason(&app, false, "emergency").await;
         }
         for attempt in 0..4 {
             if attempt > 0 {
@@ -203,7 +206,7 @@ pub fn on_emergency_kill(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if overlay::visible(&app) {
-            overlay::hide_now(&app, false).await;
+            overlay::hide_now_reason(&app, false, "emergency-kill").await;
         }
         if let Some((id, _)) = launcher(&app).monitor.current() {
             games::force_close(&app, &id).await;
@@ -221,6 +224,9 @@ pub fn on_emergency_kill(app: &AppHandle) {
 }
 
 fn on_guide_fresh(app: &AppHandle) {
+    if crate::debug::on() {
+        crate::debug::note("guide", json!({ "fresh": true, "launcherInFront": games::launcher_in_front(app), "overlaySetting": setting(app, "overlay") }));
+    }
     if games::launcher_in_front(app) {
         send_to(app, "main", "pad:action", "guide");
         return;

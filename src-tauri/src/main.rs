@@ -251,23 +251,15 @@ fn main() {
         settings.data["setupDone"] = json!(true);
         save_settings = true;
     }
-    // V58: the Xbox interface mode and the quick menu's Wi-Fi card are
-    // gone. Drop their saved keys (a saved interfaceMode: "xbox" lands on
-    // PS5, the only interface now) and the dead Wi-Fi id from the bar
-    // order/hidden list; library, avatar and every other setting stay.
+    // V58: the Xbox interface mode is gone. Drop its saved keys (a saved
+    // interfaceMode: "xbox" lands on PS5, the only interface now); library,
+    // avatar and every other setting stay. The quick menu's Wi-Fi card
+    // came back in V64 (Native Wi-Fi), so its id in qmOrder/qmHidden is
+    // kept now — stripping it would make the card vanish every boot.
     if let Some(obj) = settings.data.as_object_mut() {
         for k in ["interfaceMode", "xboxEffect", "xboxAccent"] {
             if obj.remove(k).is_some() {
                 save_settings = true;
-            }
-        }
-        for k in ["qmOrder", "qmHidden"] {
-            if let Some(arr) = obj.get_mut(k).and_then(|v| v.as_array_mut()) {
-                let before = arr.len();
-                arr.retain(|id| id.as_str() != Some("wifi"));
-                if arr.len() != before {
-                    save_settings = true;
-                }
             }
         }
         // V61 quick-menu styles: only the three known values survive;

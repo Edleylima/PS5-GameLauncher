@@ -101,6 +101,11 @@ const DEFAULT_SETTINGS = {
   performancePowerPlan: true,
   performancePreviousPowerPlan: null,
   qmHidden: [],
+  qmOrder: [],
+  // Per-style Customize order/hidden (V64); null = that style was never
+  // customized, so the renderer seeds it from qmOrder/qmHidden above.
+  qmOrderByStyle: { classic: null, panel: null, info: null },
+  qmHiddenByStyle: { classic: null, panel: null, info: null },
   qmStyle: 'classic',
   restoreOnExit: true,
   welcomeScreen: true,
@@ -343,20 +348,15 @@ function start() {
     settings.data.setupDone = true;
     settings.saveSoon();
   }
-  // V58: the Xbox interface mode and the quick menu's Wi-Fi card are gone.
-  // Drop their saved keys (a saved interfaceMode: 'xbox' lands on PS5, the
-  // only interface now) and the dead Wi-Fi id from the bar order/hidden
-  // list; library, avatar and every other setting stay as saved.
+  // V58: the Xbox interface mode is gone. Drop its saved keys (a saved
+  // interfaceMode: 'xbox' lands on PS5, the only interface now); library,
+  // avatar and every other setting stay as saved. The quick menu's Wi-Fi
+  // card came back in V64 (Native Wi-Fi), so its id in qmOrder/qmHidden
+  // is kept now — stripping it would make the card vanish every boot.
   {
     let migrated = false;
     for (const k of ['interfaceMode', 'xboxEffect', 'xboxAccent']) {
       if (k in settings.data) { delete settings.data[k]; migrated = true; }
-    }
-    for (const k of ['qmOrder', 'qmHidden']) {
-      if (Array.isArray(settings.data[k]) && settings.data[k].includes('wifi')) {
-        settings.data[k] = settings.data[k].filter((id) => id !== 'wifi');
-        migrated = true;
-      }
     }
     if (migrated) settings.saveSoon();
   }
@@ -1824,7 +1824,7 @@ function start() {
 
   // In-game overlay
   ipcMain.handle('overlay:closed', () => overlay.hideNow());
-  ipcMain.handle('overlay:opened', () => { overlay.opened = true; });
+  ipcMain.handle('overlay:opened', () => { if (!overlay.opened) overlay.openedAt = Date.now(); overlay.opened = true; });
   ipcMain.handle('overlay:navigate', async (_e, nav) => {
     await overlay.hideNow({ restoreFocus: false });
     await showLauncher(nav);
@@ -1952,14 +1952,62 @@ function start() {
   async function continueGame(id) {
     const r = monitor.get(id);
     if (!r) return { continued: false };
+    // Mirrors games.rs continue_game: the window can belong to another
+    // process of the same app (EpicWebHelper, not the monitor's
+    // EpicGamesLauncher pid), success is the foreground verifying as
+    // that family (not "anything that isn't the launcher"), and after
+    // stepping aside it is re-verified — failure brings the launcher
+    // back and reports false instead of leaving a black screen.
+    const STORE_FAMILIES = [
+      ['steam', 'steamwebhelper'],
+      ['epicgameslauncher', 'epicwebhelper'],
+      ['ubisoftconnect', 'upc', 'uplaywebcore'],
+      ['eadesktop', 'ealauncher'],
+    ];
+    const stem = (n) => String(n || '').split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
+    const targetPath = await system.request('procPath', { pid: r.pid }, 4000).catch(() => '');
+    const targetName = stem(targetPath);
+    const fgIsTarget = async () => {
+      const fg = await system.foreground().catch(() => null);
+      if (!fg || !fg.pid || fg.pid === process.pid || !(fg.w > 0)) return false;
+      if (fg.pid === r.pid) return true;
+      const name = stem(fg.name);
+      return !!name && STORE_FAMILIES.some((fam) => fam.includes(targetName) && fam.includes(name));
+    };
+    const verifyAfterStepAside = async () => {
+      await new Promise((res) => setTimeout(res, 300));
+      if (await fgIsTarget()) return true;
+      await new Promise((res) => setTimeout(res, 200));
+      return fgIsTarget();
+    };
+    const focusInDirs = async () => {
+      const g = library.find(id);
+      const dirs = [g && g.installDir, ...((g && g.altDirs) || [])].filter(Boolean);
+      if (!dirs.length && g && g.exe) dirs.push(path.dirname(g.exe));
+      if (targetPath) {
+        const dir = path.dirname(String(targetPath));
+        if (dir && !dirs.some((d) => d.toLowerCase() === dir.toLowerCase())) dirs.push(dir);
+      }
+      const wins = dirs.length ? await system.request('dirWindows', { dirs, includeMinimized: true }, 4000).catch(() => []) : [];
+      const sorted = (Array.isArray(wins) ? wins : []).filter((w) => w && w.hwnd).sort((a, b) => b.w * b.h - a.w * a.h);
+      for (const w of sorted.slice(0, 3)) {
+        if (await system.focusWindow(w.hwnd).catch(() => false)) {
+          // Running from the target's own folders is family evidence.
+          const fg = await system.foreground().catch(() => null);
+          if (fg && Number(fg.hwnd) === Number(w.hwnd) && fg.w > 0) return true;
+          if (await fgIsTarget()) return true;
+        }
+      }
+      return false;
+    };
+    let sawWindow = false;
+    const tryFocus = async (attempt) => {
+      if (await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false)) sawWindow = true;
+      if (await fgIsTarget()) return true;
+      if (attempt === 1 && await focusInDirs()) { sawWindow = true; return true; }
+      return false;
+    };
     if (monitor.isApp(id)) {
-      // Going Home first and then picking the app in Running Apps used to
-      // do nothing: one blind focus try, never verified, and the launcher's
-      // own full-screen window stayed in front of the app. Like Back to
-      // Game: retry, verify the app really is the foreground window, try
-      // its folders' windows too, and once it is in front the launcher
-      // steps aside (always-on-top off, minimized) so nothing of ours
-      // covers it again. Mirrors games.rs continue_game.
       if (pausedPid === r.pid) await resumeNow();
       const stepAside = () => {
         if (win && !win.isDestroyed()) {
@@ -1967,34 +2015,21 @@ function start() {
           if (win.isVisible() && !win.isMinimized()) win.minimize();
         }
       };
-      let sawWindow = false;
       for (let attempt = 0; attempt < 8; attempt++) {
-        if (await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false)) sawWindow = true;
-        const fg = await system.foreground();
-        if (fg && fg.pid === r.pid && fg.w > 0) {
+        if (await tryFocus(attempt)) {
           stepAside();
-          return { continued: true };
-        }
-        if (attempt === 2) {
-          const g = library.find(id);
-          const dirs = [g && g.installDir, ...((g && g.altDirs) || [])].filter(Boolean);
-          if (!dirs.length && g && g.exe) dirs.push(path.dirname(g.exe));
-          const wins = dirs.length ? await system.request('dirWindows', { dirs, includeMinimized: true }, 4000).catch(() => []) : [];
-          const sorted = (Array.isArray(wins) ? wins : []).filter((w) => w && w.hwnd).sort((a, b) => b.w * b.h - a.w * a.h);
-          for (const w of sorted.slice(0, 3)) {
-            if (await system.focusWindow(w.hwnd).catch(() => false)) {
-              stepAside();
-              return { continued: true };
-            }
-          }
+          if (await verifyAfterStepAside()) return { continued: true };
+          await showLauncher();
+          return { continued: false };
         }
         await new Promise((res) => setTimeout(res, 300));
       }
       if (sawWindow) {
+        // Step aside first, then ask once more — verified and reversible.
         stepAside();
-        const ok = await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false);
-        const fg = await system.foreground();
-        return { continued: !!(ok && fg && fg.pid !== process.pid) };
+        if (await tryFocus(1) && await verifyAfterStepAside()) return { continued: true };
+        await showLauncher();
+        return { continued: false };
       }
       // Tray tools (DS4Windows, MSI Afterburner) have no visible window to
       // focus: starting them again shows their interface.
@@ -2002,6 +2037,15 @@ function start() {
       if (!g) return { continued: false };
       try {
         await launchGame(g, () => monitor.poke(300), { system, preferDirect: false });
+        for (let i = 0; i < 6; i++) {
+          if (await fgIsTarget()) {
+            stepAside();
+            if (await verifyAfterStepAside()) return { continued: true };
+            await showLauncher();
+            return { continued: false };
+          }
+          await new Promise((res) => setTimeout(res, 300));
+        }
         return { continued: true };
       } catch {
         return { continued: false };
@@ -2009,26 +2053,22 @@ function start() {
     }
     await resumeNow();
     if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
-    // Retries, like the Rust build: after the emergency return the game
-    // sits minimized and one focus try often landed while it was still
-    // restoring. Then the game's folders' windows, minimized included
-    // (a child process can own the window the monitor's pid doesn't).
     let ok = false;
     for (let attempt = 0; attempt < 8 && !ok; attempt++) {
-      ok = !!(await system.request('focusProc', { pid: r.pid }, 4000).catch(() => false));
-      if (!ok && attempt === 2) {
-        const g = library.find(id);
-        const dirs = [g && g.installDir, ...((g && g.altDirs) || [])].filter(Boolean);
-        if (!dirs.length && g && g.exe) dirs.push(path.dirname(g.exe));
-        const wins = dirs.length ? await system.request('dirWindows', { dirs, includeMinimized: true }, 4000).catch(() => []) : [];
-        const sorted = (Array.isArray(wins) ? wins : []).filter((w) => w && w.hwnd).sort((a, b) => b.w * b.h - a.w * a.h);
-        for (const w of sorted.slice(0, 3)) {
-          if (await system.focusWindow(w.hwnd).catch(() => false)) { ok = true; break; }
-        }
-      }
+      ok = await tryFocus(attempt);
       if (!ok) await new Promise((res) => setTimeout(res, 300));
     }
-    if (ok && win && settings.data.onLaunch === 'minimize') setTimeout(() => win && !win.isFocused() && win.minimize(), 300);
+    if (ok && win && settings.data.onLaunch === 'minimize') {
+      setTimeout(async () => {
+        if (!win || win.isFocused()) return;
+        win.minimize();
+        if (!(await verifyAfterStepAside())) {
+          const fg = await system.foreground().catch(() => null);
+          // Only undo when nothing real took the screen on purpose.
+          if (!fg || !fg.pid || fg.pid === process.pid || fg.pid === r.pid) await showLauncher();
+        }
+      }, 300);
+    }
     return { continued: !!ok };
   }
   ipcMain.handle('game:continue', (_e, id) => continueGame(id));
@@ -2079,6 +2119,9 @@ function start() {
   ipcMain.handle('bt:pair', (_e, id) => system.bluetoothPair(id));
   ipcMain.handle('bt:unpair', (_e, id) => system.bluetoothUnpair(id));
   ipcMain.handle('bt:scan', (_e, action) => system.bluetoothScan(action));
+  ipcMain.handle('wifi:scan', () => system.wifiScan());
+  ipcMain.handle('wifi:connect', (_e, args) => system.wifiConnect(args));
+  ipcMain.handle('wifi:disconnect', () => system.wifiDisconnect());
 
   // Discord party (voice) controls
   ipcMain.handle('update:state', () => updater.publicState());

@@ -2,7 +2,7 @@
 
 import { h, escapeHtml, clamp, timeAgo, bump, fmtBytes, fmtDate } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, isAppEntry, pushNotification } from '../state.js';
+import { state, on, api, artUrl, sortGames, gamesIn, setSetting, setSettings, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, isAppEntry, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay, closeWebOverlays } from '../ui/overlay.js';
@@ -17,7 +17,7 @@ import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
-import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored, sanitizeQuickMenuStyle, splitQuickPanel } from '../ui/quickorder.js';
+import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored, sanitizeQuickMenuStyle, splitQuickPanel, quickConfigForStyle, QM_FIXED, QM_STYLES } from '../ui/quickorder.js';
 import { activeDownloadItems, updateDownloadItems, currentFreeGames, achievementInfoSummary, storageInfoSummary } from '../ui/quickinfo.js';
 import { achievementsFor, cachedAchievements, openAchievements } from '../ui/achievements.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
@@ -57,6 +57,14 @@ import {
   hdrDisplays,
   loadBluetooth,
   setBluetooth,
+  loadWifi,
+  wifiSearchAgain,
+  wifiChooseNetwork,
+  wifiAskDisconnect,
+  wifiNetworkSub,
+  wifiSignalLabel,
+  wifiSecurityLabel,
+  wifiNotes,
   connectDevice,
   turnOffController,
   turnOnController,
@@ -112,7 +120,7 @@ export async function pickInputDevice(anchor) {
 // Always shown; everything else can be hidden with "Customize". The
 // running-apps tray is fixed too: it is only there while an app runs, and
 // Customize never hides or moves it.
-const FIXED = new Set(['home', 'game', 'apptray', 'notifications', 'settings', 'power']);
+const FIXED = new Set(QM_FIXED);
 const isFixed = (id) => FIXED.has(id);
 // The grouped bar under the frequent row in the panel styles: apps/library,
 // people and media, then the machine itself. Dividers follow these groups
@@ -120,7 +128,7 @@ const isFixed = (id) => FIXED.has(id);
 const QM_GROUPS = {
   apptray: 0, library: 0,
   party: 1, search: 1, music: 1, youtube: 1, ytmusic: 1, browser: 1,
-  sound: 2, bluetooth: 2, display: 2, settings: 2, appearance: 2, closestores: 2,
+  sound: 2, bluetooth: 2, wifi: 2, display: 2, settings: 2, appearance: 2, closestores: 2,
 };
 
 /** Apps running right now (DS4Windows, MSI Afterburner…), oldest first. */
@@ -181,6 +189,7 @@ const SOLID = {
   mute: 'qmMute',
   speaker: 'qmVolume',
   bluetooth: 'qmBluetooth',
+  wifi: 'qmWifi',
   gamepad: 'qmPad',
   display: 'qmDisplay',
   settings: 'tbSettings',
@@ -272,7 +281,8 @@ export class QuickMenu {
       if (this.style === 'info' && !this.panel) this.scheduleInfoRender();
     });
     on('settings', (k) => {
-      if ((k === null || k === 'qmHidden' || k === 'qmOrder') && this.ctl && !this.customizing && (!this.panel || this.panel.preview)) this.refreshBar();
+      const keys = Array.isArray(k) ? k : [k];
+      if ((k === null || keys.some((x) => ['qmHidden', 'qmOrder', 'qmHiddenByStyle', 'qmOrderByStyle'].includes(x))) && this.ctl && !this.customizing && (!this.panel || this.panel.preview)) this.refreshBar();
       if (k === 'showControllerBattery' && this.ctl) { this.updateBattery(); if (this.panelIs('accessories')) this.rebuildPanel(); }
     });
     on('notifications', () => this.ctl && this.updateBadge());
@@ -304,6 +314,7 @@ export class QuickMenu {
     on('nightlight', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('hdr', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('bluetooth', () => this.ctl && (this.panelIs('bluetooth') || this.panelIs('accessories')) && this.rebuildPanel());
+    on('wifi', () => this.ctl && this.panelIs('wifi') && this.rebuildPanel());
     on('discord', () => {
       if (!this.ctl) return;
       if (this.baseTab('party')) this.refreshParty();
@@ -377,6 +388,7 @@ export class QuickMenu {
       { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
       { id: 'sound', icon: 'volume', label: 'Sound', panel: () => this.soundPanel() },
       { id: 'bluetooth', icon: 'bluetooth', label: 'Bluetooth', panel: () => this.bluetoothPanel() },
+      { id: 'wifi', icon: 'wifi', label: 'Wi-Fi', panel: () => this.wifiPanel() },
       { id: 'youtube', icon: 'qmYoutube', label: 'YouTube', run: () => { close(); openMediaWeb('youtube'); } },
       { id: 'ytmusic', icon: 'qmYtMusic', label: 'YouTube Music', run: () => { close(); openMediaWeb('ytmusic'); } },
       { id: 'browser', icon: 'qmBrowser', label: 'Browser', run: () => { close(); openBrowser(); } },
@@ -398,13 +410,18 @@ export class QuickMenu {
     return r && r.width ? { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight } : null;
   }
 
-  /** Every control in the user's saved bar order (Customize › L1/R1). */
-  orderedItems() {
-    return applyQuickOrder(this.allItems(), state.settings.qmOrder);
+  /** This style's own Customize config (order + hidden), seeded if new. */
+  quickConfig() {
+    return quickConfigForStyle(state.settings, this.style);
   }
 
-  barItems(hiddenList = state.settings.qmHidden) {
-    const hidden = new Set(hiddenList || []);
+  /** Every control in this style's saved order (Customize › L1/R1). */
+  orderedItems() {
+    return applyQuickOrder(this.allItems(), this.quickConfig().order);
+  }
+
+  barItems() {
+    const hidden = new Set(this.quickConfig().hidden);
     return this.orderedItems().filter((it) => isFixed(it.id) || !hidden.has(it.id));
   }
 
@@ -413,14 +430,18 @@ export class QuickMenu {
     return this.openStyle || sanitizeQuickMenuStyle(state.settings.qmStyle);
   }
 
-  /** The frequent row's items in a panel style (empty in Classic). */
+  /**
+   * The frequent row's items in a panel style (empty in Classic). While
+   * customizing, this.items holds every item, hidden ones included, so
+   * the row shows them all (dimmed, with their checkbox) in place.
+   */
   frequentItems() {
-    return this.style === 'classic' || this.customizing ? [] : splitQuickPanel(this.items || []).frequent;
+    return this.style === 'classic' ? [] : splitQuickPanel(this.items || []).frequent;
   }
 
-  /** What the lower bar shows: everything in Classic/Customize, the rest in a panel style. */
+  /** What the lower bar shows: everything in Classic, the rest in a panel style. */
   barList() {
-    if (this.customizing || this.style === 'classic') return this.items || [];
+    if (this.style === 'classic') return this.items || [];
     return splitQuickPanel(this.items || []).rest;
   }
 
@@ -433,28 +454,33 @@ export class QuickMenu {
     if (!this.frequentRow) return;
     const items = this.frequentItems();
     const keepId = focusId || (this.frequentNav && items[this.frequentNav.index] ? items[this.frequentNav.index].id : null);
+    const hidden = this.customHidden || new Set(this.quickConfig().hidden);
     const els = items.map((it, i) => {
       const label = it.id === 'game' ? 'Back to Game' : it.label;
       const sub = it.id === 'game' ? it.game.name : it.id === 'notifications' ? 'Downloads inside' : '';
       const el = h(
         'button',
         {
-          class: `qm-frequent fx qm-${it.id}${this.panel && this.panel.id === it.id ? ' active' : ''}`,
+          class: `qm-frequent fx qm-${it.id}${this.panel && this.panel.id === it.id ? ' active' : ''}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}`,
           onmouseenter: () => {
             if (!mouseActive()) return;
             this.focus('frequent', i, true);
-            this.previewFrequent(i);
+            if (!this.customizing) this.previewFrequent(i);
           },
           onclick: () => {
             this.focus('frequent', i, true);
-            this.activateFrequent(i);
+            if (this.customizing) this.toggleCustomItem(it, el);
+            else this.activateFrequent(i);
           },
         },
         h('span', { class: 'qm-ic', html: icon(it.id === 'game' ? 'play' : solid(it.icon)) }),
         h('span', { class: 'qm-frequent-label', text: t(label) }),
         h('span', { class: 'qm-frequent-sub', text: sub ? t(sub) : '' }),
         it.id === 'notifications' ? h('span', { class: 'qm-badge' }) : null,
-        it.id === 'accessories' ? h('span', { class: 'qm-batt', html: '<i></i>' }) : null
+        it.id === 'accessories' ? h('span', { class: 'qm-batt', html: '<i></i>' }) : null,
+        // Customizing: the same checkbox as the bar (Controllers can be
+        // hidden from here; the fixed ones wear none and only bump).
+        this.customizing && !isFixed(it.id) ? h('span', { class: `qm-check${hidden.has(it.id) ? '' : ' on'}`, html: icon('check') }) : null
       );
       return el;
     });
@@ -531,7 +557,7 @@ export class QuickMenu {
   renderBar(focusId = null) {
     const list = this.barList();
     const keepId = focusId || (this.barNav && list[this.barNav.index] ? list[this.barNav.index].id : null);
-    const hidden = this.customHidden || new Set(state.settings.qmHidden || []);
+    const hidden = this.customHidden || new Set(this.quickConfig().hidden);
     const barEls = list.map((it, i) => {
       const ic = it.game
         ? `<img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt="">`
@@ -539,15 +565,15 @@ export class QuickMenu {
       const el = h(
         'button',
         {
-          class: `qm-btn fx qm-${it.id}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}${!this.customizing && this.style !== 'classic' && i > 0 && QM_GROUPS[it.id] !== QM_GROUPS[list[i - 1].id] ? ' group-start' : ''}`,
+          class: `qm-btn fx qm-${it.id}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}${this.style !== 'classic' && i > 0 && QM_GROUPS[it.id] !== QM_GROUPS[list[i - 1].id] ? ' group-start' : ''}`,
           onmouseenter: () => mouseActive() && this.focus('bar', i, true),
           onclick: () => {
             this.focus('bar', i, true);
-            if (this.customizing) this.toggleCustom(i);
+            if (this.customizing) this.toggleCustomItem(it, el);
             else this.activateBar(i);
           },
         },
-        !this.customizing && this.style !== 'classic' && i > 0 && QM_GROUPS[it.id] !== QM_GROUPS[list[i - 1].id]
+        this.style !== 'classic' && i > 0 && QM_GROUPS[it.id] !== QM_GROUPS[list[i - 1].id]
           ? h('span', { class: 'qm-group-divider', 'aria-hidden': 'true' })
           : null,
         h('span', { class: 'qm-label', text: t(it.label) }),
@@ -597,31 +623,54 @@ export class QuickMenu {
     if (this.customizing) return;
     if (this.panel) this.closePanelQuiet();
     sfx.select();
+    // Customize in the shape of the style in use (V64): Classic as it
+    // always was; a panel style keeps its large frequent row and grouped
+    // bar, with every real item shown, hidden ones dimmed in place. Each
+    // style's order and hidden set are its own.
+    this.customStyle = this.style;
+    const cfg = this.quickConfig();
+    const zone = this.style !== 'classic' && this.zone === 'frequent' ? 'frequent' : 'bar';
     const id =
-      this.zone === 'frequent'
+      zone === 'frequent'
         ? this.frequentItems()[this.frequentNav?.index]?.id
         : this.barList()[this.barNav.index]?.id;
     this.customizing = true;
-    this.customHidden = new Set(state.settings.qmHidden || []);
-    this.items = this.orderedItems();
-    this.zone = 'bar';
+    this.customHidden = new Set(cfg.hidden);
+    const ordered = this.orderedItems();
+    if (this.style === 'classic') this.items = ordered;
+    else {
+      const { frequent, rest } = splitQuickPanel(ordered);
+      this.items = [...frequent, ...rest];
+    }
+    this.zone = zone;
     this.el.classList.add('customizing');
+    const msg = this.customMsg || this.el.querySelector('.qm-custom-msg');
+    if (msg) {
+      msg.textContent = t(
+        this.style === 'panel'
+          ? 'Customize the New Panel style. Use L1 and R1 to move a shortcut in the lower bar, and Confirm to show or hide it. The large row stays in place, and this order and these hidden shortcuts are only for this style.'
+          : this.style === 'info'
+            ? 'Customize the New Panel With Information style. Use L1 and R1 to move a shortcut in the lower bar, and Confirm to show or hide it. The large row stays in place, and this order and these hidden shortcuts are only for this style.'
+            : 'You can customize your control center. Use L1 and R1 to move a shortcut, and Confirm to show or hide it.'
+      );
+    }
     // As on the PS5: no button prompts while customizing.
     this.updateHints();
-    this.renderBar(id);
+    this.renderFrequent(zone === 'frequent' ? id : this.frequentItems()[this.frequentNav?.index]?.id);
+    this.renderBar(zone === 'bar' ? id : this.barList()[this.barNav.index]?.id);
+    this.applyFocus();
   }
 
-  toggleCustom(i) {
-    const it = this.items[i];
+  toggleCustomItem(it, el) {
     if (!it || isFixed(it.id)) {
       sfx.bump();
-      bump(this.barNav.els[i], 'up');
+      if (el) bump(el, 'up');
       return;
     }
     if (this.customHidden.has(it.id)) this.customHidden.delete(it.id);
     else this.customHidden.add(it.id);
     sfx.toggle();
-    const el = this.barNav.els[i];
+    if (!el) return;
     el.classList.remove('press');
     void el.offsetWidth;
     el.classList.add('press');
@@ -630,17 +679,20 @@ export class QuickMenu {
     el.querySelector('.qm-check')?.classList.toggle('on', !off);
   }
 
-  /** L1/R1 while customizing: slide the focused shortcut along the bar. */
+  /** L1/R1 while customizing: slide the focused shortcut along the lower bar. */
   moveCustom(dir) {
+    const list = this.barList();
     const i = this.barNav.index;
-    const next = moveQuickItem(this.items, i, dir);
+    const next = moveQuickItem(list, i, dir);
     if (!next) {
       sfx.bump();
       bump(this.barNav.els[i], dir < 0 ? 'left' : 'right');
       return;
     }
-    const id = this.items[i].id;
-    this.items = next;
+    const id = list[i].id;
+    // A panel style's order is the lower bar's alone; the frequent row
+    // keeps its fixed order in front of it.
+    this.items = this.style === 'classic' ? next : [...this.frequentItems(), ...next];
     sfx.move();
     this.renderBar(id);
     const el = this.barNav.els[this.barNav.index];
@@ -653,35 +705,56 @@ export class QuickMenu {
 
   exitCustomize({ quiet = false } = {}) {
     if (!this.customizing) return;
+    const style = this.customStyle || this.style;
     const hidden = [...this.customHidden];
-    // Stay on the focused control, or the nearest one before it that is still shown.
-    const all = this.items;
+    // Stay on the focused control, or the nearest one in its row that is
+    // still shown (before it first, then after it).
+    const zone = style !== 'classic' && this.zone === 'frequent' ? 'frequent' : 'bar';
+    const list = zone === 'frequent' ? this.frequentItems() : this.barList();
+    const nav = zone === 'frequent' ? this.frequentNav : this.barNav;
+    const at = nav ? nav.index : 0;
     let id = 'home';
-    for (let i = this.barNav.index; i >= 0; i--) {
-      if (isFixed(all[i].id) || !this.customHidden.has(all[i].id)) {
-        id = all[i].id;
-        break;
-      }
-    }
+    const shown = (it) => it && (isFixed(it.id) || !this.customHidden.has(it.id));
+    for (let i = at; i >= 0 && id === 'home'; i--) if (shown(list[i])) id = list[i].id;
+    if (id === 'home' && !shown(list.find((it) => it.id === 'home')))
+      for (let i = at + 1; i < list.length; i++)
+        if (shown(list[i])) {
+          id = list[i].id;
+          break;
+        }
+    // Save only this style's slice, plus the legacy mirror a downgrade
+    // would read, in one patch. Other styles keep exactly what they had.
+    const order = quickOrderIds(this.barList());
+    const slices = (key, value) => {
+      const out = {};
+      for (const st of QM_STYLES) out[st] = state.settings[key] && state.settings[key][st] !== undefined ? state.settings[key][st] : null;
+      out[style] = value;
+      return out;
+    };
+    setSettings({
+      qmOrderByStyle: slices('qmOrderByStyle', order),
+      qmHiddenByStyle: slices('qmHiddenByStyle', hidden),
+      qmOrder: order,
+      qmHidden: hidden,
+    });
     this.customizing = false;
     this.customHidden = null;
+    this.customStyle = null;
     if (!quiet) sfx.back();
-    setSetting('qmOrder', quickOrderIds(all));
-    this.items = this.barItems(hidden);
-    setSetting('qmHidden', hidden);
+    this.items = this.barItems();
     this.el.classList.remove('customizing');
     this.updateHints();
     this.renderFrequent(id);
     this.renderBar(id);
-    if (this.style !== 'classic') {
+    if (style !== 'classic') {
       const fi = this.frequentIndex(id);
       this.zone = fi >= 0 ? 'frequent' : 'bar';
       if (fi >= 0) {
         this.frequentNav.set(fi);
         this.previewFrequent(fi);
       }
-      this.applyFocus();
-    }
+    } else this.zone = 'bar';
+    this.applyFocus();
   }
 
   panelIs(id) {
@@ -1378,6 +1451,8 @@ export class QuickMenu {
     loadOutputs();
     loadInputs();
     // Warm up the slower panels so they usually open fully populated.
+    // Wi-Fi is deliberately not warmed up: its search runs only when its
+    // panel is entered (wifiPanel's onOpen), never on menu open/preview.
     loadBluetooth();
     loadNightLight();
     loadHdr();
@@ -1434,7 +1509,7 @@ export class QuickMenu {
       this.openStyle === 'info' ? this.infoHead : null,
       this.openStyle === 'info' ? this.infoGrid : this.cardRow,
       this.panelHost,
-      h('div', { class: 'qm-custom-msg', text: t('You can customize your control center. Use L1 and R1 to move a shortcut, and Confirm to show or hide it.') }),
+      (this.customMsg = h('div', { class: 'qm-custom-msg', text: t('You can customize your control center. Use L1 and R1 to move a shortcut, and Confirm to show or hide it.') })),
       ...bottomBar
     );
     this.el.addEventListener('click', (e) => {
@@ -1474,6 +1549,7 @@ export class QuickMenu {
         this.barRow = null;
         this.panelHost = null;
         this.hints = null;
+        this.customMsg = null;
         this.barNav = null;
         this.cardNav = null;
         this.frequentNav = null;
@@ -3103,6 +3179,71 @@ export class QuickMenu {
     return { title: 'Bluetooth', rows, onOpen: () => loadBluetooth() };
   }
 
+  /**
+   * Wi-Fi, in the Bluetooth panel's mould: the connected network first,
+   * then every network the search really found, with signal, security
+   * and saved state. The search runs in onOpen — entering the panel,
+   * never on menu open or preview — and again only when asked.
+   * Network names are the user's own: the wifi| prefix keeps t() from
+   * translating a network that happens to be called "Home".
+   */
+  wifiPanel() {
+    const w = sys.wifi;
+    const r = w.result;
+    const rows = [];
+    const busy = !!w.busy;
+    if (!r) {
+      rows.push({ icon: 'wifi', label: 'Wi-Fi', sub: 'Searching for networks…', value: 'Checking…' });
+    } else {
+      if (w.scanning) rows.push({ type: 'section', label: 'Searching for networks…' });
+      if (r.connected) {
+        rows.push({
+          icon: 'wifi',
+          label: `wifi|${r.connected.ssid}`,
+          sub:
+            w.busy && w.busy.kind === 'disconnect'
+              ? 'Disconnecting…'
+              : t('Connected · {signal} · {security}', {
+                  signal: wifiSignalLabel(r.connected.signal),
+                  security: wifiSecurityLabel(r.connected.security),
+                }),
+          desc: 'Select to disconnect. The network stays saved and Windows may reconnect to it by itself.',
+          disabled: busy || w.scanning,
+          run: () => wifiAskDisconnect(),
+        });
+      }
+      const nets = (r.networks || []).filter((n) => !n.connected);
+      if (nets.length) {
+        rows.push({ type: 'section', label: 'Networks' });
+        for (const net of nets) {
+          rows.push({
+            icon: 'wifi',
+            label: `wifi|${net.ssid}`,
+            sub: wifiNetworkSub(net),
+            desc:
+              (net.security === 'enterprise' || net.security === 'wep') && !net.saved
+                ? 'Needs a Windows profile already set up. Select to see how.'
+                : net.saved
+                  ? 'Saved by Windows. Select to connect.'
+                  : net.security === 'open'
+                    ? 'Open network, no password. Select to connect.'
+                    : 'Select to connect. You will type its password with the controller.',
+            disabled: busy || w.scanning,
+            run: () => wifiChooseNetwork(net),
+          });
+        }
+      }
+      for (const note of wifiNotes()) rows.push({ type: 'section', label: note });
+    }
+    rows.push({
+      icon: 'refresh',
+      label: 'Search Again',
+      disabled: busy || w.scanning,
+      run: () => wifiSearchAgain(),
+    });
+    return { title: 'Wi-Fi', rows, onOpen: () => loadWifi() };
+  }
+
   /** The DualSense battery on the Accessories icon, as in the PS5's control center. */
   updateBattery() {
     const el = this.el && this.el.querySelector('.qm-accessories .qm-batt');
@@ -3487,12 +3628,31 @@ export class QuickMenu {
 
   handle(action) {
     if (this.customizing) {
+      const frequent = this.style !== 'classic' && this.zone === 'frequent';
+      const nav = frequent ? this.frequentNav : this.barNav;
       if (action === 'left' || action === 'right') {
-        if (this.barNav.move(action === 'left' ? -1 : 1)) sfx.move();
+        if (nav && nav.move(action === 'left' ? -1 : 1)) {
+          sfx.move();
+          this.applyFocus();
+        } else {
+          sfx.bump();
+          if (nav) bump(nav.current, action);
+        }
+      } else if ((action === 'up' || action === 'down') && this.style !== 'classic') {
+        // Two zones in a panel style: the frequent row and the bar below.
+        if (action === 'down' && frequent) this.focus('bar', this.barNav.index);
+        else if (action === 'up' && !frequent) this.focus('frequent', this.frequentNav.index);
         else sfx.bump();
-      } else if (action === 'l1' || action === 'r1') this.moveCustom(action === 'l1' ? -1 : 1);
-      else if (action === 'confirm') this.toggleCustom(this.barNav.index);
-      else if (action === 'back' || action === 'options') this.exitCustomize();
+      } else if (action === 'l1' || action === 'r1') {
+        // Only the lower bar moves; the frequent row's order is fixed.
+        if (frequent) {
+          sfx.bump();
+          bump(this.frequentNav.current, action === 'l1' ? 'left' : 'right');
+        } else this.moveCustom(action === 'l1' ? -1 : 1);
+      } else if (action === 'confirm') {
+        const it = frequent ? this.frequentItems()[this.frequentNav.index] : this.barList()[this.barNav.index];
+        this.toggleCustomItem(it, nav && nav.current);
+      } else if (action === 'back' || action === 'options') this.exitCustomize();
       else sfx.bump();
       return true;
     }

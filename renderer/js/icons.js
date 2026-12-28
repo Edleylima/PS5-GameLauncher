@@ -40,6 +40,9 @@ const P = {
     '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M3.6 4.3h16.8c.9 0 1.6.7 1.6 1.6v9.9c0 .9-.7 1.6-1.6 1.6H3.6c-.9 0-1.6-.7-1.6-1.6V5.9c0-.9.7-1.6 1.6-1.6zM10.9 17.4h2.2v2.1h3.2a.8.8 0 0 1 0 1.6H7.7a.8.8 0 0 1 0-1.6h3.2z"/>',
   qmBluetooth:
     '<path d="m6.6 7.5 10.4 9.1-5 4.6V2.8l5 4.6-10.4 9.1" stroke-width="2.4"/>',
+  // Wi-Fi as the PS5 draws it: three thick arcs over a solid dot.
+  qmWifi:
+    '<path d="M1.9 8.6a16 16 0 0 1 20.2 0M5.2 12.4a11 11 0 0 1 13.6 0M8.6 16a6 6 0 0 1 6.8 0" stroke-width="2.7"/><circle cx="12" cy="19.8" r="2" fill="currentColor" stroke="none"/>',
   qmPower:
     '<path d="M17.6 6.6a8 8 0 1 1-11.2 0M12 2.8v8.6" stroke-width="2.2"/>',
   qmMic:
@@ -165,6 +168,7 @@ const P = {
   skipNext: '<path d="M5 5.2v13.6a.8.8 0 0 0 1.25.66l9.4-6.8a.8.8 0 0 0 0-1.32l-9.4-6.8A.8.8 0 0 0 5 5.2z" fill="currentColor" stroke="none"/><rect x="16.6" y="4.5" width="2.6" height="15" rx="1" fill="currentColor" stroke="none"/>',
   skipPrev: '<path d="M19 5.2v13.6a.8.8 0 0 1-1.25.66l-9.4-6.8a.8.8 0 0 1 0-1.32l9.4-6.8A.8.8 0 0 1 19 5.2z" fill="currentColor" stroke="none"/><rect x="4.8" y="4.5" width="2.6" height="15" rx="1" fill="currentColor" stroke="none"/>',
   bluetooth: '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
+  wifi: '<path d="M1.9 8.6a16 16 0 0 1 20.2 0M5.2 12.4a11 11 0 0 1 13.6 0M8.6 16a6 6 0 0 1 6.8 0"/><path d="M12 19.8h.01" stroke-width="2.6"/>',
   chat: '<path d="M4.5 5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.6 3.6V17H4.5A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z"/><path d="M7.5 9.5h9M7.5 12.8h6"/>',
   // Game Base tabs (PS5): two smiling faces, a headset, two speech bubbles; and a "card" with a face.
   friends:

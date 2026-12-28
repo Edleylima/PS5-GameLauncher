@@ -146,6 +146,15 @@ export async function setSetting(key, value) {
   if (tok === settingGen && saved) state.settings = saved;
 }
 
+/** Several settings in one patch (one save, one 'settings' event naming the keys). */
+export async function setSettings(patch) {
+  const tok = ++settingGen;
+  state.settings = { ...state.settings, ...patch };
+  emit('settings', Object.keys(patch));
+  const saved = await api.setSettings(patch);
+  if (tok === settingGen && saved) state.settings = saved;
+}
+
 /** Notification kinds, for Settings › Notifications. */
 export const NOTIFICATION_KINDS = ['discord', 'party', 'controller', 'game', 'capture', 'downloads', 'library', 'system'];
 

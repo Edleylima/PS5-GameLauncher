@@ -90,14 +90,16 @@ export function progressOf(d) {
 
 /**
  * A download's size in the store's own units, so it matches side by
- * side: Epic counts decimal GB (14,6/53,2 GB), Steam counts binary
- * GiB but labels it GB (the same PUBG total Steam calls 47,6 GB is
- * 51,1 GB decimal). `source` is the download's source; 'binary'
- * forces Steam's units (the storage bars, which Epic also shows in
- * GiB: a 500 GB drive reads 465,76 GB there).
+ * side: Steam AND Epic both count binary GiB but label it GB. Proof
+ * (V64, his TV photos 2026-12-28): the same LEGO Star Wars download
+ * read 12,4/37,0 GB on Epic's own screen and 13,5/39,7 GB here —
+ * exactly 2^30/10^9 = 1,0737 larger, because Epic was formatted
+ * decimal. The old "Epic counts decimal" premise was never validated
+ * on the TV. `source` is the download's source; 'binary' forces the
+ * same units (the storage bars: a 500 GB drive reads 465,76 GB).
  */
 export function fmtDownloadBytes(n, source) {
-  const binary = source === 'steam' || source === 'binary';
+  const binary = source === 'steam' || source === 'epic' || source === 'binary';
   const gb = binary ? 1024 ** 3 : 1_000_000_000;
   const mb = binary ? 1024 ** 2 : 1_000_000;
   if (!(n > 0)) return '0 MB';

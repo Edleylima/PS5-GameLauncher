@@ -1204,8 +1204,9 @@ fn fmt_bytes(n: f64) -> String {
     let u = ["B", "KB", "MB", "GB", "TB"];
     let mut i = 0;
     let mut v = n;
-    while v >= 1000.0 && i < u.len() - 1 {
-        v /= 1000.0;
+    // Store units: binary GiB labelled GB (V64), so divide by 1024.
+    while v >= 1024.0 && i < u.len() - 1 {
+        v /= 1024.0;
         i += 1;
     }
     if v >= 100.0 || i == 0 {

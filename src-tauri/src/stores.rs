@@ -84,6 +84,41 @@ impl Store {
 
 const ALL_STORES: [Store; 4] = [Store::Steam, Store::Epic, Store::Ubisoft, Store::Ea];
 
+/// Process-name families of the store clients (lowercase stems, no `.exe`):
+/// a store's window can belong to a helper process while the monitor (or
+/// the quick menu's previous-foreground record) holds the main client's
+/// pid — Epic's window is often EpicWebHelper's, Steam's is
+/// steamwebhelper's. Focus code treats any two names in one row as the
+/// same app. Wider than `Store::processes` on purpose (steamwebhelper
+/// alone does not prove Steam is open for "close stores", but its window
+/// is still Steam's window for focus purposes).
+const STORE_FAMILIES: &[&[&str]] = &[
+    &["steam", "steamwebhelper"],
+    &["epicgameslauncher", "epicwebhelper"],
+    &["ubisoftconnect", "upc", "uplaywebcore"],
+    &["eadesktop", "ealauncher"],
+];
+
+/// Normalize a process name or exe file name to a lowercase stem.
+pub(crate) fn proc_stem(name: &str) -> String {
+    let base = name.rsplit(['\\', '/']).next().unwrap_or(name).trim();
+    base.strip_suffix(".exe").or_else(|| base.strip_suffix(".EXE")).unwrap_or(base).to_ascii_lowercase()
+}
+
+/// The known store family `name` belongs to (its process stems), if any.
+pub(crate) fn store_family(name: &str) -> Option<&'static [&'static str]> {
+    let stem = proc_stem(name);
+    STORE_FAMILIES.iter().copied().find(|fam| fam.contains(&stem.as_str()))
+}
+
+/// Two process names are the same store client (main process or helper).
+pub(crate) fn same_store_family(a: &str, b: &str) -> bool {
+    match (store_family(a), store_family(b)) {
+        (Some(fa), Some(fb)) => std::ptr::eq(fa, fb),
+        _ => false,
+    }
+}
+
 fn stores_to_close(keep: &HashSet<Store>) -> Vec<Store> {
     ALL_STORES.into_iter().filter(|store| !keep.contains(store)).collect()
 }
@@ -260,6 +295,17 @@ mod tests {
         for store in ALL_STORES {
             assert!(!store_was_open(store, ""));
         }
+    }
+
+    #[test]
+    fn store_families_match_helpers_not_other_stores() {
+        assert!(same_store_family("EpicGamesLauncher.exe", "epicwebhelper"));
+        assert!(same_store_family("steam", "SteamWebHelper.exe"));
+        assert!(same_store_family(r"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", "EpicWebHelper"));
+        assert!(!same_store_family("EpicGamesLauncher", "steamwebhelper"));
+        assert!(!same_store_family("explorer", "EpicWebHelper"));
+        assert!(!same_store_family("", ""));
+        assert_eq!(store_family("upc.exe"), Some(&["ubisoftconnect", "upc", "uplaywebcore"][..]));
     }
 
     #[test]

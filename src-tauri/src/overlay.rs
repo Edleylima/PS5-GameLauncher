@@ -16,12 +16,137 @@ use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 
 const LABEL: &str = "overlay";
 
+/// Who a window belongs to: pid, process name (stem) and exe path when it
+/// could be read. Kept for the window that was in front when the menu
+/// opened, so the guard loop can tell "the same app, another of its
+/// processes" (Epic's window is often EpicWebHelper's while the recorded
+/// foreground was EpicGamesLauncher's, and either pid can die and be
+/// replaced while the menu opens) from "somewhere else entirely" (the
+/// Xbox switcher / Game Bar, which must never be fought).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct ProcIdentity {
+    pub pid: u32,
+    pub name: String,
+    pub path: String,
+}
+
+impl ProcIdentity {
+    pub(crate) fn new(pid: u32, name: &str, path: &str) -> Self {
+        let name = if name.is_empty() { crate::stores::proc_stem(path) } else { crate::stores::proc_stem(name) };
+        Self { pid, name, path: path.to_string() }
+    }
+
+    fn exe_dir(&self) -> Option<String> {
+        let p = self.path.trim().replace('/', "\\").to_ascii_lowercase();
+        let (dir, _) = p.rsplit_once('\\')?;
+        // Two unrelated programs sharing a system folder are not one app.
+        if dir.is_empty() || dir.ends_with("\\windows") || dir.ends_with("\\windows\\system32") || dir.ends_with("\\windows\\syswow64") {
+            return None;
+        }
+        Some(dir.to_string())
+    }
+}
+
+/// Windows shell surfaces (Xbox switcher / Game Bar / Start / desktop):
+/// the guard never fights these for focus, family or not.
+pub(crate) fn is_shell_name(name: &str) -> bool {
+    matches!(
+        crate::stores::proc_stem(name).as_str(),
+        "explorer" | "gamebar" | "gamebarftserver" | "xboxgamebar" | "shellexperiencehost" | "startmenuexperiencehost" | "searchhost" | "searchui" | "textinputhost" | "applicationframehost" | "lockapp"
+    )
+}
+
+/// Is `pid` in the ancestor chain of `of` (bounded, cycle-safe), per a
+/// process snapshot of (pid, parent pid, name)?
+fn is_ancestor(pid: u32, of: u32, procs: &[(u32, u32, String)]) -> bool {
+    let mut child = of;
+    for _ in 0..16 {
+        let Some(parent) = procs.iter().find(|p| p.0 == child).map(|p| p.1) else { return false };
+        if parent == 0 || parent == child {
+            return false;
+        }
+        if parent == pid {
+            return true;
+        }
+        child = parent;
+    }
+    false
+}
+
+/// The same app, possibly through another of its processes: same pid, a
+/// known store family (EpicGamesLauncher ↔ EpicWebHelper, steam ↔
+/// steamwebhelper, …), the same exe folder, or parent/child in the
+/// process tree. Pure: the snapshot is passed in.
+pub(crate) fn same_app_family(a: &ProcIdentity, b: &ProcIdentity, procs: &[(u32, u32, String)]) -> bool {
+    if a.pid == 0 || b.pid == 0 {
+        return false;
+    }
+    if a.pid == b.pid {
+        return true;
+    }
+    if crate::stores::same_store_family(&a.name, &b.name) {
+        return true;
+    }
+    if let (Some(da), Some(db)) = (a.exe_dir(), b.exe_dir()) {
+        if da == db {
+            return true;
+        }
+    }
+    is_ancestor(a.pid, b.pid, procs) || is_ancestor(b.pid, a.pid, procs)
+}
+
+/// Other pids that may own this app's window: its known store-family
+/// processes (bounded). Descendants are deliberately not included: a
+/// game Epic launched is Epic's descendant, and focusing it is not
+/// focusing Epic. Same-folder windows are dirWindows' job (games.rs).
+pub(crate) fn family_pids(target: &ProcIdentity, procs: &[(u32, u32, String)]) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    for (pid, _, name) in procs {
+        if *pid == 0 || *pid == target.pid || out.contains(pid) {
+            continue;
+        }
+        if crate::stores::same_store_family(&target.name, name) {
+            out.push(*pid);
+        }
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    out
+}
+
+/// The stuck decision, pure: a menu the host thinks is up but that never
+/// answered, one still "leaving" long after its wave should have ended,
+/// or one whose window is not actually on screen. Ages in ms.
+fn stuck_decision(visible: bool, opened: bool, shown_age_ms: i64, leaving: bool, leaving_age_ms: i64, window_visible: bool) -> bool {
+    visible
+        && ((!opened && shown_age_ms > 4000)
+            || (leaving && leaving_age_ms > 2000)
+            || (!window_visible && shown_age_ms > 1500))
+}
+
+/// The guard's "somewhere else" grace, pure: never close for a foreign
+/// foreground before the page answered overlay:open and ~2 s passed
+/// since (multi-process apps swap foreground pids while opening; the
+/// page watchdog remains the fail-safe when it never answers).
+fn elsewhere_grace(opened: bool, opened_age_ms: i64) -> bool {
+    !opened || opened_age_ms < 2000
+}
+
 #[derive(Default)]
 pub struct OverlayState {
     visible: AtomicBool,
     /// 'menu' (quick menu) or 'capture' (capture menu, never pauses the game)
     mode: Mutex<String>,
     prev_foreground: Mutex<Option<i64>>,
+    /// Who that previous foreground window belonged to (pid/name/path):
+    /// survives its pid dying or the app swapping foreground processes.
+    prev_identity: Mutex<Option<ProcIdentity>>,
+    /// When the page first answered overlay:open for this menu (the
+    /// guard's elsewhere grace runs from here; ack_at keeps moving).
+    opened_at: AtomicI64,
+    /// When leave() started: a leaving menu still up long after is stuck.
+    leaving_at: AtomicI64,
     hide_gen: AtomicU64,
     focus_gen: AtomicU64,
     toast_gen: AtomicU64,
@@ -226,15 +351,36 @@ fn awake(app: &AppHandle, on: bool) {
     }
 }
 
-/// The monitor of the current foreground window (the game), else the primary.
-async fn target_rect(app: &AppHandle) -> ((i32, i32, i32, i32), Option<i64>) {
+/// The monitor of the current foreground window (the game), else the
+/// primary, with that window and who it belongs to (fgGet's pid/name).
+async fn target_rect(app: &AppHandle) -> ((i32, i32, i32, i32), Option<i64>, Option<ProcIdentity>) {
     let fg = launcher(app).system.foreground().await;
     let n = |v: &Value, k: &str| crate::util::num(&v[k]) as i32;
+    let ident = |f: &Value| {
+        let pid = crate::util::num(&f["pid"]) as u32;
+        (pid != 0).then(|| ProcIdentity::new(pid, f["name"].as_str().unwrap_or(""), ""))
+    };
     match fg {
-        Some(f) if n(&f, "w") > 0 => (winapi::monitor_rect(n(&f, "x"), n(&f, "y"), n(&f, "w"), n(&f, "h")), f["hwnd"].as_i64().filter(|h| *h != 0)),
-        Some(f) => (winapi::monitor_rect(0, 0, 1, 1), f["hwnd"].as_i64().filter(|h| *h != 0)),
-        None => (winapi::monitor_rect(0, 0, 1, 1), None),
+        Some(f) if n(&f, "w") > 0 => (winapi::monitor_rect(n(&f, "x"), n(&f, "y"), n(&f, "w"), n(&f, "h")), f["hwnd"].as_i64().filter(|h| *h != 0), ident(&f)),
+        Some(f) => (winapi::monitor_rect(0, 0, 1, 1), f["hwnd"].as_i64().filter(|h| *h != 0), ident(&f)),
+        None => (winapi::monitor_rect(0, 0, 1, 1), None, None),
     }
+}
+
+/// Read a process's exe path through the helper (bounded; "" when it
+/// can't be read — the name/family checks still apply without it).
+pub(crate) async fn proc_path(app: &AppHandle, pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    let sys = launcher(app).system.clone();
+    let req = sys.request("procPath", serde_json::json!({ "pid": pid }), 4000);
+    tokio::time::timeout(Duration::from_millis(350), req)
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// A notification over the game: the window is shown without focus and lets
@@ -252,7 +398,7 @@ pub async fn popup(app: &AppHandle, n: Value) {
         return;
     }
     if !o.toast_shown.load(Ordering::SeqCst) {
-        let (rect, _) = target_rect(app).await;
+        let (rect, _, _) = target_rect(app).await;
         if visible(app) {
             return; // the menu took over while the helper was answering
         }
@@ -292,6 +438,51 @@ fn hold_for_toasts(app: &AppHandle) {
     });
 }
 
+/// Is the foreground window the same app the menu opened over, through
+/// any of its processes? Returns its identity when it is (so the caller
+/// can remember that window). Shell surfaces never count. The cheap
+/// checks (same pid, known store family by name) run first; the exe
+/// path and a process snapshot are only read when they don't decide.
+async fn fg_is_prev_family(app: &AppHandle, fg_hwnd: i64, fg_name: &str) -> Option<ProcIdentity> {
+    let prev = state(app).prev_identity.lock().unwrap().clone()?;
+    let pid = winapi::window_pid(fg_hwnd as isize);
+    if pid == 0 || pid == std::process::id() {
+        return None;
+    }
+    let mut fg = ProcIdentity::new(pid, fg_name, "");
+    if is_shell_name(&fg.name) {
+        return None;
+    }
+    if same_app_family(&prev, &fg, &[]) {
+        return Some(fg);
+    }
+    fg.path = proc_path(app, pid).await;
+    if fg.name.is_empty() {
+        fg.name = crate::stores::proc_stem(&fg.path);
+        if is_shell_name(&fg.name) {
+            return None;
+        }
+    }
+    if same_app_family(&prev, &fg, &[]) {
+        return Some(fg);
+    }
+    if crate::stores::store_family(&prev.name).is_some() {
+        // A store's descendant in front is a game it launched, not the
+        // store: name/folder (checked above) decide, never ancestry.
+        return None;
+    }
+    let procs = tauri::async_runtime::spawn_blocking(winapi::processes).await.unwrap_or_default();
+    if fg.name.is_empty() {
+        if let Some((_, _, name)) = procs.iter().find(|p| p.0 == pid) {
+            fg.name = crate::stores::proc_stem(name);
+            if is_shell_name(&fg.name) {
+                return None;
+            }
+        }
+    }
+    same_app_family(&prev, &fg, &procs).then_some(fg)
+}
+
 /// Show the quick menu (or the capture menu) over the game, on the game's monitor.
 pub async fn show(app: &AppHandle, info: Value) {
     let Some(win) = window(app).await else { return };
@@ -312,12 +503,14 @@ pub async fn show(app: &AppHandle, info: Value) {
     o.toast_shown.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(false);
     o.leaving.store(false, Ordering::SeqCst);
+    o.leaving_at.store(0, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     o.opened.store(false, Ordering::SeqCst);
+    o.opened_at.store(0, Ordering::SeqCst);
     o.ack_at.store(0, Ordering::SeqCst);
     o.over_launcher.store(false, Ordering::SeqCst);
     o.shown_at.store(now_ms(), Ordering::SeqCst);
-    let (mut rect, mut prev) = target_rect(app).await;
+    let (mut rect, mut prev, mut prev_ident) = target_rect(app).await;
     if !current() {
         return;
     }
@@ -331,9 +524,42 @@ pub async fn show(app: &AppHandle, info: Value) {
     if let Some((g, _)) = returning {
         if prev.is_none_or(|h| h == g || h as isize == hwnd || h as isize == games::main_hwnd(app)) {
             prev = Some(g);
+            let pid = winapi::window_pid(g as isize);
+            if prev_ident.as_ref().is_none_or(|i| i.pid != pid) {
+                prev_ident = (pid != 0).then(|| ProcIdentity::new(pid, "", ""));
+            }
         }
     }
     *o.prev_foreground.lock().unwrap() = prev;
+    // Who was in front, for the guard loop's family check. Our own
+    // windows are not an app to hand focus back to.
+    let prev_ident = prev_ident.filter(|i| prev.is_some_and(|h| h as isize != hwnd && h as isize != games::main_hwnd(app)) && i.pid != std::process::id());
+    *o.prev_identity.lock().unwrap() = prev_ident.clone();
+    if crate::debug::on() {
+        crate::debug::note("overlay", serde_json::json!({ "show": true, "prevHwnd": prev, "prevPid": prev_ident.as_ref().map(|i| i.pid), "prevName": prev_ident.as_ref().map(|i| i.name.clone()), "launcherInFront": games::launcher_in_front(app) }));
+    }
+    // Its exe path (same-folder family check), fetched beside the
+    // opening so the menu never waits on it; the name alone already
+    // covers the known store families if this lands late or never.
+    if let Some(ident) = prev_ident.filter(|i| i.path.is_empty()) {
+        let app2 = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let path = proc_path(&app2, ident.pid).await;
+            if path.is_empty() {
+                return;
+            }
+            let o = state(&app2);
+            if o.focus_gen.load(Ordering::SeqCst) != token {
+                return;
+            }
+            if let Some(cur) = o.prev_identity.lock().unwrap().as_mut().filter(|c| c.pid == ident.pid) {
+                cur.path = path;
+                if cur.name.is_empty() {
+                    cur.name = crate::stores::proc_stem(&cur.path.clone());
+                }
+            }
+        });
+    }
     // A game in exclusive fullscreen: no window shows over it, and it
     // minimizes once the menu has the focus (the desktop showed through the
     // menu). Its picture is taken first and goes under the menu, so the game
@@ -447,7 +673,7 @@ pub async fn show(app: &AppHandle, info: Value) {
                     }
                     send_to(&app, LABEL, "overlay:open", info.clone());
                 } else {
-                    hide_now(&app, !games::launcher_in_front(&app)).await;
+                    hide_now_reason(&app, !games::launcher_in_front(&app), "page-never-opened").await;
                 }
             }
         });
@@ -499,10 +725,26 @@ pub async fn show(app: &AppHandle, info: Value) {
     if !current() {
         return;
     }
+    if crate::debug::on() {
+        let fg = winapi::foreground_hwnd();
+        crate::debug::note("overlay", serde_json::json!({ "focusResult": focused || fg == hwnd, "fgHwnd": fg, "fgPid": winapi::window_pid(fg), "opened": o.opened.load(Ordering::SeqCst) }));
+    }
     if !focused && winapi::foreground_hwnd() != hwnd {
-        crate::debug::note("overlay", serde_json::json!({ "focusFailed": true }));
-        hide_now(app, !state(app).over_launcher.load(Ordering::SeqCst)).await;
-        return;
+        // The app under the menu kept taking the foreground back (a
+        // multi-process store swapping windows): if the page answered,
+        // the menu is up and navigable by pad, and the guard loop below
+        // keeps reclaiming focus from that same app — closing here was
+        // the menu "not opening" inside Epic at all. A foreign
+        // foreground (switcher/Game Bar) still closes it.
+        let fg = winapi::foreground_hwnd() as i64;
+        let family = if o.opened.load(Ordering::SeqCst) { fg_is_prev_family(app, fg, "").await } else { None };
+        if !current() {
+            return;
+        }
+        if family.is_none() {
+            hide_now_reason(app, !state(app).over_launcher.load(Ordering::SeqCst), "focus-failed").await;
+            return;
+        }
     }
     crate::webview2::focus_page(&win);
     let app = app.clone();
@@ -511,6 +753,9 @@ pub async fn show(app: &AppHandle, info: Value) {
         let mut elsewhere = 0;
         let mut beat = 0u64;
         let mut healed_at = 0i64;
+        // (prev pid, fg pid, same family): a foreign foreground that
+        // stays (Game Bar) must not re-read paths/snapshots every beat.
+        let mut family_cache: Option<(u32, u32, bool)> = None;
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
             beat += 1;
@@ -538,7 +783,7 @@ pub async fn show(app: &AppHandle, info: Value) {
             if state(&app).opened.load(Ordering::SeqCst) && ack > 0 && now_ms() - ack > 3600 {
                 if now_ms() - ack > 9000 {
                     crate::debug::note("overlay", serde_json::json!({ "pageDead": true }));
-                    hide_now(&app, !games::launcher_in_front(&app)).await;
+                    hide_now_reason(&app, !games::launcher_in_front(&app), "page-dead").await;
                     return;
                 }
                 if now_ms() - healed_at > 3600 {
@@ -552,8 +797,9 @@ pub async fn show(app: &AppHandle, info: Value) {
                     send_to(&app, LABEL, "overlay:open", info_loop.clone());
                 }
             }
-            let fg = l.system.foreground().await.and_then(|f| f["hwnd"].as_i64());
-            let Some(fg) = fg else { continue };
+            let fg_info = l.system.foreground().await;
+            let Some(fg) = fg_info.as_ref().and_then(|f| f["hwnd"].as_i64()) else { continue };
+            let fg_name = fg_info.as_ref().and_then(|f| f["name"].as_str()).unwrap_or("");
             if fg == hwnd as i64 {
                 elsewhere = 0;
                 continue;
@@ -562,23 +808,43 @@ pub async fn show(app: &AppHandle, info: Value) {
                 // The user switched to the launcher (Xbox switcher): the
                 // menu goes quietly and focus stays in the launcher.
                 state(&app).over_launcher.store(true, Ordering::SeqCst);
-                hide_now(&app, false).await;
+                hide_now_reason(&app, false, "switched-to-launcher").await;
                 return;
             }
             let prev = *state(&app).prev_foreground.lock().unwrap();
-            // The same app/game in front again — its own window, or a
-            // sibling window of the same process (stores and Electron
-            // launchers swap windows and steal the foreground back):
-            // claim it again for the menu, and remember that window so
-            // closing hands focus back to the right place. Any other
-            // window is never fought, not even right after opening: a
-            // held PS belongs to the Xbox switcher, and stealing the
-            // foreground back from it would break that.
-            let same_app = prev.is_some_and(|p| p != 0 && winapi::window_pid(fg as isize) != 0 && winapi::window_pid(fg as isize) == winapi::window_pid(p as isize));
-            if Some(fg) == prev || same_app {
+            // The same app/game in front again — its own window, a
+            // sibling window of the same process, or another process of
+            // the same app (EpicGamesLauncher ↔ EpicWebHelper, steam ↔
+            // steamwebhelper, a child owning the window; the recorded
+            // pid may even be dead): claim focus again for the menu,
+            // and remember that window/identity so closing hands focus
+            // back to the right place. Any other window is never
+            // fought: a held PS belongs to the Xbox switcher, and
+            // stealing the foreground back from it would break that.
+            let fg_pid = winapi::window_pid(fg as isize);
+            let prev_pid = state(&app).prev_identity.lock().unwrap().as_ref().map(|i| i.pid).unwrap_or(0);
+            let family = if Some(fg) == prev {
+                Some(ProcIdentity::new(fg_pid, fg_name, ""))
+            } else if family_cache.is_some_and(|(p, f, same)| p == prev_pid && f == fg_pid && !same) {
+                None
+            } else {
+                let found = fg_is_prev_family(&app, fg, fg_name).await;
+                family_cache = Some((prev_pid, fg_pid, found.is_some()));
+                found
+            };
+            if state(&app).focus_gen.load(Ordering::SeqCst) != token {
+                return;
+            }
+            if let Some(ident) = family {
                 elsewhere = 0;
-                if same_app && Some(fg) != prev {
+                if Some(fg) != prev {
                     *state(&app).prev_foreground.lock().unwrap() = Some(fg);
+                    // Keep the richer record: a path already read for
+                    // this app beats the bare name fgGet gave.
+                    let mut slot = state(&app).prev_identity.lock().unwrap();
+                    let keep_path = slot.as_ref().filter(|i| i.pid == ident.pid).map(|i| i.path.clone()).unwrap_or_default();
+                    *slot = Some(ProcIdentity { path: if ident.path.is_empty() { keep_path } else { ident.path }, ..ident });
+                    family_cache = None;
                 }
                 l.system.focus_window(hwnd).await;
                 if state(&app).focus_gen.load(Ordering::SeqCst) != token {
@@ -589,13 +855,26 @@ pub async fn show(app: &AppHandle, info: Value) {
                     crate::webview2::focus_page(&w);
                 }
             } else {
-                // Somewhere else entirely, well after opening (Game Bar,
-                // the Xbox switcher): don't fight it for focus. If it
-                // stays there, the menu closes without throwing anyone
-                // back, and the controller is the switcher's again.
+                // Somewhere else entirely (Game Bar, the Xbox switcher):
+                // don't fight it for focus. But not in the first
+                // moments: until the page answered overlay:open and
+                // ~2 s passed, a foreign foreground is just as likely
+                // the app under the menu still swapping its processes
+                // around — closing then was the menu never appearing.
+                // The page watchdog is the fail-safe if it never answers.
+                let o = state(&app);
+                let opened_age = now_ms() - o.opened_at.load(Ordering::SeqCst);
+                if elsewhere_grace(o.opened.load(Ordering::SeqCst), opened_age) {
+                    elsewhere = 0;
+                    continue;
+                }
                 elsewhere += 1;
                 if elsewhere >= 2 {
-                    hide_now(&app, false).await;
+                    if crate::debug::on() {
+                        let prev_ident = state(&app).prev_identity.lock().unwrap().clone();
+                        crate::debug::note("overlay", serde_json::json!({ "guardClose": true, "fgHwnd": fg, "fgPid": fg_pid, "fgName": fg_name, "prevHwnd": prev, "prevPid": prev_ident.as_ref().map(|i| i.pid), "prevName": prev_ident.as_ref().map(|i| i.name.clone()) }));
+                    }
+                    hide_now_reason(&app, false, "elsewhere").await;
                     return;
                 }
             }
@@ -639,13 +918,14 @@ pub fn game_window(app: &AppHandle) -> Option<i64> {
 pub fn leave(app: &AppHandle, ms: u64) {
     let o = state(app);
     o.leaving.store(true, Ordering::SeqCst);
+    o.leaving_at.store(now_ms(), Ordering::SeqCst);
     release_focus(app);
     let gen = o.hide_gen.load(Ordering::SeqCst);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
         if state(&app).hide_gen.load(Ordering::SeqCst) == gen {
-            hide_now(&app, false).await;
+            hide_now_reason(&app, false, "leave-timeout").await;
         }
     });
 }
@@ -662,14 +942,14 @@ pub async fn left(app: &AppHandle) {
     if state(app).covered.load(Ordering::SeqCst) {
         send_to(app, LABEL, "overlay:reveal", Value::Null);
     } else {
-        hide_now(app, false).await;
+        hide_now_reason(app, false, "left").await;
     }
 }
 
 /// The page's wave is over.
 pub async fn done(app: &AppHandle) {
     if leaving(app) {
-        hide_now(app, false).await;
+        hide_now_reason(app, false, "left-done").await;
     }
 }
 
@@ -696,8 +976,16 @@ pub fn set_covered(app: &AppHandle) {
 
 /// The page answered overlay:open: it is awake and the menu navigable.
 pub fn set_opened(app: &AppHandle) {
-    state(app).opened.store(true, Ordering::SeqCst);
-    state(app).ack_at.store(now_ms(), Ordering::SeqCst);
+    let o = state(app);
+    // First answer only: ping replies also land here, and the guard's
+    // elsewhere grace runs from the menu actually opening.
+    if !o.opened.swap(true, Ordering::SeqCst) {
+        o.opened_at.store(now_ms(), Ordering::SeqCst);
+        if crate::debug::on() {
+            crate::debug::note("overlay", serde_json::json!({ "opened": true, "shownAgeMs": now_ms() - o.shown_at.load(Ordering::SeqCst) }));
+        }
+    }
+    o.ack_at.store(now_ms(), Ordering::SeqCst);
 }
 
 /// The page has the exclusive-fullscreen game's picture up (overlay:backdrop).
@@ -759,17 +1047,30 @@ pub fn release_focus(app: &AppHandle) {
 /// game, even from the launcher).
 pub fn stuck(app: &AppHandle) -> bool {
     let o = state(app);
-    visible(app) && !o.opened.load(Ordering::SeqCst) && now_ms() - o.shown_at.load(Ordering::SeqCst) > 4000
+    let now = now_ms();
+    stuck_decision(
+        visible(app),
+        o.opened.load(Ordering::SeqCst),
+        now - o.shown_at.load(Ordering::SeqCst),
+        o.leaving.load(Ordering::SeqCst),
+        now - o.leaving_at.load(Ordering::SeqCst),
+        winapi::is_visible(hwnd(app)),
+    )
 }
 
 /// Ask the overlay page to play its closing animation (it calls hide_now after).
 pub fn request_close(app: &AppHandle) {
-    if !visible(app) || leaving(app) {
+    if !visible(app) {
         return;
     }
     if stuck(app) {
+        // Force it down (leaving too long, window not on screen, page
+        // never answered) so the next PS opens a fresh menu.
         let app = app.clone();
-        tauri::async_runtime::spawn(async move { hide_now(&app, !games::launcher_in_front(&app)).await });
+        tauri::async_runtime::spawn(async move { hide_now_reason(&app, !games::launcher_in_front(&app), "stuck").await });
+        return;
+    }
+    if leaving(app) {
         return;
     }
     send_to(app, LABEL, "overlay:close", Value::Null);
@@ -778,12 +1079,18 @@ pub fn request_close(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(900)).await;
         if state(&app).hide_gen.load(Ordering::SeqCst) == gen {
-            hide_now(&app, true).await;
+            hide_now_reason(&app, true, "close-timeout").await;
         }
     });
 }
 
 pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
+    hide_now_reason(app, restore_focus, "unspecified").await
+}
+
+/// hide_now with the reason recorded (debug mode only): which gate
+/// closed the menu is the first thing a "menu didn't open" report needs.
+pub async fn hide_now_reason(app: &AppHandle, restore_focus: bool, reason: &str) {
     // Already back in the launcher: closing a menu must never yank focus
     // back into the game from under the user. While the menu is up the
     // overlay itself holds focus, so launcher_in_front() alone misses the
@@ -799,8 +1106,14 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     if !o.visible.swap(false, Ordering::SeqCst) {
         return;
     }
+    if crate::debug::on() {
+        let fg = winapi::foreground_hwnd();
+        let prev_ident = o.prev_identity.lock().unwrap().clone();
+        crate::debug::note("overlay", serde_json::json!({ "hideNow": reason, "restoreFocus": restore_focus, "overLauncher": over_launcher, "fgHwnd": fg, "fgPid": winapi::window_pid(fg), "prevPid": prev_ident.as_ref().map(|i| i.pid), "prevName": prev_ident.as_ref().map(|i| i.name.clone()), "opened": o.opened.load(Ordering::SeqCst) }));
+    }
     let gen = o.hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
     o.leaving.store(false, Ordering::SeqCst);
+    o.leaving_at.store(0, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     o.opened.store(false, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(LABEL) else { return };
@@ -816,6 +1129,7 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     let prev = *o.prev_foreground.lock().unwrap();
     if let Some((g, rect)) = fullscreen.filter(|(g, _)| exclusive && restore_focus && prev == Some(*g) && winapi::is_window(*g as isize)) {
         o.prev_foreground.lock().unwrap().take();
+        o.prev_identity.lock().unwrap().take();
         o.returned_at.store(now_ms(), Ordering::SeqCst);
         // Resume a paused game before it gets focus back.
         on_visibility(app, false).await;
@@ -864,10 +1178,29 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     }
     // Resume a paused game before it gets focus back.
     let prev = o.prev_foreground.lock().unwrap().take().filter(|h| *h as isize != games::hwnd_of(&win));
+    let prev_ident = o.prev_identity.lock().unwrap().take();
     on_visibility(app, false).await;
     if restore_focus && o.hide_gen.load(Ordering::SeqCst) == gen {
-        if let Some(h) = prev {
-            l.system.focus_window(h as isize).await;
+        let mut restored = false;
+        if let Some(h) = prev.filter(|h| winapi::is_window(*h as isize)) {
+            restored = l.system.focus_window(h as isize).await && winapi::foreground_hwnd() == h as isize;
+        }
+        if !restored {
+            // That window is gone (or refused): the same app through
+            // another of its processes (EpicWebHelper for a dead
+            // EpicGamesLauncher window, and the like) still gets the
+            // focus back instead of the desktop.
+            if let Some(ident) = prev_ident {
+                let procs = tauri::async_runtime::spawn_blocking(winapi::processes).await.unwrap_or_default();
+                for pid in family_pids(&ident, &procs) {
+                    if o.hide_gen.load(Ordering::SeqCst) != gen {
+                        break;
+                    }
+                    if l.system.request("focusProc", serde_json::json!({ "pid": pid }), 4000).await.is_ok_and(|v| crate::util::truthy(&v)) {
+                        break;
+                    }
+                }
+            }
         }
         // Back on the game: freeze the launcher completely again, now.
         games::refreeze_after_menu(app);
@@ -882,6 +1215,87 @@ pub async fn toggle(app: &AppHandle, info: Value) {
         request_close(app);
     } else {
         show(app, info).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ident(pid: u32, name: &str, path: &str) -> ProcIdentity {
+        ProcIdentity::new(pid, name, path)
+    }
+
+    #[test]
+    fn same_app_family_covers_store_helpers_and_dead_prev() {
+        // The Epic case: recorded foreground EpicGamesLauncher (pid 10,
+        // since dead), foreground now EpicWebHelper (pid 11).
+        let prev = ident(10, "EpicGamesLauncher", "");
+        assert!(same_app_family(&prev, &ident(11, "EpicWebHelper", ""), &[]));
+        assert!(same_app_family(&ident(20, "steam", ""), &ident(21, "steamwebhelper", ""), &[]));
+        assert!(same_app_family(&ident(10, "game", ""), &ident(10, "other", ""), &[]));
+        // Another store / the shell is not the same app.
+        assert!(!same_app_family(&prev, &ident(30, "steamwebhelper", ""), &[]));
+        assert!(!same_app_family(&prev, &ident(40, "explorer", ""), &[]));
+        assert!(is_shell_name("GameBar.exe"));
+        assert!(!is_shell_name("EpicWebHelper"));
+        // No pid, no family (a dead foreground window reads pid 0).
+        assert!(!same_app_family(&prev, &ident(0, "EpicWebHelper", ""), &[]));
+        assert!(!same_app_family(&ident(0, "", ""), &ident(11, "EpicWebHelper", ""), &[]));
+    }
+
+    #[test]
+    fn same_app_family_by_folder_and_parent_chain() {
+        let a = ident(10, "launcher", r"C:\Games\Foo\launcher.exe");
+        let b = ident(11, "foo-game", r"c:\games\foo\foo-game.exe");
+        assert!(same_app_family(&a, &b, &[]));
+        // Same system folder does not make two programs one app.
+        let c = ident(12, "notepad", r"C:\Windows\System32\notepad.exe");
+        let d = ident(13, "calc", r"C:\Windows\System32\calc.exe");
+        assert!(!same_app_family(&c, &d, &[]));
+        // Parent/child through an intermediate, either direction.
+        let procs = vec![(10, 1, "launcher.exe".into()), (11, 10, "helper.exe".into()), (12, 11, "game.exe".into())];
+        assert!(same_app_family(&ident(10, "launcher", ""), &ident(12, "game", ""), &procs));
+        assert!(same_app_family(&ident(12, "game", ""), &ident(10, "launcher", ""), &procs));
+        assert!(!same_app_family(&ident(10, "launcher", ""), &ident(99, "game", ""), &procs));
+        // A cyclic snapshot terminates.
+        let cycle = vec![(10, 11, "a.exe".into()), (11, 10, "b.exe".into())];
+        assert!(!same_app_family(&ident(10, "a", ""), &ident(55, "b", ""), &cycle));
+    }
+
+    #[test]
+    fn family_pids_finds_helpers_not_descendants() {
+        let procs = vec![
+            (10, 1, "EpicGamesLauncher.exe".into()),
+            (11, 10, "EpicWebHelper.exe".into()),
+            (12, 10, "child.exe".into()),
+            (13, 1, "steamwebhelper.exe".into()),
+        ];
+        let pids = family_pids(&ident(10, "EpicGamesLauncher", ""), &procs);
+        // Helper yes; a descendant (a game Epic launched) and another
+        // store's helper no.
+        assert!(pids.contains(&11) && !pids.contains(&12) && !pids.contains(&13) && !pids.contains(&10));
+    }
+
+    #[test]
+    fn stuck_and_grace_decisions() {
+        // Never answered.
+        assert!(stuck_decision(true, false, 4001, false, 0, true));
+        assert!(!stuck_decision(true, false, 3999, false, 0, true));
+        // Leaving too long, even though it opened.
+        assert!(stuck_decision(true, true, 9000, true, 2001, true));
+        assert!(!stuck_decision(true, true, 9000, true, 1500, true));
+        // Host says visible, window is not on screen (not while opening).
+        assert!(stuck_decision(true, true, 1600, false, 0, false));
+        assert!(!stuck_decision(true, true, 900, false, 0, false));
+        // Hidden menu is never stuck.
+        assert!(!stuck_decision(false, false, 99999, true, 99999, false));
+        // Healthy open menu.
+        assert!(!stuck_decision(true, true, 60000, false, 0, true));
+        // Elsewhere grace: before the ack, and ~2 s after it.
+        assert!(elsewhere_grace(false, 99999));
+        assert!(elsewhere_grace(true, 1999));
+        assert!(!elsewhere_grace(true, 2000));
     }
 }
 
