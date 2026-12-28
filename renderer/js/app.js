@@ -17,7 +17,7 @@ import { LibraryView } from './views/library.js';
 import { SettingsView } from './views/settings.js';
 import { HubView } from './views/hub.js';
 import { DownloadsView } from './views/downloads.js';
-import { notesFor } from './patchnotes.js';
+import { notesSince } from './patchnotes.js';
 import { QuickMenu } from './views/quickmenu.js';
 import { openSearch } from './views/search.js';
 import { GalleryView } from './views/gallery.js';
@@ -559,7 +559,9 @@ async function main() {
   // boot, for someone who updated: once per version, marked seen when they go
   // on from it. A new install has nothing to catch up on.
   const version = state.info.version;
-  const notes = notesFor(version);
+  // Every skipped version's notes together (V60 straight to V62 shows V61
+  // and V62), marked seen only after this screen is shown and left.
+  const notes = notesSince(state.settings.notesSeen, version);
   const whatsNew = notes && !needSetup && !reopen && state.settings.notesSeen !== version ? { notes, version, seen: () => setSetting('notesSeen', version) } : null;
   if (notes && needSetup && !reopen && state.settings.notesSeen !== version) setSetting('notesSeen', version);
   // The boot screens' track loads while they come in.

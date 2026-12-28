@@ -181,6 +181,8 @@ contextBridge.exposeInMainWorld('api', {
   debugOpenFolder: invoke('debug:openFolder'),
   power: invoke('power:action'),
   netTest: invoke('net:test'),
+  consoleStatus: invoke('console:status'),
+  consoleRun: invoke('console:run'),
   closeStores: invoke('stores:close'),
   closeUnusedStores: invoke('stores:closeUnused'),
   performancePrepare: invoke('performance:prepare'),

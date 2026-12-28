@@ -4,6 +4,18 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.62.0': {
+    from: '2.61.0',
+    sections: [
+      {
+        id: 'consolesystem', icon: 'fSystem', title: 'Console System',
+        items: [
+          ["Console System in Settings", "Settings \u203a System \u203a Console System is new: the launcher stays the main screen and Windows stays hidden and lighter underneath. The step by step is inside the tab, with what changes and what does not, and the scripts ship built into the launcher for anyone who downloads it — no loose files to keep. From there you turn console mode on, go back to normal Windows right away, create a restore point, or undo everything back to exactly how it was. Every option confirms first and only acts when you press it: nothing runs in the background while you play, Steam, Epic, anti-cheat, drivers and your network are not touched, and a tap on PS stays the quick menu while holding PS stays Xbox."],
+          ["Skipped Versions Show Everything", "Updating while skipping versions now shows the changes of every version you skipped, in order, each one identified — updating from V60 straight to V62 shows V61 and V62 together on this screen. Who updates version by version keeps seeing only the new one, and nothing already seen repeats."],
+        ],
+      },
+    ],
+  },
   '2.61.0': {
     from: '2.60.0',
     sections: [
@@ -808,4 +820,49 @@ export const NOTES = {
 /** This version's notes, or null. */
 export function notesFor(version) {
   return NOTES[version] || null;
+}
+
+/**
+ * Every version's notes between the last seen one and this one, oldest
+ * first, so updating while skipping versions (V60 straight to V62) shows
+ * V61 and V62 together instead of only the latest. The chain is each
+ * entry's `from`. A version whose notes are not in this build is named
+ * plainly instead of skipped in silence. Null when already seen.
+ * Returns { from, versions: [{ version, notes|null }], sections } with
+ * each section tagged with its version for the What's New screen.
+ */
+export function notesSince(seen, version) {
+  if (!version || seen === version || !NOTES[version]) return null;
+  const chain = [];
+  let cur = version;
+  for (let guard = 0; guard < 100 && cur && cur !== seen; guard++) {
+    const notes = NOTES[cur] || null;
+    chain.unshift({ version: cur, notes });
+    if (!notes) break;
+    cur = notes.from;
+    // Reached a version with no notes here that is not the seen one:
+    // name it instead of jumping over it in silence.
+    if (cur && cur !== seen && !NOTES[cur]) {
+      chain.unshift({ version: cur, notes: null });
+      break;
+    }
+  }
+  const sections = [];
+  for (const entry of chain) {
+    if (entry.notes) {
+      for (const section of entry.notes.sections) sections.push({ ...section, version: entry.version });
+    } else {
+      sections.push({
+        id: `missing-${entry.version}`,
+        icon: 'info',
+        title: 'Notes Unavailable',
+        version: entry.version,
+        items: [[
+          'Notes Unavailable Offline',
+          'The changes of this version are not in this build and could not be read offline, so they are not shown here instead of being invented. The other versions around it are shown in full.',
+        ]],
+      });
+    }
+  }
+  return { from: seen || chain[0].version, versions: chain, sections };
 }

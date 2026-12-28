@@ -38,7 +38,7 @@ export class WhatsNew {
             onclick: () => this.nav.set(i),
           },
           h('span', { class: 'sri-icon', html: icon(s.icon) }),
-          h('span', { class: 'sri-label', text: t(s.title) }),
+          h('span', { class: 'sri-label', text: s.version && this.notes.versions && this.notes.versions.length > 1 ? `${displayVersion(s.version)} · ${t(s.title)}` : t(s.title) }),
           h('span', { class: 'wn-count', text: String(s.items.length) })
         )
       );
@@ -92,7 +92,7 @@ export class WhatsNew {
     const body = h(
       'div',
       { class: 'wn-body', style: `--dir:${dir}` },
-      h('div', { class: 'wn-sec-head' }, h('span', { class: 'wn-sec-icon', html: icon(s.icon) }), h('h2', { class: 'wn-sec-title', text: t(s.title) })),
+      h('div', { class: 'wn-sec-head' }, h('span', { class: 'wn-sec-icon', html: icon(s.icon) }), h('h2', { class: 'wn-sec-title', text: s.version && this.notes.versions && this.notes.versions.length > 1 ? `${displayVersion(s.version)} · ${t(s.title)}` : t(s.title) })),
       h(
         'div',
         { class: 'wn-cards' },

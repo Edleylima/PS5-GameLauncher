@@ -261,6 +261,8 @@
     perfHitch: 'perf:hitch',
     power: 'power:action',
     netTest: 'net:test',
+    consoleStatus: 'console:status',
+    consoleRun: 'console:run',
     closeStores: 'stores:close',
     closeUnusedStores: 'stores:closeUnused',
     performancePrepare: 'performance:prepare',

@@ -3150,3 +3150,71 @@ test('V61: information centre picks only real, current data', async () => {
   assert.equal(pt['Menu Only'], 'Só no menu');
   assert.equal(pt['Friends Online'], 'Amigos online');
 });
+
+test('console system tab: state, desktop, on, restore point, undo — press-only', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  // One section inside Settings › System, beside Connection.
+  assert.match(schema, /\{ label: 'Console System', items: consoleSystemItems, onEnter: \(\) => loadConsoleSystem\(\) \}/);
+  for (const label of ['Console Mode', 'Back to Normal Windows Now', 'Turn Console Mode On',
+    'Step by Step', 'Create a Restore Point Now', 'Undo Everything, Back to How It Was', 'Check Again']) {
+    assert.ok(schema.includes(`'${label}'`), label);
+  }
+  // Every option that leaves the launcher or undoes something confirms first.
+  assert.equal((schema.match(/runConsoleSystem\('(desktop|install|restore|undo)', \{/g) || []).length, 4);
+  const rust = await read('../src-tauri/src/consolesystem.rs');
+  // The tab calls the script package, reads its state file, and keeps no
+  // watcher: nothing in the background while a game runs.
+  assert.match(rust, /nothing watches[\s\S]{0,12}in the background/);
+  assert.match(rust, /1-Instalar-Sistema-Console\.ps1/);
+  assert.match(rust, /2-Abrir-Area-de-Trabalho\.ps1/);
+  assert.match(rust, /3-Desfazer-Tudo\.ps1/);
+  assert.match(rust, /estado-antes\.json/);
+  // Scripts ship inside the launcher for anyone who downloads it, and the
+  // step-by-step is in the tab itself.
+  assert.match(rust, /include_str!\("..\/console-system\/1-Instalar-Sistema-Console\.ps1"\)/);
+  assert.match(rust, /include_str!\("..\/console-system\/3-Desfazer-Tudo\.ps1"\)/);
+  assert.match(schema, /consoleSystemGuide/);
+  assert.match(schema, /What does not change/);
+  assert.match(schema, /Honest warnings/);
+  const install = await read('../src-tauri/console-system/1-Instalar-Sistema-Console.ps1');
+  assert.doesNotMatch(install, /Edley|Starlink|Jarvis/);
+  assert.match(install, /DiagTrack/);
+  const undo = await read('../src-tauri/console-system/3-Desfazer-Tudo.ps1');
+  assert.match(undo, /SistemaConsoleEdley/); // first package's state still undoable
+  assert.match(rust, /Checkpoint-Computer/);
+  assert.doesNotMatch(rust, /loop|sleep|interval/i);
+  const ipc = await read('../src-tauri/src/ipc.rs');
+  assert.match(ipc, /"console:status"/);
+  assert.match(ipc, /"console:run"/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Console System'], 'Sistema console');
+  assert.equal(pt['Back to Normal Windows Now'], 'Voltar pro Windows normal agora');
+  assert.equal(pt['Undo Everything, Back to How It Was'], 'Desfazer tudo, voltar como era');
+  assert.equal(pt['Create a Restore Point Now'], 'Criar ponto de restauração agora');
+  assert.equal(pt['Step by Step'], 'Passo a passo');
+  assert.equal(pt['Built into the launcher'], 'Embarcados no launcher');
+});
+
+test('whats new: skipping versions shows every skipped version, in order', async () => {
+  const { notesSince, NOTES } = await import('../renderer/js/patchnotes.js');
+  // V60 straight to V62: V61 and V62 together, oldest first, identified.
+  const jump = notesSince('2.60.0', '2.62.0');
+  assert.deepEqual(jump.versions.map((v) => v.version), ['2.61.0', '2.62.0']);
+  assert.equal(jump.from, '2.60.0');
+  assert.ok(jump.sections.some((s) => s.version === '2.61.0'));
+  assert.ok(jump.sections.some((s) => s.version === '2.62.0'));
+  // Version by version: only the new one, nothing already seen repeats.
+  const step = notesSince('2.61.0', '2.62.0');
+  assert.deepEqual(step.versions.map((v) => v.version), ['2.62.0']);
+  assert.equal(notesSince('2.62.0', '2.62.0'), null);
+  // A bigger jump keeps the whole chain in order.
+  const big = notesSince('2.57.0', '2.62.0');
+  assert.deepEqual(big.versions.map((v) => v.version),
+    ['2.58.0', '2.59.0', '2.60.0', '2.61.0', '2.62.0']);
+  assert.ok(NOTES['2.62.0'].sections[0].items.some(([title]) => title === 'Console System in Settings'));
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Skipped Versions Show Everything'], 'Versão pulada mostra tudo');
+  assert.equal(pt['Notes Unavailable Offline'], 'Notas indisponíveis sem internet');
+});

@@ -1,0 +1,130 @@
+SISTEMA CONSOLE - PASSO A PASSO
+=========================================
+Roda no Windows 11 que voce ja tem. Os scripts vem embarcados
+no launcher: Configuracoes > Sistema > Sistema console.
+
+A ideia: o nosso launcher continua sendo a tela principal
+(pelo AnyFSE/Xbox mode que tu ja usa), e o Windows fica
+escondido e mais leve por baixo. Tudo que tu usa continua
+funcionando igual: Steam, Epic, jogos, DS4Windows, limitador
+(RTSS), YouTube e Discord.
+
+ARQUIVOS DESTA PASTA
+--------------------
+1-Instalar-Sistema-Console.bat   -> instala (dois cliques)
+2-Abrir-Area-de-Trabalho.bat     -> emergencia: volta a area
+                                    de trabalho na hora
+3-Desfazer-Tudo.bat              -> desfaz tudo, volta como hoje
+Os .ps1 do lado sao os scripts de verdade, comentados em
+portugues. Guarda a pasta inteira junta, num lugar fixo
+(ex.: Documentos\SistemaConsole), porque o atalho de
+emergencia aponta para ela.
+
+O QUE O SCRIPT MUDA (so isso, nada alem)
+----------------------------------------
+1. Cria um ponto de restauracao chamado
+   "Antes do Sistema Console" ANTES de mexer.
+2. Guarda o estado atual em
+   C:\Users\<teu usuario>\SistemaConsole\estado-antes.json
+   e registra cada mudanca em registro.txt, na mesma pasta.
+   E esse arquivo que faz o "Desfazer" ser exato.
+3. Esconde os icones da area de trabalho.
+4. Barra de tarefas passa a se esconder sozinha, e saem dela:
+   caixa de busca, widgets, chat e botao do Copilot.
+   (A busca continua existindo dentro do menu Iniciar.)
+5. Desliga sugestoes/anuncios do Windows e a instalacao
+   silenciosa de apps sugeridos pela Loja.
+6. Telemetria no minimo que o Windows 11 Home aceita.
+7. Desliga estes 6 servicos de fundo, um a um:
+   - DiagTrack        (telemetria)
+   - dmwappushservice (push de telemetria)
+   - RetailDemo       (modo demonstracao de loja)
+   - MapsBroker       (mapas offline)
+   - Fax              (fax)
+   - SysMain          (pre-carrega apps; pesa CPU/disco)
+8. Desliga estas 4 tarefas agendadas de telemetria:
+   - Consolidator e UsbCeip (Customer Experience)
+   - Microsoft Compatibility Appraiser e ProgramDataUpdater
+     (Application Experience)
+9. Cria o atalho "Abrir Area de Trabalho (emergencia)" na
+   area de trabalho e no menu Iniciar.
+
+O QUE O SCRIPT NAO MUDA
+-----------------------
+- NAO troca o shell do Windows. Trocar o shell quebraria o
+  Xbox mode/AnyFSE, entao o launcher segue como tela
+  principal do jeito que ja funciona hoje.
+- NAO mexe em anti-cheat de jogo nenhum.
+- NAO mexe em Steam, Epic, DS4Windows, RTSS, drivers,
+  rede.
+- NAO mexe no launcher nem nas configuracoes dele.
+- NAO desinstala nada e NAO apaga arquivo nenhum.
+- NAO pede senha nem segredo. So aparece a janela normal do
+  Windows pedindo permissao de administrador: clica em Sim.
+- Toque no PS continua menu rapido; segurar PS continua Xbox.
+
+PASSO A PASSO (por partes, sem pressa)
+--------------------------------------
+PARTE 0 - Antes
+  - Fecha os jogos e as lojas.
+  - Deixa o PC na tomada, sem pressa de desligar.
+  - Le a lista acima. Se algo nela tu nao quer, nao executa
+    e me fala qual item e, que eu ajusto o script.
+
+PARTE 1 - Instalar
+  - Dois cliques em 1-Instalar-Sistema-Console.bat
+  - Janela do Windows pedindo permissao: clica em Sim.
+  - Na janela preta, digita S e aperta Enter para confirmar.
+  - Ele cria o ponto de restauracao primeiro. Se avisar que
+    nao conseguiu (comum se ja criou um nas ultimas 24h),
+    tu escolhe: continuar mesmo assim ou parar. Parar nao
+    mexe em nada.
+  - Espera aparecer "PRONTO" e aperta Enter para fechar.
+  - REINICIA o PC uma vez.
+  O que tu deve ver: PC liga e cai no AnyFSE com o nosso
+  launcher de tela principal, igual hoje, sem icones nem
+  barra de tarefas aparecendo.
+  Se algo sair diferente: roda o 3-Desfazer-Tudo.bat,
+  reinicia, e reinicia o PC.
+
+PARTE 2 - Conferir (5 minutos)
+  1. Launcher abriu sozinho como tela principal.
+  2. Toque no PS abre o menu rapido; segurar PS abre o Xbox.
+  3. Um jogo da Steam e um da Epic abrem normal, controle
+     respondendo, limitador de FPS funcionando.
+  4. YouTube abre normal (internet ok).
+  
+
+PARTE 3 - Testar a emergencia (importante fazer uma vez)
+  - Roda o 2-Abrir-Area-de-Trabalho.bat (ou o atalho
+    "Abrir Area de Trabalho (emergencia)" no menu Iniciar).
+  O que tu deve ver: icones e barra de tarefas de volta,
+  com a pasta da area de trabalho aberta.
+  - Para voltar ao modo console: roda o
+    1-Instalar-Sistema-Console.bat de novo e reinicia.
+    (O estado original continua guardado, o desfazer segue
+    exato mesmo instalando de novo.)
+
+PARTE 4 - Se um dia quiser desfazer tudo
+  - Dois cliques em 3-Desfazer-Tudo.bat, Sim na janela do
+    Windows, S e Enter para confirmar.
+  - Reinicia o PC.
+  O que tu deve ver: tudo como era antes de instalar:
+  icones, barra, busca, widgets e servicos de fundo.
+  Se o arquivo de estado sumir, o script avisa e indica o
+  ponto de restauracao como caminho alternativo. Ele nao
+  adivinha nada.
+
+AVISOS HONESTOS
+---------------
+- Ganho maior: ligar direto no launcher e menos coisa de
+  fundo brigando pelo processador. Em FPS nao prometo
+  numero: quem limita costuma ser a placa de video, entao em jogo
+  que ja roda liso pode nao mudar nada visivel. Tirar servico
+  de fundo ajuda mais na tranquilidade do que em FPS.
+- Atualizacao GRANDE do Windows pode desfazer parte dos
+  ajustes (icones/barra voltarem a aparecer, servico
+  religar). Se acontecer, roda o instalar de novo.
+- Nada aqui roda em segundo plano enquanto tu joga: o
+  script roda uma vez, muda as configuracoes e fecha.
+  Nossa regra principal continua valendo.

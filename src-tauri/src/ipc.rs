@@ -1402,6 +1402,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(crate::stores::close_stores_except(&keep).await)
         }
         "net:test" => crate::nettest::test().await,
+        "console:status" => Ok(crate::consolesystem::status()),
+        "console:run" => crate::consolesystem::run(&arg_str(&args, 0)),
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {
