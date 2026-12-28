@@ -2,7 +2,7 @@
 
 import { api, state, refreshInfo, pushNotification, setSetting, isInstalled, suggestedGameFolders } from '../state.js';
 import { fmtBytes, escapeHtml, displayVersion } from '../util.js';
-import { confirmDialog, optionsMenu, infoDialog } from '../ui/dialogs.js';
+import { confirmDialog, optionsMenu, infoDialog, busyDialog } from '../ui/dialogs.js';
 import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
 import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { epicItems, loadEpic } from '../epic.js';
@@ -521,15 +521,17 @@ function connectionItems() {
     },
     { type: 'info', label: 'Ping', value: r ? `${r.pingMs} ms` : '—' },
     { type: 'info', label: 'Download', value: r ? `${r.downMbps} Mbps` : '—' },
-    { type: 'info', label: 'Upload', value: r ? `${r.upMbps} Mbps` : '—' },
+    { type: 'info', label: 'Upload', value: r && r.upMbps ? `${r.upMbps} Mbps` : '—' },
+    ...(r && r.server ? [{ type: 'info', label: 'Test Server', value: r.server }] : []),
+    ...(r && r.note ? [{ type: 'note', label: r.note }] : []),
     ...(netTest.error ? [{ type: 'note', label: netTest.error }] : []),
   ];
 }
 
 // Console System: the launcher is the face of the PC, Windows stays hidden
-// underneath. These options only start the console-system scripts the user
-// keeps in Documents\SistemaConsole when pressed — nothing watches in the
-// background, and the state is read when this section opens.
+// underneath. These options run the embedded console-system scripts only
+// when pressed, hidden, with the result back in this tab — nothing watches
+// in the background, and the state is read when this section opens.
 let consoleSys = { status: null, busy: false, error: '' };
 async function loadConsoleSystem() {
   if (!api.consoleStatus) return;
@@ -540,19 +542,60 @@ async function loadConsoleSystem() {
   }
   emit('consolesystem');
 }
-async function runConsoleSystem(action, confirm) {
+// Controller only, end to end: the confirmation is the dialog above,
+// with the controller. The script then runs hidden and asks for nothing
+// — no typing, no Enter, no click, no blue window — while this tab
+// shows the progress, and its result (done, error, next step) comes
+// back here in Portuguese. The only window that can appear is the
+// Windows administrator permission, confirmable with the controller,
+// and where that prompt is turned off nothing appears at all.
+const CONSOLE_RUNNING = {
+  install: 'Turning console mode on…',
+  desktop: 'Bringing the desktop back…',
+  restore: 'Creating the restore point…',
+  undo: 'Undoing everything…',
+};
+async function runConsoleSystem(action, confirm, semPonto = false) {
   if (consoleSys.busy || !api.consoleRun) return;
   if (confirm && !(await confirmDialog(confirm))) return;
   consoleSys = { ...consoleSys, busy: true, error: '' };
   emit('consolesystem');
+  const closeBusy = busyDialog({
+    title: CONSOLE_RUNNING[action] || 'Working…',
+    message: 'It runs hidden, with nothing to type or click. If Windows asks for administrator permission, confirm Yes with the controller. The result shows here.',
+  });
+  let result = null;
   try {
-    await api.consoleRun(action);
+    result = await api.consoleRun(action, semPonto);
   } catch (e) {
-    consoleSys = { ...consoleSys, error: String((e && e.message) || e || '') };
+    result = { status: 'erro', mensagem: String((e && e.message) || e || ''), proximo: '' };
   }
+  closeBusy();
   consoleSys = { ...consoleSys, busy: false };
   emit('consolesystem');
   loadConsoleSystem();
+  if (!result) return;
+  // The install script stopped before touching anything because it
+  // could not create the restore point: the choice to carry on without
+  // a new one is made here, with the controller, never in a window
+  // asking for a keyboard.
+  if (result.status === 'sem-ponto') {
+    const carryOn = await confirmDialog({
+      title: 'Continue without a new restore point?',
+      message: [result.mensagem, result.proximo].filter(Boolean).join('\n'),
+      confirmLabel: 'Continue Anyway',
+      cancelLabel: 'Stop Here',
+    });
+    if (carryOn) return runConsoleSystem(action, null, true);
+    return;
+  }
+  await infoDialog({
+    title: result.status === 'ok' ? 'Done' : 'It did not work',
+    html: [result.mensagem, result.proximo]
+      .filter(Boolean)
+      .map((line) => `<p>${escapeHtml(line)}</p>`)
+      .join(''),
+  });
 }
 // The step-by-step that ships with the tab, same explanation as the script
 // package's LEIAME, generalized for anyone who downloads the launcher.
@@ -560,12 +603,12 @@ function consoleSystemGuide() {
   const parts = [
     ['The idea', 'The launcher stays the main screen (through the Xbox mode/AnyFSE you already use) and Windows stays hidden and lighter underneath. Everything you use keeps working as today: Steam, Epic, games, DS4Windows, the FPS limit, YouTube and Discord. The scripts are built into the launcher, in this tab — no loose files to keep.'],
     ['What changes — only this, nothing more', '1. A restore point named “Before Console System” is created before anything is touched. 2. The current state is saved in your user folder, in SistemaConsole\\estado-antes.json, with a log beside it — that file is what makes Undo exact. 3. Desktop icons are hidden. 4. The taskbar hides itself, and search box, widgets, chat and the Copilot button leave it (search still exists inside the Start menu). 5. Windows suggestions/ads and silent installs of suggested apps turn off. 6. Telemetry goes to the minimum Windows 11 Home accepts. 7. These 6 background services turn off, one by one: DiagTrack and dmwappushservice (telemetry), RetailDemo (store demo mode), MapsBroker (offline maps), Fax, and SysMain (pre-loads apps; weighs on CPU/disk). 8. These 4 scheduled telemetry tasks turn off: Consolidator, UsbCeip, Microsoft Compatibility Appraiser and ProgramDataUpdater. 9. An “Open Desktop (emergency)” shortcut is created on the desktop and in the Start menu.'],
-    ['What does not change', 'The Windows shell is not replaced — that would break Xbox mode/AnyFSE, so the launcher stays the main screen the way it already works. No game anti-cheat is touched. Steam, Epic, DS4Windows, RTSS, drivers and your network are not touched, and neither is the launcher or its settings. Nothing is uninstalled and no file is deleted. No password or secret is asked: only the normal Windows administrator permission window, where you click Yes. A tap on PS stays the quick menu; holding PS stays Xbox.'],
+    ['What does not change', 'The Windows shell is not replaced — that would break Xbox mode/AnyFSE, so the launcher stays the main screen the way it already works. No game anti-cheat is touched. Steam, Epic, DS4Windows, RTSS, drivers and your network are not touched, and neither is the launcher or its settings. Nothing is uninstalled and no file is deleted. No password or secret is asked, and no keyboard or mouse: you confirm here, with the controller. If Windows asks for administrator permission, you confirm Yes with the controller too — and if that prompt is turned off on your PC, nothing appears at all. A tap on PS stays the quick menu; holding PS stays Xbox.'],
     ['Before you start', 'Close games and stores. Keep the PC plugged in, with no hurry to turn it off. Read the list above: if there is an item you do not want, do not turn it on.'],
-    ['Turning it on', 'Press “Turn Console Mode On” below and confirm. A script window opens: click Yes on the Windows administrator permission, then type S and press Enter in that window. It creates the restore point first; if it warns it could not (common when one was already created in the last 24 hours), you choose: continue anyway or stop. Stopping changes nothing. Wait for “PRONTO”, press Enter to close, and restart the PC once. What you should see: the PC turns on and lands in AnyFSE with the launcher as the main screen, as today, without icons or taskbar showing. If something looks different, use “Undo Everything” below and restart.'],
+    ['Turning it on', 'Press “Turn Console Mode On” below and confirm with the controller. That is the only confirmation: the script runs hidden, with nothing to type or click, and this tab shows the progress and the result. If Windows asks for administrator permission, confirm Yes with the controller. It creates the restore point first; if it cannot (common when one was already created in the last 24 hours), this tab asks, with the controller: continue anyway or stop. Stopping changes nothing. When it says it worked, restart the PC once. What you should see: the PC turns on and lands in AnyFSE with the launcher as the main screen, as today, without icons or taskbar showing. If something looks different, use “Undo Everything” below and restart.'],
     ['Checking (5 minutes)', '1. The launcher opened by itself as the main screen. 2. A tap on PS opens the quick menu; holding PS opens Xbox. 3. A Steam game and an Epic game open normally, controller answering, FPS limit working. 4. YouTube opens normally (internet OK).'],
     ['Testing the emergency exit (do it once)', 'Press “Back to Normal Windows Now” below (or the “Open Desktop (emergency)” shortcut in the Start menu). What you should see: icons and taskbar back, with the desktop folder open. To return to console mode, press “Turn Console Mode Back On” and restart. The original state stays saved, so Undo stays exact even after turning it on again.'],
-    ['Undoing everything one day', 'Press “Undo Everything, Back to How It Was” below, click Yes on the Windows window, type S and press Enter, then restart the PC. What you should see: everything as it was before — icons, taskbar, search, widgets and background services. If the saved state file is gone, the script warns and points to the restore point instead. It guesses nothing.'],
+    ['Undoing everything one day', 'Press “Undo Everything, Back to How It Was” below and confirm with the controller; if Windows asks for administrator permission, confirm Yes with the controller. Nothing asks for a keyboard, and the result shows in this tab. Then restart the PC. What you should see: everything as it was before — icons, taskbar, search, widgets and background services. If the saved state file is gone, the script warns and points to the restore point instead. It guesses nothing.'],
     ['Honest warnings', 'The biggest gain is turning on straight into the launcher with less background stuff fighting for the processor. No FPS number is promised: the graphics card is usually the limit, so a game that already runs smoothly may show no visible change. A big Windows update can undo part of the adjustments (icons/taskbar showing again, a service back on) — if that happens, turn console mode on again. Nothing here runs in the background while you play: a script runs once when you press, changes the settings and closes.'],
   ];
   return parts
@@ -604,7 +647,7 @@ function consoleSystemItems() {
       run: () =>
         runConsoleSystem('desktop', {
           title: 'Back to normal Windows now?',
-          message: 'The desktop icons and the taskbar come back and the desktop opens. Console mode stays installed, and a script window opens to do it. Nothing is closed or uninstalled.',
+          message: 'The desktop icons and the taskbar come back and the desktop opens. Console mode stays installed. It runs hidden, with nothing to type or click, and the result shows here. Nothing is closed or uninstalled.',
           confirmLabel: 'Show Desktop',
         }),
     },
@@ -612,12 +655,12 @@ function consoleSystemItems() {
       type: 'action',
       icon: 'power',
       label: installed ? 'Turn Console Mode Back On' : 'Turn Console Mode On',
-      desc: 'The launcher stays the main screen and Windows stays hidden and lighter underneath: no desktop icons, taskbar hiding itself, suggestions and telemetry off. Steam, Epic, games, DS4Windows, the FPS limit, YouTube and Discord keep working as today. A script window opens: Windows asks for administrator permission, then you type S and press Enter. It creates a restore point first and saves the current state so Undo below is exact. Restart the PC once afterwards.',
+      desc: 'The launcher stays the main screen and Windows stays hidden and lighter underneath: no desktop icons, taskbar hiding itself, suggestions and telemetry off. Steam, Epic, games, DS4Windows, the FPS limit, YouTube and Discord keep working as today. You confirm here, with the controller: the script runs hidden, with nothing to type or click, and the result shows in this tab. If Windows asks for administrator permission, confirm Yes with the controller. It creates a restore point first and saves the current state so Undo below is exact. Restart the PC once afterwards.',
       disabled: busy,
       run: () =>
         runConsoleSystem('install', {
           title: installed ? 'Turn console mode back on?' : 'Turn console mode on?',
-          message: 'A script window opens. Windows asks for administrator permission — click Yes — then type S and press Enter in that window. A restore point is created first, nothing is uninstalled, and you restart the PC once at the end.',
+          message: 'This confirmation, with the controller, is the only one: the script runs hidden, with nothing to type or click. If Windows asks for administrator permission, confirm Yes with the controller. A restore point is created first, nothing is uninstalled, and you restart the PC once at the end.',
           confirmLabel: 'Turn On',
         }),
     },
@@ -625,12 +668,12 @@ function consoleSystemItems() {
       type: 'action',
       icon: 'check',
       label: 'Create a Restore Point Now',
-      desc: 'Saves a Windows restore point named “Sistema Console” without changing anything else. Windows asks for administrator permission first. If one was already created in the last 24 hours, Windows may skip the new one.',
+      desc: 'Saves a Windows restore point named “Sistema Console” without changing anything else, with nothing to type or click. If Windows asks for administrator permission, confirm Yes with the controller. If one was already created in the last 24 hours, Windows may skip the new one.',
       disabled: busy,
       run: () =>
         runConsoleSystem('restore', {
           title: 'Create a restore point now?',
-          message: 'Windows asks for administrator permission — click Yes. Nothing else changes.',
+          message: 'If Windows asks for administrator permission, confirm Yes with the controller. Nothing else changes, and the result shows here.',
           confirmLabel: 'Create',
         }),
     },
@@ -639,12 +682,12 @@ function consoleSystemItems() {
       icon: 'trash',
       danger: true,
       label: 'Undo Everything, Back to How It Was',
-      desc: 'Puts every console-mode change back exactly as it was before: desktop icons, taskbar, suggestions, telemetry, services and scheduled tasks. Nothing is uninstalled and no file is deleted. A script window opens: Windows asks for administrator permission, then you type S and press Enter. Restart the PC once afterwards.',
+      desc: 'Puts every console-mode change back exactly as it was before: desktop icons, taskbar, suggestions, telemetry, services and scheduled tasks. Nothing is uninstalled and no file is deleted. You confirm here, with the controller: the script runs hidden, with nothing to type or click, and the result shows in this tab. If Windows asks for administrator permission, confirm Yes with the controller. Restart the PC once afterwards.',
       disabled: busy || !installed,
       run: () =>
         runConsoleSystem('undo', {
           title: 'Undo everything?',
-          message: 'Windows goes back exactly to how it was before console mode. A script window opens: click Yes on the administrator permission, then type S and press Enter. Restart the PC once at the end.',
+          message: 'Windows goes back exactly to how it was before console mode. This confirmation, with the controller, is the only one: the script runs hidden, with nothing to type or click. If Windows asks for administrator permission, confirm Yes with the controller. Restart the PC once at the end.',
           confirmLabel: 'Undo Everything',
           danger: true,
         }),

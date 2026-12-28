@@ -978,11 +978,14 @@ test('V36: controller reaches the quick menu by two roads, launcher refocuses', 
   // cannot freeze every controller thread behind the lock.
   assert.match(helper, /Flush\(outbox\);/);
   assert.doesNotMatch(helper, /static void Emit\(string evt/);
-  // The menu page reads the controller itself while focused (unless
-  // passthrough), and the same press by both roads moves it once.
+  // The menu page reads the controller itself while focused (unless the
+  // passthrough is really enabled — the setting alone never decides, see
+  // the Block Controller test below), and the same press by both roads
+  // moves it once.
   const page = await readFile(new URL('../renderer/js/overlay.js', import.meta.url), 'utf8');
-  assert.match(page, /if \(!state\.settings\.controllerPassthrough\) useGamepadApi\(\);/);
-  assert.match(page, /setGamepadPolling\(true\);/);
+  assert.match(page, /overlayPadRoad\(!!state\.settings\.controllerPassthrough, state\.passthrough\)/);
+  assert.match(page, /if \(road === 'gamepad'\) useGamepadApi\(\);/);
+  assert.doesNotMatch(page, /if \(!state\.settings\.controllerPassthrough\) useGamepadApi\(\);/);
   assert.match(page, /meta\.source === 'gamepad'\) return;/);
   const input = await readFile(new URL('../renderer/js/input.js', import.meta.url), 'utf8');
   assert.match(input, /samePressTwice\(action, source, 300\)/);
@@ -3188,6 +3191,26 @@ test('console system tab: state, desktop, on, restore point, undo — press-only
   const ipc = await read('../src-tauri/src/ipc.rs');
   assert.match(ipc, /"console:status"/);
   assert.match(ipc, /"console:run"/);
+  // Controller only (V63): no script asks for typing, the run is hidden
+  // and waited on, and the result comes back into the tab. The blue
+  // window asking to type S and press Enter is gone for every action.
+  const desktop = await read('../src-tauri/console-system/2-Abrir-Area-de-Trabalho.ps1');
+  for (const script of [install, desktop, undo]) {
+    assert.doesNotMatch(script, /Read-Host/);
+    assert.match(script, /Escrever-Resultado/);
+    assert.match(script, /-WindowStyle', 'Hidden'|param\(/);
+  }
+  assert.match(install, /sem-ponto/); // restore-point choice stays in the tab
+  assert.match(install, /SemPontoNovo/);
+  assert.doesNotMatch(schema, /type S|click Yes|script window opens/);
+  assert.match(schema, /busyDialog/);
+  assert.match(schema, /result\.status === 'sem-ponto'/);
+  assert.match(schema, /Continue without a new restore point\?/);
+  assert.match(rust, /CREATE_NO_WINDOW/);
+  assert.match(rust, /-Resultado/);
+  assert.doesNotMatch(rust, /CREATE_NEW_CONSOLE/);
+  const dialogs = await read('../renderer/js/ui/dialogs.js');
+  assert.match(dialogs, /export function busyDialog/);
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.equal(pt['Console System'], 'Sistema console');
   assert.equal(pt['Back to Normal Windows Now'], 'Voltar pro Windows normal agora');
@@ -3195,6 +3218,8 @@ test('console system tab: state, desktop, on, restore point, undo — press-only
   assert.equal(pt['Create a Restore Point Now'], 'Criar ponto de restauração agora');
   assert.equal(pt['Step by Step'], 'Passo a passo');
   assert.equal(pt['Built into the launcher'], 'Embarcados no launcher');
+  assert.equal(pt['Done'], 'Deu certo');
+  assert.equal(pt['Continue without a new restore point?'], 'Continuar sem ponto de restauração novo?');
 });
 
 test('whats new: skipping versions shows every skipped version, in order', async () => {
@@ -3217,4 +3242,81 @@ test('whats new: skipping versions shows every skipped version, in order', async
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.equal(pt['Skipped Versions Show Everything'], 'Versão pulada mostra tudo');
   assert.equal(pt['Notes Unavailable Offline'], 'Notas indisponíveis sem internet');
+});
+
+test('Block Controller on: menu responds, game behind stays blocked', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // The exact reported case: the option on, the USB/IP driver missing, so
+  // the passthrough never enabled — the menu page must read the real
+  // controller itself instead of trusting the setting and sitting dead
+  // over Hydra/Epic. Really enabled, the helper is the menu's road and
+  // the virtual pad stays muted behind it. Off, today's behaviour.
+  const { overlayPadRoad } = await import('../renderer/js/input.js');
+  assert.equal(overlayPadRoad(true, { enabled: false, viiper: 'nodriver', hidhide: 'ok' }), 'gamepad');
+  assert.equal(overlayPadRoad(true, { enabled: false, viiper: 'ok', hidhide: 'missing' }), 'gamepad');
+  assert.equal(overlayPadRoad(true, { enabled: false, error: 'boom' }), 'gamepad');
+  assert.equal(overlayPadRoad(true, { enabled: true, devices: 1 }), 'helper');
+  assert.equal(overlayPadRoad(false, { enabled: true, devices: 1 }), 'gamepad');
+  assert.equal(overlayPadRoad(false, null), 'gamepad');
+  assert.equal(overlayPadRoad(true, null), 'starting');
+  assert.equal(overlayPadRoad(true, { enabled: false, viiper: 'ok', hidhide: 'ok' }), 'starting');
+  // The page re-applies the road on state, settings and every open, and
+  // asks the real state as the menu opens — toggling the option while
+  // the page is loaded cannot strand it either.
+  const page = await read('../renderer/js/overlay.js');
+  assert.match(page, /function applyPadRoad\(\)/);
+  assert.match(page, /api\.on\('passthrough:state', setPassthrough\)/);
+  assert.match(page, /api\.passthroughStatus\(\)\.then\(setPassthrough\)/);
+  assert.doesNotMatch(page, /if \(!state\.settings\.controllerPassthrough\) useGamepadApi\(\);/);
+  // Behind the menu the game/app stays blocked: the virtual controller
+  // is muted whenever the menu (or the launcher) is in front, and only
+  // a passthrough that really enabled mutes anything.
+  const controller = await read('../src-tauri/src/controller.rs');
+  assert.match(controller, /let muted = overlay::visible\(app\) \|\| main_active\(app\);/);
+  assert.match(controller, /if !l\.controller\.enabled\.load\(Ordering::SeqCst\) \{\s+return;/);
+  // The legitimate defences from the earlier focus work stay: same app
+  // stealing the foreground back (or swapping its own window) reclaims
+  // focus, and a frozen page is healed, then the menu closes by itself
+  // handing the controller back — never open and dead.
+  const overlay = await read('../src-tauri/src/overlay.rs');
+  assert.match(overlay, /same_app/);
+  assert.match(overlay, /window_pid\(fg as isize\) == winapi::window_pid\(p as isize\)/);
+  assert.match(overlay, /overlay:ping/);
+  assert.match(overlay, /pageHeal/);
+  assert.match(overlay, /pageDead/);
+  assert.match(page, /overlay:ping/);
+  assert.match(page, /state\.asleep = false/);
+  // What came out: fighting any window that took the foreground in the
+  // first seconds after opening — that stole it back from the Xbox
+  // switcher a held PS belongs to, and it was never the cause here.
+  assert.doesNotMatch(overlay, /now_ms\(\) - shown < 6000/);
+  const bridge = await read('../renderer/js/bridge.js');
+  assert.match(bridge, /'overlay:ping'/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Block Controller No Longer Blocks the Menu'], 'Bloquear o controle não bloqueia mais o menu');
+  assert.match(pt['With Block Controller in Games While Menus Are Open on, the quick menu could open over an app like Hydra or Epic and not move at all — only open and close on PS. The cause: the menu page trusted the setting alone and never read the controller itself, even when the virtual controller could not start (the USB/IP driver missing, for example), while the launcher page already checked the real state. Now the menu checks it too, every time it opens: passthrough really on, the virtual controller stays quiet behind the menu so the game or app gets nothing, and the menu reads the real controller through the helper; unable to start, the menu reads the controller itself, exactly like the launcher. Either way the menu moves over any app or game. The defences stay: an app that takes the foreground back or swaps its own window gets the menu\'s focus claimed again, a frozen menu page is woken and, if it never answers, the menu closes by itself and hands the controller back. Holding PS stays Xbox, and closing the menu returns control to the app or game.'], /Hydra ou Epic/);
+});
+
+test('connection test: fallback servers, partial results, honest error', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const net = await read('../src-tauri/src/nettest.rs');
+  // More than one server, tried in order; upload has its own fallback.
+  assert.match(net, /speed\.cloudflare\.com/);
+  assert.match(net, /proof\.ovh\.net/);
+  assert.match(net, /speedtest\.tele2\.net/);
+  assert.match(net, /httpbin\.org\/post/);
+  // A working link with one dead endpoint no longer fails everything,
+  // and a total failure names the kind of error.
+  assert.match(net, /timed out/);
+  assert.match(net, /name did not resolve/);
+  assert.match(net, /Upload could not be measured/);
+  assert.doesNotMatch(net, /tokio::spawn|setInterval|sleep\(Duration::from_secs\(60\)/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /Test Server/);
+  assert.match(schema, /r\.note/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Test Server'], 'Servidor do teste');
+  assert.match(pt['Could not reach any connection test server: the connection timed out. Check the internet and try again.'], /demorou demais/);
 });

@@ -4,6 +4,24 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.63.0': {
+    from: '2.62.0',
+    sections: [
+      {
+        id: 'consolesystem', icon: 'fSystem', title: 'Console System',
+        items: [
+          ["Console System, Controller Only", "Settings \u203a System \u203a Console System no longer asks for a keyboard: the blue window that asked you to type S and press Enter is gone. You confirm in the launcher, with the controller, and that is the only confirmation — turning console mode on, going back to normal Windows, creating a restore point and undoing everything now run hidden, with nothing to type or click, while the tab shows the progress and then the result in Portuguese: it worked, it failed and why, and the next step. If the restore point cannot be created, the tab itself asks, with the controller, whether to continue anyway or stop. The only window that can still appear is the Windows administrator permission, confirmable with the controller — and where that prompt is turned off, nothing appears at all."],
+        ],
+      },
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["Block Controller No Longer Blocks the Menu", "With Block Controller in Games While Menus Are Open on, the quick menu could open over an app like Hydra or Epic and not move at all — only open and close on PS. The cause: the menu page trusted the setting alone and never read the controller itself, even when the virtual controller could not start (the USB/IP driver missing, for example), while the launcher page already checked the real state. Now the menu checks it too, every time it opens: passthrough really on, the virtual controller stays quiet behind the menu so the game or app gets nothing, and the menu reads the real controller through the helper; unable to start, the menu reads the controller itself, exactly like the launcher. Either way the menu moves over any app or game. The defences stay: an app that takes the foreground back or swaps its own window gets the menu's focus claimed again, a frozen menu page is woken and, if it never answers, the menu closes by itself and hands the controller back. Holding PS stays Xbox, and closing the menu returns control to the app or game."],
+          ["Connection Test With Fallback Servers", "Settings \u203a System \u203a Connection \u203a Test Connection no longer depends on a single server: if the first test server cannot be reached, it tries the next ones, upload has its own fallback, and whatever could be measured is shown with the server used. If nothing answers, the message says what failed — timeout, refused connection or server error — instead of a generic line. It still runs only when you press it."],
+        ],
+      },
+    ],
+  },
   '2.62.0': {
     from: '2.61.0',
     sections: [

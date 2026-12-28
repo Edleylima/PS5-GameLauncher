@@ -6,56 +6,42 @@
 #  restauracao nem o registro do que foi feito.
 # ============================================================
 
+param([string]$Resultado)
+
 $ErrorActionPreference = 'Stop'
+# --- Sem teclado: quem confirma e o launcher, com o controle. ---
+# Este script nunca pede para digitar nada. O resultado volta para o
+# launcher num arquivo JSON (status/mensagem/proximo passo), e qualquer
+# erro tambem volta por ele, sem janela azul esperando Enter.
+function Escrever-Resultado($status, $mensagem, $proximo) {
+    if ($Resultado) {
+        [ordered]@{ status = $status; mensagem = $mensagem; proximo = $proximo } |
+            ConvertTo-Json | Set-Content -Path $Resultado -Encoding UTF8
+    }
+}
+trap {
+    Escrever-Resultado 'erro' ("Deu erro: " + $_.Exception.Message) 'Nada mais foi mexido depois do erro. Tenta de novo pela aba Sistema console; se algo tiver mudado, usa Desfazer tudo.'
+    exit 1
+}
+
 
 # --- Pede permissao de administrador (janela normal do Windows) ---
 $identidade = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal  = New-Object Security.Principal.WindowsPrincipal($identidade)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host 'Pedindo permissao de administrador... clica em Sim na janela do Windows.'
-    Start-Process powershell.exe -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`""
-    )
-    exit
+    $argumentos = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+        '-File', "`"$PSCommandPath`"")
+    if ($Resultado) { $argumentos += @('-Resultado', "`"$Resultado`"") }
+    $elevado = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $argumentos
+    exit $elevado.ExitCode
 }
 
 $pastaEstado   = Join-Path $env:USERPROFILE 'SistemaConsole'
 $arquivoEstado = Join-Path $pastaEstado 'estado-antes.json'
 # Compatibilidade: a primeira versao do pacote guardava em SistemaConsoleEdley
 if (-not (Test-Path $arquivoEstado)) {
-    $pastaAntiga = Join-Path $env:USERPROFILE 'SistemaConsoleEdley'
-    if (Test-Path (Join-Path $pastaAntiga 'estado-antes.json')) {
-        $pastaEstado   = $pastaAntiga
-        $arquivoEstado = Join-Path $pastaEstado 'estado-antes.json'
-    }
-}
-$arquivoLog    = Join-Path $pastaEstado 'registro.txt'
-
-function Registrar($mensagem) {
-    $linha = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $mensagem
-    if (Test-Path $pastaEstado) { Add-Content -Path $arquivoLog -Value $linha -Encoding UTF8 }
-    Write-Host $mensagem
-}
-
-Write-Host ''
-Write-Host '=== SISTEMA CONSOLE - DESFAZER TUDO ==='
-
-if (-not (Test-Path $arquivoEstado)) {
-    Write-Host ''
-    Write-Host 'Nao achei o arquivo de estado guardado:'
-    Write-Host "  $arquivoEstado"
-    Write-Host 'Sem ele eu nao adivinho o que restaurar. Alternativa: usar o'
-    Write-Host 'ponto de restauracao "Antes do Sistema Console" em'
-    Write-Host 'Painel de Controle > Recuperacao > Abrir Restauracao do Sistema.'
-    Read-Host 'Aperta Enter para fechar'
-    exit
-}
-
-$confirma = Read-Host 'Desfazer tudo e voltar como era antes? Digita S e aperta Enter'
-if ($confirma -ne 'S' -and $confirma -ne 's') {
-    Write-Host 'Cancelado. Nada foi mexido.'
-    Read-Host 'Aperta Enter para fechar'
-    exit
+    Escrever-Resultado 'erro' 'Nao achei o arquivo de estado guardado, entao nao adivinho o que restaurar. Nada foi mexido.' 'Alternativa: usar o ponto de restauracao "Antes do Sistema Console" em Painel de Controle > Recuperacao > Abrir Restauracao do Sistema.'
+    exit 1
 }
 
 $estado = Get-Content -Path $arquivoEstado -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -134,9 +120,6 @@ $arquivoUsado = Join-Path $pastaEstado ('estado-desfeito-' + (Get-Date -Format '
 Move-Item -Path $arquivoEstado -Destination $arquivoUsado -Force
 Registrar "Estado arquivado em $arquivoUsado"
 
-Write-Host ''
-Write-Host '=== DESFEITO ==='
-Write-Host 'Reinicia o PC uma vez para tudo voltar a aparecer como antes:'
-Write-Host 'icones, barra de tarefas, busca, widgets e servicos de fundo.'
 Registrar 'Desfazer concluido.'
-Read-Host 'Aperta Enter para fechar'
+Escrever-Resultado 'ok' 'Tudo desfeito: o Windows voltou exatamente como era antes do modo console.' 'Reinicia o PC uma vez para icones, barra de tarefas, busca, widgets e servicos de fundo voltarem a aparecer como antes.'
+exit 0

@@ -32,6 +32,10 @@ pub struct OverlayState {
     /// The page answered overlay:open for the menu now showing (it is awake
     /// and navigable). The watchdog in show() checks it.
     opened: AtomicBool,
+    /// Last time the page answered (overlay:opened, also the ping reply):
+    /// a menu open over any app or game whose page stopped answering is
+    /// frozen, however good it looks, and gets healed or handed back.
+    ack_at: AtomicI64,
     /// When show() started: a menu still unanswered long after is stuck
     /// (visible to the host, nothing navigable on screen, pad swallowed).
     shown_at: AtomicI64,
@@ -310,6 +314,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     o.opened.store(false, Ordering::SeqCst);
+    o.ack_at.store(0, Ordering::SeqCst);
     o.over_launcher.store(false, Ordering::SeqCst);
     o.shown_at.store(now_ms(), Ordering::SeqCst);
     let (mut rect, mut prev) = target_rect(app).await;
@@ -470,7 +475,11 @@ pub async fn show(app: &AppHandle, info: Value) {
     // gets focus would sit over the game swallowing nothing and navigating
     // nowhere, so after a bounded retry it closes and hands focus back.
     let mut focused = false;
-    for _ in 0..(if exclusive { 12 } else { 7 }) {
+    // Any app or game in front, not only fullscreen games: some apps
+    // (Electron launchers and stores among them) take the foreground
+    // straight back, so claim it the same bounded number of times and
+    // put the page itself in focus on every try.
+    for _ in 0..12 {
         if !current() {
             return;
         }
@@ -480,6 +489,7 @@ pub async fn show(app: &AppHandle, info: Value) {
         }
         let _ = win.set_focus();
         winapi::move_top(hwnd);
+        crate::webview2::focus_page(&win);
         tokio::time::sleep(Duration::from_millis(160)).await;
         if winapi::foreground_hwnd() == hwnd {
             focused = true;
@@ -496,10 +506,14 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     crate::webview2::focus_page(&win);
     let app = app.clone();
+    let info_loop = info_again.clone();
     tauri::async_runtime::spawn(async move {
         let mut elsewhere = 0;
+        let mut beat = 0u64;
+        let mut healed_at = 0i64;
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
+            beat += 1;
             let l = launcher(&app);
             if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token {
                 return;
@@ -510,6 +524,33 @@ pub async fn show(app: &AppHandle, info: Value) {
             let _ = tokio::time::timeout(Duration::from_millis(800), l.system.set_pad_forward(true)).await;
             if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token {
                 return;
+            }
+            // The page must keep answering while the menu is up over any
+            // app or game. A page frozen after opening (a late suspend
+            // landing, starved behind the app) shows a menu nothing can
+            // move: wake it, focus it and ask again; if it still does not
+            // answer, close and hand the controller back — never leave
+            // an open, dead menu trapping the pad.
+            if beat % 3 == 0 {
+                send_to(&app, LABEL, "overlay:ping", Value::Null);
+            }
+            let ack = state(&app).ack_at.load(Ordering::SeqCst);
+            if state(&app).opened.load(Ordering::SeqCst) && ack > 0 && now_ms() - ack > 3600 {
+                if now_ms() - ack > 9000 {
+                    crate::debug::note("overlay", serde_json::json!({ "pageDead": true }));
+                    hide_now(&app, !games::launcher_in_front(&app)).await;
+                    return;
+                }
+                if now_ms() - healed_at > 3600 {
+                    healed_at = now_ms();
+                    crate::debug::note("overlay", serde_json::json!({ "pageHeal": true }));
+                    awake(&app, true);
+                    send_to(&app, LABEL, "app:sleep", false);
+                    if let Some(w) = app.get_webview_window(LABEL) {
+                        crate::webview2::focus_page(&w);
+                    }
+                    send_to(&app, LABEL, "overlay:open", info_loop.clone());
+                }
             }
             let fg = l.system.foreground().await.and_then(|f| f["hwnd"].as_i64());
             let Some(fg) = fg else { continue };
@@ -525,9 +566,20 @@ pub async fn show(app: &AppHandle, info: Value) {
                 return;
             }
             let prev = *state(&app).prev_foreground.lock().unwrap();
-            if Some(fg) == prev {
-                // The game took focus back: claim it again for the menu.
+            // The same app/game in front again — its own window, or a
+            // sibling window of the same process (stores and Electron
+            // launchers swap windows and steal the foreground back):
+            // claim it again for the menu, and remember that window so
+            // closing hands focus back to the right place. Any other
+            // window is never fought, not even right after opening: a
+            // held PS belongs to the Xbox switcher, and stealing the
+            // foreground back from it would break that.
+            let same_app = prev.is_some_and(|p| p != 0 && winapi::window_pid(fg as isize) != 0 && winapi::window_pid(fg as isize) == winapi::window_pid(p as isize));
+            if Some(fg) == prev || same_app {
                 elsewhere = 0;
+                if same_app && Some(fg) != prev {
+                    *state(&app).prev_foreground.lock().unwrap() = Some(fg);
+                }
                 l.system.focus_window(hwnd).await;
                 if state(&app).focus_gen.load(Ordering::SeqCst) != token {
                     return;
@@ -537,9 +589,10 @@ pub async fn show(app: &AppHandle, info: Value) {
                     crate::webview2::focus_page(&w);
                 }
             } else {
-                // Somewhere else entirely (Game Bar, the Xbox switcher,
-                // another app): don't fight it for focus. If it stays
-                // there, the menu closes without throwing anyone back.
+                // Somewhere else entirely, well after opening (Game Bar,
+                // the Xbox switcher): don't fight it for focus. If it
+                // stays there, the menu closes without throwing anyone
+                // back, and the controller is the switcher's again.
                 elsewhere += 1;
                 if elsewhere >= 2 {
                     hide_now(&app, false).await;
@@ -644,6 +697,7 @@ pub fn set_covered(app: &AppHandle) {
 /// The page answered overlay:open: it is awake and the menu navigable.
 pub fn set_opened(app: &AppHandle) {
     state(app).opened.store(true, Ordering::SeqCst);
+    state(app).ack_at.store(now_ms(), Ordering::SeqCst);
 }
 
 /// The page has the exclusive-fullscreen game's picture up (overlay:backdrop).

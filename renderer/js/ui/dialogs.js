@@ -1039,6 +1039,33 @@ export function screenshotViewer(shots, index = 0, { onApply = null } = {}) {
 /* Info                                                                */
 /* ------------------------------------------------------------------ */
 
+// Progress with nothing to press: controller-only work that runs hidden
+// underneath (the console-system scripts) shows its progress here, in
+// the launcher, instead of a window asking for a keyboard. Back does
+// not cancel what is already running; the caller closes it with the
+// result. Returns the close function.
+export function busyDialog({ title, message = '' }) {
+  const root = h(
+    'div',
+    { class: 'overlay dialog-overlay' },
+    h(
+      'div',
+      { class: 'dialog' },
+      h('div', { class: 'dlg-title', text: t(title) }),
+      h('div', { class: 'match-loading' }, h('div', { class: 'spinner' })),
+      message ? h('div', { class: 'dlg-msg', html: escapeHtml(t(message)).replace(/\n/g, '<br>') }) : null
+    )
+  );
+  const ctl = mountOverlay(root, () => true, { dimApp: true });
+  sfx.open();
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    ctl.close();
+  };
+}
+
 export function infoDialog({ title, html }) {
   return new Promise((resolve) => {
     const body = h('div', { class: 'info-body', html });

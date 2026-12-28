@@ -59,8 +59,11 @@ O QUE O SCRIPT NAO MUDA
   rede.
 - NAO mexe no launcher nem nas configuracoes dele.
 - NAO desinstala nada e NAO apaga arquivo nenhum.
-- NAO pede senha nem segredo. So aparece a janela normal do
-  Windows pedindo permissao de administrador: clica em Sim.
+- NAO pede senha nem segredo, e NAO pede teclado nem mouse:
+  a confirmacao e no launcher, com o controle. Se o Windows
+  pedir permissao de administrador, confirma o Sim com o
+  controle (se essa tela estiver desligada no teu Windows,
+  nem aparece).
 - Toque no PS continua menu rapido; segurar PS continua Xbox.
 
 PASSO A PASSO (por partes, sem pressa)
@@ -71,16 +74,19 @@ PARTE 0 - Antes
   - Le a lista acima. Se algo nela tu nao quer, nao executa
     e me fala qual item e, que eu ajusto o script.
 
-PARTE 1 - Instalar
-  - Dois cliques em 1-Instalar-Sistema-Console.bat
-  - Janela do Windows pedindo permissao: clica em Sim.
-  - Na janela preta, digita S e aperta Enter para confirmar.
-  - Ele cria o ponto de restauracao primeiro. Se avisar que
-    nao conseguiu (comum se ja criou um nas ultimas 24h),
-    tu escolhe: continuar mesmo assim ou parar. Parar nao
-    mexe em nada.
-  - Espera aparecer "PRONTO" e aperta Enter para fechar.
-  - REINICIA o PC uma vez.
+PARTE 1 - Instalar (tudo pelo launcher, so com o controle)
+  - No launcher: Configuracoes > Sistema > Sistema console >
+    Ligar o modo console, e confirma com o controle.
+  - Se o Windows pedir permissao de administrador, confirma
+    o Sim com o controle. Nenhuma janela pede para digitar
+    nada: o script roda escondido e o resultado volta para
+    a tela do launcher.
+  - Ele cria o ponto de restauracao primeiro. Se nao
+    conseguir (comum se ja criou um nas ultimas 24h), o
+    launcher pergunta, com o controle: continuar mesmo
+    assim ou parar. Parar nao mexe em nada.
+  - Quando o launcher disser que deu certo, REINICIA o PC
+    uma vez.
   O que tu deve ver: PC liga e cai no AnyFSE com o nosso
   launcher de tela principal, igual hoje, sem icones nem
   barra de tarefas aparecendo.
@@ -106,9 +112,10 @@ PARTE 3 - Testar a emergencia (importante fazer uma vez)
     exato mesmo instalando de novo.)
 
 PARTE 4 - Se um dia quiser desfazer tudo
-  - Dois cliques em 3-Desfazer-Tudo.bat, Sim na janela do
-    Windows, S e Enter para confirmar.
-  - Reinicia o PC.
+  - No launcher: Configuracoes > Sistema > Sistema console >
+    Desfazer tudo, e confirma com o controle. Se o Windows
+    pedir permissao, confirma o Sim com o controle.
+  - Quando o launcher disser que deu certo, reinicia o PC.
   O que tu deve ver: tudo como era antes de instalar:
   icones, barra, busca, widgets e servicos de fundo.
   Se o arquivo de estado sumir, o script avisa e indica o

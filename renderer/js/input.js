@@ -587,6 +587,28 @@ function poll(now) {
  */
 let gamepadApi = false;
 
+/**
+ * Which road the quick-menu page reads the controller by, given the
+ * "Block Controller in Games" setting and the passthrough's real state.
+ * The setting alone must never decide: with it on but the virtual
+ * controller unable to start (the USB/IP driver missing, say), the real
+ * controller is still visible to the page, and a page that skipped the
+ * Gamepad API on the setting's word alone showed a menu that opened and
+ * closed on PS but never moved — over Hydra and Epic, in the report that
+ * named this. Only a passthrough that is actually enabled hides the real
+ * pad and mutes the virtual one behind the menu, so only then is the
+ * helper the menu's road; 'starting' waits for the state to settle (the
+ * helper already brings the presses meanwhile, and touching the Gamepad
+ * API then would make Chromium read the virtual pad behind games).
+ */
+export function overlayPadRoad(settingOn, st) {
+  if (!settingOn) return 'gamepad';
+  if (st && st.enabled) return 'helper';
+  if (!st) return 'starting';
+  if (st.error || ['missing', 'nodriver', 'error', 'denied'].includes(st.viiper) || ['missing', 'denied', 'error'].includes(st.hidhide)) return 'gamepad';
+  return 'starting';
+}
+
 export function useGamepadApi() {
   if (gamepadApi) return;
   gamepadApi = true;

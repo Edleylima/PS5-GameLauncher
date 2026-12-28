@@ -1403,7 +1403,17 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
         "net:test" => crate::nettest::test().await,
         "console:status" => Ok(crate::consolesystem::status()),
-        "console:run" => crate::consolesystem::run(&arg_str(&args, 0)),
+        // Hidden and waited on (the result comes back into the tab), so
+        // it runs off the async runtime like the other blocking calls.
+        "console:run" => {
+            let action = arg_str(&args, 0);
+            let sem_ponto = truthy(&arg(&args, 1));
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::consolesystem::run(&action, sem_ponto)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {

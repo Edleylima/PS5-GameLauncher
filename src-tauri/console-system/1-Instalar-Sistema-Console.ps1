@@ -20,22 +20,41 @@
 #     drivers, rede nem no launcher.
 #   - Nao desinstala nada. Nao apaga arquivo nenhum.
 #   - Nao pede senha nem segredo (so o "Sim" normal do Windows
-#     pedindo permissao de administrador).
+#     pedindo permissao de administrador, confirmavel com o controle).
+#   - Nao pede para digitar nada: a confirmacao e no launcher.
 #
 #  Para voltar tudo como hoje: rode o 3-Desfazer-Tudo.bat
 # ============================================================
 
+param([switch]$SemPontoNovo, [string]$Resultado)
+
 $ErrorActionPreference = 'Stop'
+# --- Sem teclado: quem confirma e o launcher, com o controle. ---
+# Este script nunca pede para digitar nada. O resultado volta para o
+# launcher num arquivo JSON (status/mensagem/proximo passo), e qualquer
+# erro tambem volta por ele, sem janela azul esperando Enter.
+function Escrever-Resultado($status, $mensagem, $proximo) {
+    if ($Resultado) {
+        [ordered]@{ status = $status; mensagem = $mensagem; proximo = $proximo } |
+            ConvertTo-Json | Set-Content -Path $Resultado -Encoding UTF8
+    }
+}
+trap {
+    Escrever-Resultado 'erro' ("Deu erro: " + $_.Exception.Message) 'Nada mais foi mexido depois do erro. Tenta de novo pela aba Sistema console; se algo tiver mudado, usa Desfazer tudo.'
+    exit 1
+}
+
 
 # --- Pede permissao de administrador (janela normal do Windows) ---
 $identidade = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal  = New-Object Security.Principal.WindowsPrincipal($identidade)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host 'Pedindo permissao de administrador... clica em Sim na janela do Windows.'
-    Start-Process powershell.exe -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`""
-    )
-    exit
+    $argumentos = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+        '-File', "`"$PSCommandPath`"")
+    if ($SemPontoNovo) { $argumentos += '-SemPontoNovo' }
+    if ($Resultado) { $argumentos += @('-Resultado', "`"$Resultado`"") }
+    $elevado = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $argumentos
+    exit $elevado.ExitCode
 }
 
 # --- Pastas de estado e registro ---
@@ -50,36 +69,25 @@ function Registrar($mensagem) {
     Write-Host $mensagem
 }
 
-Write-Host ''
-Write-Host '=== SISTEMA CONSOLE - INSTALAR ==='
-Write-Host 'Fecha os jogos antes de continuar. Nada sera desinstalado.'
-Write-Host ''
-$confirma = Read-Host 'Continuar? Digita S e aperta Enter (qualquer outra coisa cancela)'
-if ($confirma -ne 'S' -and $confirma -ne 's') {
-    Write-Host 'Cancelado. Nada foi mexido.'
-    Read-Host 'Aperta Enter para fechar'
-    exit
-}
+Registrar '=== SISTEMA CONSOLE - INSTALAR ==='
 
 # --- 1) Ponto de restauracao PRIMEIRO ---
-Registrar 'Criando ponto de restauracao...'
-try {
-    Enable-ComputerRestore -Drive 'C:\' -ErrorAction SilentlyContinue
-    Checkpoint-Computer -Description 'Antes do Sistema Console' -RestorePointType 'MODIFY_SETTINGS'
-    Registrar 'Ponto de restauracao criado.'
-} catch {
-    Write-Host ''
-    Write-Host 'ATENCAO: nao consegui criar o ponto de restauracao.'
-    Write-Host 'Motivo comum: ja foi criado um nas ultimas 24 horas, ou a'
-    Write-Host 'Protecao do Sistema esta desligada para o disco C:.'
-    Write-Host "Detalhe: $($_.Exception.Message)"
-    $seguir = Read-Host 'Continuar MESMO ASSIM, sem ponto novo? Digita S para continuar'
-    if ($seguir -ne 'S' -and $seguir -ne 's') {
-        Registrar 'Parado: sem ponto de restauracao, usuario preferiu nao continuar.'
-        Read-Host 'Aperta Enter para fechar'
-        exit
+# Se nao der para criar, o script para SEM mexer em nada e avisa o
+# launcher (status sem-ponto): la, com o controle, a pessoa escolhe
+# continuar mesmo assim (roda de novo com -SemPontoNovo) ou parar.
+if ($SemPontoNovo) {
+    Registrar 'Continuando sem ponto de restauracao novo, como confirmado no launcher.'
+} else {
+    Registrar 'Criando ponto de restauracao...'
+    try {
+        Enable-ComputerRestore -Drive 'C:\' -ErrorAction SilentlyContinue
+        Checkpoint-Computer -Description 'Antes do Sistema Console' -RestorePointType 'MODIFY_SETTINGS'
+        Registrar 'Ponto de restauracao criado.'
+    } catch {
+        Registrar "Nao consegui criar o ponto de restauracao: $($_.Exception.Message)"
+        Escrever-Resultado 'sem-ponto' 'Nao consegui criar o ponto de restauracao. Motivo comum: ja foi criado um nas ultimas 24 horas, ou a Protecao do Sistema esta desligada para o disco C:. Nada foi mexido ainda.' 'Voce pode continuar mesmo assim, sem ponto novo, ou parar aqui. Parar nao mexe em nada.'
+        exit 2
     }
-    Registrar 'Usuario escolheu continuar sem ponto de restauracao novo.'
 }
 
 # --- Listas exatas do que muda ---
@@ -239,21 +247,6 @@ if (Test-Path $batEmergencia) {
     Registrar 'AVISO: nao achei o 2-Abrir-Area-de-Trabalho.bat do lado deste script. Atalho nao criado.'
 }
 
-Write-Host ''
-Write-Host '=== PRONTO ==='
-Write-Host 'Agora REINICIA o PC uma vez. Ao ligar, ele cai no AnyFSE com o'
-Write-Host 'nosso launcher de tela principal, igual hoje, so que sem icones'
-Write-Host 'nem barra de tarefas aparecendo e com menos coisa de fundo.'
-Write-Host ''
-Write-Host 'Confere depois de reiniciar:'
-Write-Host ' 1. Launcher abriu sozinho como tela principal.'
-Write-Host ' 2. Toque no PS abre o menu rapido; segurar PS abre o Xbox.'
-Write-Host ' 3. Um jogo abre normal (Steam ou Epic) e o controle responde.'
-Write-Host ' 4. Emergencia: roda o 2-Abrir-Area-de-Trabalho.bat e ve a'
-Write-Host '    area de trabalho voltar. Depois roda este instalar de novo'
-Write-Host '    para voltar ao modo console (o estado original fica guardado).'
-Write-Host ''
-Write-Host 'Se algo sair diferente do esperado: roda o 3-Desfazer-Tudo.bat'
-Write-Host 'e reinicia o PC.'
 Registrar 'Instalacao do Sistema Console concluida.'
-Read-Host 'Aperta Enter para fechar'
+Escrever-Resultado 'ok' 'Modo console ligado: icones escondidos, barra de tarefas se escondendo sozinha e menos coisa de fundo.' 'Reinicia o PC uma vez. Ao ligar, ele cai no launcher como tela principal, igual hoje. Confere: toque no PS abre o menu rapido, segurar PS abre o Xbox e um jogo abre normal. Se algo sair diferente, usa Desfazer tudo aqui na aba.'
+exit 0

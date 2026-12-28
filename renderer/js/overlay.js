@@ -4,7 +4,7 @@
 
 import { state, on, emit, loadState, api } from './state.js';
 import { initDualsense } from './dualsense.js';
-import { setHandler, setGamepadPolling, useGamepadApi, externalAction } from './input.js';
+import { setHandler, setGamepadPolling, useGamepadApi, externalAction, overlayPadRoad } from './input.js';
 import { configureSound, unlockAudio, setSoundPacks, resetAudio, withBuiltinPacks } from './sound.js';
 import { topOverlay } from './ui/overlay.js';
 import { watchFocusRings } from './ui/focusfx.js';
@@ -44,6 +44,24 @@ function applySettings() {
       .catch(() => {});
   }
   updateClock();
+  applyPadRoad();
+}
+
+/**
+ * The menu's controller road follows the passthrough's real state, not
+ * the setting alone (see overlayPadRoad in input.js): actually enabled,
+ * the helper brings the real pad's presses and this page never touches
+ * the Gamepad API (its muted virtual pad would cost CPU behind games);
+ * unable to start, this page reads the controller itself, exactly like
+ * the launcher page already did. Re-applied on every state change,
+ * settings change and menu open, so toggling the option while this page
+ * is loaded cannot strand the menu on the wrong road either.
+ */
+function applyPadRoad() {
+  const road = overlayPadRoad(!!state.settings.controllerPassthrough, state.passthrough);
+  if (road === 'gamepad') useGamepadApi();
+  setGamepadPolling(road !== 'helper');
+  return road;
 }
 
 function updateClock() {
@@ -71,11 +89,12 @@ async function main() {
   // keyboard already works there. Either road alone moves the menu, so
   // one going quiet cannot leave it open with a dead controller; input.js
   // drops the same press arriving by both. Polling stops by itself while
-  // the window is hidden or asleep behind a game. With controller
-  // passthrough the browser never touches the Gamepad API (its virtual
-  // pad would cost CPU behind games), exactly like the launcher page.
-  if (!state.settings.controllerPassthrough) useGamepadApi();
-  setGamepadPolling(true);
+  // the window is hidden or asleep behind a game. Which road is live
+  // follows the passthrough's real state (applyPadRoad), never the
+  // setting alone: on but unable to start, this page reads the pad
+  // itself; actually enabled, the helper brings it and the Gamepad API
+  // stays untouched, exactly like the launcher page.
+  applyPadRoad();
 
   let clockTimer = 0;
   const startClock = () => {
@@ -142,7 +161,26 @@ async function main() {
     api.overlayBackdrop().catch(() => {});
   };
 
+  // Controller passthrough (the quick menu's controller rows show it, and
+  // its real state picks this page's controller road).
+  const setPassthrough = (st) => {
+    state.passthrough = st || null;
+    applyPadRoad();
+    emit('passthrough');
+  };
+  api.on('passthrough:state', setPassthrough);
+  api.passthroughStatus().then(setPassthrough).catch(() => {});
+
   api.on('overlay:open', (info) => {
+    // Awake and navigable, whatever order the host's sleep signal landed
+    // in: a menu that shows but cannot move is the failure this prevents.
+    state.asleep = false;
+    document.body.classList.remove('asleep');
+    applyPadRoad();
+    // The state as the menu opens, not as this page loaded: the option
+    // may have been toggled, or failed to start, since. Asked once per
+    // open, never watched while a game runs.
+    api.passthroughStatus().then(setPassthrough).catch(() => {});
     clearTimeout(captureTimer);
     clearTimeout(quick.closedTimer);
     quick.endPrewarm();
@@ -170,14 +208,17 @@ async function main() {
     // open and frozen over the game.
     if (api.overlayOpened) api.overlayOpened().catch(() => {});
   });
+  // The host checks the page is still alive while the menu is up over any
+  // app or game; answering proves navigation can reach it. If the menu
+  // somehow is not open, opening it here heals that too.
+  api.on('overlay:ping', () => {
+    state.asleep = false;
+    document.body.classList.remove('asleep');
+    applyPadRoad();
+    if (!quick.ctl && !capture) quick.open();
+    if (api.overlayOpened) api.overlayOpened().catch(() => {});
+  });
   api.on('overlay:toast', (n) => toast({ ...n, sound: true }));
-  // Controller passthrough (the quick menu's controller rows show it).
-  const setPassthrough = (st) => {
-    state.passthrough = st || null;
-    emit('passthrough');
-  };
-  api.on('passthrough:state', setPassthrough);
-  api.passthroughStatus().then(setPassthrough).catch(() => {});
   initDualsense();
   watchFocusRings();
   // In-game sleep: close the audio output until the next menu or notification.
