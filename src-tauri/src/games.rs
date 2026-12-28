@@ -688,6 +688,9 @@ pub fn on_change(app: &AppHandle, list: Value) {
             controller::apply_passthrough(&app, false).await;
         });
     }
+    // A started game's remembered FPS limit goes back onto its RTSS
+    // profile if it is not there (chosen while RTSS was closed).
+    crate::fpslimit::on_running(app, &list);
     // A Steam game's achievements are watched while it runs (their pop-ups).
     crate::achievements::on_running(app, &list);
     // Recording follows the game: OBS's replay buffer runs while one is open.

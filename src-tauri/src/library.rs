@@ -531,7 +531,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             // Already in the library as a shortcut to the emulator: keep its history.
             let old = if s(r, "source") == "emulator" { list.iter().find(|o| rom_shortcut(o) == Some(fi)).cloned() } else { None };
             if let (Some(old), Some(m)) = (&old, ng.as_object_mut()) {
-                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "offHome", "homePin", "pauseMode", "controllerMode", "padEmulation"] {
+                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "offHome", "homePin", "pauseMode", "controllerMode", "padEmulation", "fpsLimit"] {
                     if let Some(v) = old.get(k) {
                         m.insert(k.into(), v.clone());
                     }
@@ -1070,7 +1070,7 @@ pub async fn set_custom_art(app: &AppHandle, id: &str, kind: &str, file: &Path) 
 pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
     let Some(p) = patch.as_object() else { return Value::Null };
     let done = with_game(app, id, |g| {
-        for k in ["name", "favorite", "hidden", "offHome", "homePin", "category", "appTab", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "themeMusicVolume"] {
+        for k in ["name", "favorite", "hidden", "offHome", "homePin", "category", "appTab", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "themeMusicVolume", "fpsLimit"] {
             if let Some(v) = p.get(k) {
                 g.insert(k.into(), v.clone());
             }
@@ -1083,6 +1083,12 @@ pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
         // padEmulation: anything else follows the setting.
         if p.contains_key("padEmulation") && !g.get("padEmulation").and_then(|v| v.as_str()).is_some_and(|m| ["dualsense", "dualshock4", "xbox360"].contains(&m)) {
             g.remove("padEmulation");
+        }
+        // fpsLimit: 0 (off) or 10-240 for this game alone; anything
+        // else is stored as off rather than a number RTSS would refuse.
+        if p.contains_key("fpsLimit") {
+            let n = crate::fpslimit::sanitize_limit(&g["fpsLimit"]);
+            g.insert("fpsLimit".into(), json!(n));
         }
         if let Some(tm) = p.get("themeMusic") {
             // Options › Theme Music: off, a chosen track or file; nothing = found automatically.
@@ -1173,6 +1179,10 @@ pub fn add_playtime(app: &AppHandle, id: &str, minutes: i64) {
     let found = with_game(app, id, |g| {
         let total = g.get("playtime").map(crate::util::num).unwrap_or(0.0) as i64 + minutes;
         g.insert("playtime".into(), json!(total));
+        if minutes > 0 {
+            let last = g.get("lastPlayed").map(crate::util::num).unwrap_or(0.0) as i64;
+            g.insert("lastPlayed".into(), json!(last.max(now_ms())));
+        }
     });
     if found.is_some() {
         save(app);

@@ -36,6 +36,7 @@ export class SettingsView {
     on('inputs', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('soundpacks', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('passthrough', () => this.active && this.cat && this.cat.id === 'system' && rerender());
+    on('network', () => this.active && this.cat && this.cat.id === 'system' && rerender());
     on('capture-state', () => this.active && this.cat && this.cat.id === 'captures' && rerender());
     on('capture-encoders', () => this.active && this.cat && this.cat.id === 'captures' && rerender());
     on('brightness', () => this.active && this.cat && this.cat.id === 'screen' && rerender());

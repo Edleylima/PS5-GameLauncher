@@ -18,6 +18,25 @@ import { t, language } from '../i18n.js';
 import { overlayLight } from './ps5light.js';
 
 const cache = new Map(); // appId -> the last answer
+// V61 profile level: unlocked counts remembered per game as pages are
+// opened (never scanned in the background), so the level only grows from
+// what was actually read on this PC.
+const SUMMARY_KEY = 'v61-achievements-summary';
+function rememberSummary(id, d) {
+  if (!d || !d.known) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(SUMMARY_KEY) || '{}');
+    all[id] = Math.max(Number(all[id]) || 0, Number(d.unlocked) || 0);
+    localStorage.setItem(SUMMARY_KEY, JSON.stringify(all));
+  } catch {}
+}
+export function achievementsUnlockedTotal() {
+  try {
+    return Object.values(JSON.parse(localStorage.getItem(SUMMARY_KEY) || '{}')).reduce((n, v) => n + (Number(v) || 0), 0);
+  } catch {
+    return 0;
+  }
+}
 const pending = new Map();
 let listening = false;
 
@@ -90,7 +109,10 @@ export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
   const p = api
     .achievements(id, { lang: language(), refresh, rarity })
     .then((d) => {
-      if (d) cache.set(id, d);
+      if (d) {
+        cache.set(id, d);
+        rememberSummary(id, d);
+      }
       return d || null;
     })
     .catch(() => cache.get(id) || null)

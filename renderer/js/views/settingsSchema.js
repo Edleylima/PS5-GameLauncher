@@ -25,7 +25,9 @@ import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
 import { browseFiles, addGameFolder, addGameFiles, showFolder, openFileManager, pickGameExe } from '../ui/filebrowser.js';
 import { loadEmulators, emulatorItems } from './emulators.js';
 import { loadEncoders, encoderItems } from './captureEncoders.js';
-import { clearAchievementsCache } from '../ui/achievements.js';
+import { clearAchievementsCache, achievementsUnlockedTotal } from '../ui/achievements.js';
+import { profileLevel } from '../profilelevel.js';
+import { gamesIn, playtimeOf } from '../state.js';
 import {
   sys,
   setVolume,
@@ -57,6 +59,7 @@ import {
 } from '../system.js';
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText } from '../discord.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
+import { sanitizeQuickMenuStyle } from '../ui/quickorder.js';
 import { t } from '../i18n.js';
 
 const onOff = (key, label, desc) => ({ type: 'toggle', key, label, desc });
@@ -493,6 +496,36 @@ async function saveRa(patch) {
     pushNotification({ error: true, title: 'RetroAchievements', body: String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system', template: 'A' });
   }
 }
+// Connection test (V61): runs only when asked, result lives on this screen.
+let netTest = { busy: false, result: null, error: '' };
+function connectionItems() {
+  const r = netTest.result;
+  return [
+    {
+      type: 'action',
+      icon: 'refresh',
+      label: netTest.busy ? 'Testing connection…' : 'Test Connection',
+      desc: 'Measures ping, download and upload. It uses up to about 33 MB of data and runs only when you ask — nothing runs while you play.',
+      disabled: netTest.busy,
+      run: async () => {
+        if (netTest.busy || !api.netTest) return;
+        netTest = { busy: true, result: null, error: '' };
+        emit('network');
+        try {
+          netTest = { busy: false, result: await api.netTest(), error: '' };
+        } catch (e) {
+          netTest = { busy: false, result: null, error: String((e && e.message) || e || 'Test failed') };
+        }
+        emit('network');
+      },
+    },
+    { type: 'info', label: 'Ping', value: r ? `${r.pingMs} ms` : '—' },
+    { type: 'info', label: 'Download', value: r ? `${r.downMbps} Mbps` : '—' },
+    { type: 'info', label: 'Upload', value: r ? `${r.upMbps} Mbps` : '—' },
+    ...(netTest.error ? [{ type: 'note', label: netTest.error }] : []),
+  ];
+}
+
 function achievementItems() {
   const items = [
     onOff('steamAchievements', 'Show Steam Achievements', 'Your progress in Steam games on Home and in the game’s hub, and a pop-up for each one you unlock while you play.'),
@@ -1610,6 +1643,19 @@ export function buildSchema(router) {
               label: 'Interface Size',
               options: [80, 90, 100, 110, 125].map((n) => ({ value: n, label: `${n}%` })),
             },
+            {
+              type: 'choice',
+              key: 'qmStyle',
+              label: 'Quick Menu Style',
+              icon: 'guide',
+              get: () => sanitizeQuickMenuStyle(state.settings.qmStyle),
+              options: [
+                { value: 'classic', label: 'Classic' },
+                { value: 'panel', label: 'New Panel' },
+                { value: 'info', label: 'New Panel With Information' },
+              ],
+              desc: 'Classic is the quick menu as it has always been. New Panel puts Home, the running game, Controllers, Notifications and Power in a large row, with the other shortcuts grouped below and the usual cards and panels. New Panel With Information adds an information centre — game updates, free games in the menu only, downloads, achievements, friends online, news and free space — read when the menu opens, never watched while you play. Your Customize order and hidden shortcuts stay as they are in every style.',
+            },
             onOff('reduceMotion', 'Reduce Motion'),          ],
         },
       ],
@@ -1667,6 +1713,7 @@ export function buildSchema(router) {
           label: 'Performance',
           items: () => [
             onOff('performanceMode', 'Performance Mode', 'Free the processor for the game: close the other stores, pause downloads that can be paused, give the game high priority and use the High performance power plan while it runs. Everything is put back when the game closes, and tools in Apps, like DS4Windows and MSI Afterburner, are never closed. If any part fails, the game still opens.'),
+            onOff('fpsLimiter', 'FPS Limit in the Quick Menu', 'In a running game, the Quick Menu game panel gains an FPS limit for that game alone: Off, 30, 45, 60, 90, 120 or fine adjustment one by one, with the current FPS beside it. It uses RivaTuner Statistics Server, which comes with MSI Afterburner, and changes the limit without leaving the game. Nothing runs in the background while you play: RTSS holds the limit, and the launcher only reads the current FPS while the panel is open. If RTSS is not installed or not running, the panel says so and nothing changes. The limit is remembered per game.'),
             ...(state.settings.performanceMode ? [
               onOff('performanceCloseStores', 'Close the Other Stores', 'After the game starts, close the other store apps. The game’s own store stays open, and local shortcuts keep Steam and the EA App open. A store with a known download that could not be paused stays open too; downloads inside Ubisoft Connect or the EA App cannot be detected.'),
               onOff('performancePauseDownloads', 'Pause Downloads', 'Before the game opens, pause Steam downloads (Steam restarts in the background, so opening can take a little longer) and downloads running through the launcher. The Epic Games Launcher does not let downloads be paused from outside, so an Epic download keeps Epic open instead. Paused downloads stay paused until you resume them.'),
@@ -1684,6 +1731,7 @@ export function buildSchema(router) {
       desc: 'Software, language, startup and debug',
       sections: [
         { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
+        { label: 'Connection', items: connectionItems },
         {
           label: 'Language',
           items: () => [
@@ -1728,6 +1776,8 @@ export function buildSchema(router) {
           label: 'Profile',
           items: () => [
             { type: 'text', key: 'profileName', label: 'Profile Name' },
+            onOff('profileLevel', 'Profile Level', 'Your level beside your avatar and profile name, from hours played and achievements unlocked. It is calculated when the profile shows; nothing runs while you play.'),
+            { type: 'info', label: 'Level', value: (() => { const p = profileLevel(gamesIn('game').reduce((n, g) => n + playtimeOf(g), 0), achievementsUnlockedTotal()); return `Level ${p.level} · ${p.hours}h · ${p.unlocked}`; })() },
             {
               type: 'choice',
               key: 'avatar',

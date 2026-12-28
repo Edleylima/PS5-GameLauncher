@@ -291,7 +291,7 @@ export class HubPanel {
           <div class="card-head">${icon('bag')}<span>${t('App')}</span></div>
           <div class="stats3 app-stats">
             <div><b>${escapeHtml(t(running ? 'Running' : 'Not running'))}</b><span>${t('Status')}</span></div>
-            <div><b>${lastActive(g) ? escapeHtml(shortAgo(lastActive(g))) : '—'}</b><span>${t('Last opened')}</span></div>
+            <div><b>${lastActive(g) ? escapeHtml(timeAgo(lastActive(g))) : '—'}</b><span>${t('Last opened')}</span></div>
             <div><b>${g.launchCount || 0}</b><span>${t('Launches')}</span></div>
           </div>
           <div class="card-foot">${escapeHtml(t('Added {date}', { date: fmtDate(g.addedAt) }))}</div>`
@@ -299,7 +299,7 @@ export class HubPanel {
           <div class="card-head">${icon('clock')}<span>${t('Your Activity')}</span></div>
           <div class="stats3">
             <div><b>${pt ? fmtPlaytime(pt) : '—'}</b><span>${t('Play time')}</span></div>
-            <div><b>${lastActive(g) ? escapeHtml(shortAgo(lastActive(g))) : '—'}</b><span>${t('Last played')}</span></div>
+            <div><b>${lastActive(g) ? escapeHtml(timeAgo(lastActive(g))) : '—'}</b><span>${t('Last played')}</span></div>
             <div><b>${g.launchCount || 0}</b><span>${t('Launches')}</span></div>
           </div>
           <div class="card-foot">${escapeHtml(t('Added {date}', { date: fmtDate(g.addedAt) }))}</div>`,

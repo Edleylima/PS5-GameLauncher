@@ -4,6 +4,30 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.61.0': {
+    from: '2.60.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["An FPS Limit in the Quick Menu", "With a game running, its Quick Menu panel now has an FPS limit for that game alone: Off, 30, 45, 60, 90, 120, or fine adjustment one by one with left and right, and the current FPS beside it. It changes without leaving the game and is remembered per game. It uses RivaTuner Statistics Server, which comes with MSI Afterburner: RTSS holds the limit, so nothing new runs in the background while you play, and the launcher only reads the current FPS while the panel is open. If RTSS is not installed or not running, the panel says so plainly instead of pretending. Turn it off in Settings \u203a Games \u203a Performance \u203a FPS Limit in the Quick Menu."],
+          ["Three Quick Menu Styles", "Settings \u203a Appearance \u203a Quick Menu Style now offers Classic, New Panel and New Panel With Information. Classic is the menu exactly as it was and stays the default. New Panel puts Home, Back to Game, Controllers, Notifications and Power in a large row, with every other shortcut grouped below with its label, the usual cards above and the same panels on the right. Customize order and hidden shortcuts are kept in every style, and the choice is remembered."],
+          ["Information Centre in the Menu", "New Panel With Information adds game updates with download or resume, free games in the menu only, downloads with speed and time left, the latest and next achievement, Steam friends online, a real Steam deal and free space. It is read when the menu opens and never watched while you play. Free games only open their Epic page here; nothing is claimed for you, and they do not return to the home screen. News is labelled as a Steam deal, not your wishlist: the launcher has no stable route to your wishlist, so it never pretends otherwise."],
+        ],
+      },
+      {
+        id: 'console', icon: 'guide', title: 'Console Extras',
+        items: [
+          ["Steam Achievements Without Watching", "Achievements show on the game page and hub, read when you open them. Nothing watches or pops up while you play."],
+          ["Play Time Statistics", "Hours, last played and launches per game, summed when a game closes."],
+          ["Connection Test", "Ping, download and upload in Settings \u203a System \u203a Connection, only when you ask."],
+          ["Sleep Timer", "Turn the PC off in 30 or 60 minutes from the Power menu; Windows counts down and warns."],
+          ["Download Ready, After the Game", "A finished download waits and shows when you are back in the launcher, never over a game."],
+          ["Profile With Level", "Your avatar and profile show a level from hours played and achievements unlocked."],
+        ],
+      },
+    ],
+  },
   '2.60.0': {
     from: '2.59.0',
     sections: [

@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS = {
   overlayHotkey: true,
   pauseGames: true,
   performanceMode: false,
+  fpsLimiter: true,
   performanceCloseStores: true,
   performancePauseDownloads: true,
   pauseDownloadsWhilePlaying: false,
@@ -100,6 +101,7 @@ const DEFAULT_SETTINGS = {
   performancePowerPlan: true,
   performancePreviousPowerPlan: null,
   qmHidden: [],
+  qmStyle: 'classic',
   restoreOnExit: true,
   welcomeScreen: true,
   // First-time setup finished or skipped (people who used the launcher before it existed: true)
@@ -136,11 +138,11 @@ const DEFAULT_SETTINGS = {
   notif_party: 'always',
   notif_controller: 'always',
   notif_game: 'always',
-  notif_trophy: 'always',
+  notif_trophy: 'notInGame',
   notif_library: 'notInGame',
   notif_system: 'always',
   notif_capture: 'always',
-  notif_downloads: 'always',
+  notif_downloads: 'notInGame',
   // Captures (recording through OBS Studio, see main/obs.js)
   captureEnabled: false,
   captureDir: '', // '' = Videos\PS5 Game Launcher
@@ -569,6 +571,7 @@ function start() {
       const g = library.find(id);
       if (g && minutes > 0) {
         g.playtime = (g.playtime || 0) + minutes;
+        g.lastPlayed = Math.max(g.lastPlayed || 0, Date.now());
         library.save();
       }
       send('game:exited', { id, minutes, shortLived: minutes < 1 });
@@ -2259,9 +2262,29 @@ function start() {
     return { fullscreen: win.isFullScreen() };
   });
 
+  ipcMain.handle('net:test', async () => {
+    // Electron mirror of nettest.rs (Cloudflare endpoints, capped data).
+    const t0 = Date.now();
+    await fetch('https://speed.cloudflare.com/__down?bytes=0');
+    const pingMs = Date.now() - t0;
+    const t1 = Date.now();
+    const res = await fetch('https://speed.cloudflare.com/__down?bytes=25000000');
+    const buf = await res.arrayBuffer();
+    const downMbps = Math.round((buf.byteLength * 8) / ((Date.now() - t1) / 1000) / 1e5) / 10;
+    let upMbps = 0;
+    try {
+      const t2 = Date.now();
+      await fetch('https://speed.cloudflare.com/__up', { method: 'POST', body: new Uint8Array(8000000) });
+      upMbps = Math.round((8000000 * 8) / ((Date.now() - t2) / 1000) / 1e5) / 10;
+    } catch {}
+    return { pingMs, downMbps, upMbps };
+  });
   ipcMain.handle('power:action', (_e, action) => {
     const run = (cmd, args) => execFile(cmd, args, { windowsHide: true }, () => {});
     if (action === 'shutdown') run('shutdown', ['/s', '/t', '0']);
+    else if (action === 'shutdown-1800') run('shutdown', ['/s', '/t', '1800']);
+    else if (action === 'shutdown-3600') run('shutdown', ['/s', '/t', '3600']);
+    else if (action === 'shutdown-cancel') run('shutdown', ['/a']);
     else if (action === 'restart') run('shutdown', ['/r', '/t', '0']);
     else if (action === 'sleep') {
       run('powershell', [

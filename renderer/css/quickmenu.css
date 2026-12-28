@@ -2587,3 +2587,734 @@ html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--
   background: var(--green, #34c66a);
   box-shadow: 0 0 0.8rem var(--green, #34c66a);
 }
+
+/* FPS limit presets (V61): pills in the panel's own language — the
+   chosen one filled, the focused one ringed, like the round buttons. */
+.qp-fps-presets {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  width: 100%;
+  padding: 0 1.4rem;
+}
+
+.qp-fps-pill {
+  flex: 1;
+  min-width: 0;
+  padding: 1.5rem 0.2rem;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 1.95rem;
+  font-weight: 300;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.18s, box-shadow 0.18s, transform 0.25s var(--ease-out), color 0.054s steps(1, end);
+}
+
+.qp-fps-pill:first-child { flex: 1.85; }
+
+.qp-fps-pill.on {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.qp-row.focused .qp-fps-pill.sel {
+  background: rgb(var(--fill));
+  color: #141414;
+  box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.35), 0 0.8rem 2.4rem rgba(0, 0, 0, 0.4);
+  transform: scale(1.05);
+}
+
+/* The fine adjustment's number, beside its slider. */
+.qp-range-val {
+  flex: none;
+  min-width: 11rem;
+  text-align: right;
+}
+
+/* The RTSS status line wraps instead of truncating: it is the honest
+   explanation when a limit cannot bite. */
+.qp-row.qp-fps-status .qp-sub {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+/* ---- V61 quick-menu styles: New Panel / New Panel With Information ---- */
+/* Classic above is untouched. The panel styles share the approved mock:
+   a shell along the bottom (large frequent row, grouped bar with labels,
+   prompts in its foot), cards or the information centre above it, and
+   the existing panels on the right. */
+.qm.style-panel .qm-top,
+.qm.style-info .qm-top {
+  top: 2.6rem;
+  right: 8.8rem;
+}
+.qm.style-info .qm-clock {
+  font-size: 2.4rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+.qm.style-panel .qm-shade,
+.qm.style-info .qm-shade {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0.48) 48%, rgba(0, 0, 0, 0.72) 100%);
+}
+
+.qm-shell {
+  position: absolute;
+  left: min(6.4rem, 3.4vw);
+  right: min(6.4rem, 3.4vw);
+  bottom: 2.4rem;
+  height: min(37.6rem, 35vh);
+  padding: min(2.5rem, 2.3vh) min(3.4rem, 1.8vw) min(1.6rem, 1.5vh);
+  border-radius: 2.8rem;
+  background: rgba(17, 19, 26, 0.95);
+  box-shadow: 0 2.4rem 7rem rgba(0, 0, 0, 0.55), inset 0 0 0 0.1rem rgba(255, 255, 255, 0.05);
+  transform: translateY(112%);
+  transition: transform 0.3s var(--ps5-blast);
+  display: flex;
+  flex-direction: column;
+}
+.qm.open .qm-shell {
+  transform: none;
+}
+.qm.closing .qm-shell {
+  transform: translateY(112%);
+}
+.qm-frequent-row {
+  flex: none;
+  display: flex;
+  gap: 1.6rem;
+}
+.qm-frequent {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: min(11.8rem, 11vh);
+  border-radius: 1.8rem;
+  background: rgba(35, 38, 48, 0.94);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 1rem 1.2rem;
+  --fx-r: 1.8rem;
+  transition: background 0.18s, color 0.18s, transform 0.25s var(--ease-out);
+}
+.qm-frequent .qm-ic {
+  display: grid;
+  place-items: center;
+  font-size: 3rem;
+  line-height: 1;
+}
+.qm-frequent .qm-ic svg {
+  width: 3rem;
+  height: 3rem;
+}
+.qm-frequent-label {
+  max-width: 100%;
+  font-size: min(2.3rem, 2.15vh);
+  font-weight: 650;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qm-frequent-sub {
+  min-height: 1.9rem;
+  max-width: 100%;
+  font-size: min(1.6rem, 1.5vh);
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.58);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qm-frequent.active:not(.focused) {
+  background: rgba(52, 56, 70, 0.97);
+}
+.qm-frequent.focused {
+  background: #f4f5f7;
+  color: #111318;
+  transform: scale(1.012);
+}
+.qm-frequent.focused .qm-frequent-sub {
+  color: rgba(17, 19, 24, 0.62);
+}
+.qm-frequent .qm-badge {
+  top: 1.1rem;
+  right: 1.2rem;
+}
+.qm-frequent .qm-batt {
+  position: absolute;
+  right: 1.2rem;
+  bottom: 1.1rem;
+  display: none;
+}
+.qm-frequent.has-batt .qm-batt {
+  display: block;
+}
+.qm-shell-divider {
+  flex: none;
+  height: 0.1rem;
+  margin: min(2.2rem, 2vh) 0 min(1.4rem, 1.3vh);
+  background: rgba(255, 255, 255, 0.09);
+}
+.qm-shell .qm-bar {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  height: auto;
+  background: none;
+  transform: none;
+  transition: none;
+}
+.qm-shell .qm-bar-row {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.qm.style-panel .qm-shell .qm-btn,
+.qm.style-info .qm-shell .qm-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: min(11rem, 10.2vh);
+  border-radius: 1.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.7rem;
+  padding-top: 0.4rem;
+  color: rgba(255, 255, 255, 0.88);
+  --fx-r: 1.6rem;
+}
+.qm.style-panel .qm-shell .qm-btn.group-start,
+.qm.style-info .qm-shell .qm-btn.group-start {
+  margin-left: 2.2rem;
+}
+.qm.style-panel .qm-shell .qm-btn.group-start::after,
+.qm.style-info .qm-shell .qm-btn.group-start::after {
+  content: "";
+  position: absolute;
+  left: -1.35rem;
+  top: 0.7rem;
+  width: 0.12rem;
+  height: 7.4rem;
+  right: auto;
+  bottom: auto;
+  border-radius: 0;
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+.qm-group-divider {
+  position: absolute;
+  left: -1.35rem;
+  top: 0.7rem;
+  width: 0.12rem;
+  height: 7.4rem;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+.qm.style-panel .qm-shell .qm-btn .qm-ic,
+.qm.style-info .qm-shell .qm-btn .qm-ic {
+  flex: none;
+  width: 5.4rem;
+  height: 5.4rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.09);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.qm.style-panel .qm-shell .qm-btn .qm-ic svg,
+.qm.style-info .qm-shell .qm-btn .qm-ic svg {
+  width: 2.9rem;
+  height: 2.9rem;
+}
+.qm.style-panel .qm-shell .qm-btn .qm-label,
+.qm.style-info .qm-shell .qm-btn .qm-label {
+  position: static;
+  order: 2;
+  max-width: 100%;
+  transform: none;
+  opacity: 1;
+  white-space: normal;
+  text-align: center;
+  font-size: min(1.65rem, 1.55vh);
+  line-height: 1.18;
+  color: rgba(255, 255, 255, 0.82);
+}
+.qm.style-panel .qm-shell .qm-btn.focused,
+.qm.style-info .qm-shell .qm-btn.focused {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  transform: none;
+}
+.qm.style-panel .qm-shell .qm-btn.focused .qm-ic,
+.qm.style-info .qm-shell .qm-btn.focused .qm-ic,
+.qm.style-panel .qm-shell .qm-btn.active .qm-ic,
+.qm.style-info .qm-shell .qm-btn.active .qm-ic {
+  background: #f4f5f7;
+  color: #111318;
+}
+.qm.style-panel.panel-open .qm-shell .qm-btn:not(.active):not(.focused),
+.qm.style-info.panel-open .qm-shell .qm-btn:not(.active):not(.focused) {
+  opacity: 0.82;
+}
+.qm.style-panel .qm-shell .qm-active-dot,
+.qm.style-info .qm-shell .qm-active-dot {
+  display: none;
+}
+.qm.style-panel .qm-shell .qm-tray-dot,
+.qm.style-info .qm-shell .qm-tray-dot {
+  right: calc(50% - 3.1rem);
+  bottom: auto;
+  top: 4.5rem;
+}
+.qm-shell .qm-hints {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  margin-top: auto;
+  padding-top: 0.6rem;
+  font-size: min(1.7rem, 1.6vh);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* Cards in the New Panel style: the mock's two/three equal cards. */
+.qm.style-panel .qc-sub {
+  font-size: 1.7rem;
+}
+.qm.style-panel .qm-cards {
+  left: min(8.8rem, 4.6vw);
+  bottom: min(41rem, 38vh);
+  gap: 1.6rem;
+  translate: none;
+}
+.qm.style-panel .qm-card,
+.qm.style-panel .qm-cards.active .qm-card.focused {
+  width: min(37.3rem, 19.5vw);
+  height: min(36rem, 33.5vh);
+  border-radius: 1.8rem;
+  background: rgba(24, 27, 36, 0.94);
+}
+.qm.style-panel .qc-img,
+.qm.style-panel .qm-cards.active .qm-card.focused .qc-img,
+.qm.style-panel .qm-card.download .qc-img,
+.qm.style-panel .qm-cards.active .qm-card.download.focused .qc-img {
+  height: min(21.6rem, 20vh);
+}
+.qm.style-panel.panel-open .qm-cards {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.qm.style-panel.panel-open .qm-card:nth-child(n + 3) {
+  display: none;
+}
+.qm.style-panel:not(.panel-open) .qm-card:nth-child(n + 4) {
+  display: none;
+}
+
+/* Existing panels on the right in both panel styles. */
+.qm.style-panel .qm-panel,
+.qm.style-info .qm-panel {
+  right: min(8.8rem, 4.6vw);
+  bottom: min(41rem, 38vh);
+  max-height: min(56.2rem, 52vh);
+  border-radius: 1.8rem;
+  background: rgba(22, 24, 32, 0.97);
+}
+.qm.style-panel .qm-panel:not(.gamebase),
+.qm.style-panel .qm-panel.wide:not(.gamebase),
+.qm.style-panel .qm-panel.gamebase {
+  width: min(96.5rem, 50.5vw);
+}
+.qm.style-info .qm-panel:not(.gamebase) {
+  width: min(65.2rem, 42vw);
+}
+.qm.style-info .qm-panel.wide:not(.gamebase),
+.qm.style-info .qm-panel.gamebase {
+  width: min(78.4rem, 48vw);
+}
+.qm.style-panel .qm-panel.gamebase,
+.qm.style-info .qm-panel.gamebase {
+  height: min(56.2rem, 52vh);
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-head,
+.qm.style-info .qm-panel:not(.gamebase) .qp-head {
+  height: 5.6rem;
+  padding: 0 2.8rem;
+  font-size: 2.6rem;
+  font-weight: 650;
+  color: #fff;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-head em,
+.qm.style-info .qm-panel:not(.gamebase) .qp-head em {
+  margin-left: auto;
+  font-size: 1.8rem;
+  font-style: normal;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.58);
+}
+.qm.style-panel .qm-panel:not(.gamebase),
+.qm.style-info .qm-panel:not(.gamebase) {
+  padding: 1.2rem 0.3rem 1.6rem;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-row,
+.qm.style-info .qm-panel:not(.gamebase) .qp-row {
+  min-height: 6.4rem;
+  padding: 0.8rem 2.8rem;
+  gap: 1.8rem;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-ic,
+.qm.style-info .qm-panel:not(.gamebase) .qp-ic {
+  width: 3.6rem;
+  font-size: 2.9rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-label,
+.qm.style-info .qm-panel:not(.gamebase) .qp-label {
+  font-size: 2.35rem;
+  font-weight: 450;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-sub,
+.qm.style-info .qm-panel:not(.gamebase) .qp-sub {
+  font-size: 1.8rem;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-row.t-section,
+.qm.style-info .qm-panel:not(.gamebase) .qp-row.t-section {
+  min-height: 4.6rem;
+  padding-top: 1.2rem;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-row.has-desc > .qp-ic,
+.qm.style-info .qm-panel:not(.gamebase) .qp-row.has-desc > .qp-ic,
+.qm.style-panel .qm-panel:not(.gamebase) .qp-row.has-desc > .qp-val,
+.qm.style-info .qm-panel:not(.gamebase) .qp-row.has-desc > .qp-val,
+.qm.style-panel .qm-panel:not(.gamebase) .qp-row.has-desc > .qp-chev,
+.qm.style-info .qm-panel:not(.gamebase) .qp-row.has-desc > .qp-chev {
+  height: 6.4rem;
+}
+.qm.style-panel .qm-panel:not(.gamebase) .qp-text,
+.qm.style-info .qm-panel:not(.gamebase) .qp-text {
+  padding-top: 0 !important;
+}
+
+/* Information centre (third style only). */
+.qm-info-head {
+  position: absolute;
+  left: min(8.8rem, 4.6vw);
+  right: min(8.8rem, 4.6vw);
+  top: min(5.6rem, 5.2vh);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3rem;
+  opacity: 0;
+  transition: opacity 0.3s var(--ps5-blast);
+}
+.qm.open .qm-info-head {
+  opacity: 1;
+}
+.qm-info-title {
+  font-size: min(3.4rem, 3.15vh);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.qm-info-status {
+  font-size: min(1.9rem, 1.8vh);
+  color: rgba(255, 255, 255, 0.66);
+  white-space: nowrap;
+}
+.qm-info-grid {
+  position: absolute;
+  left: min(8.8rem, 4.6vw);
+  right: min(8.8rem, 4.6vw);
+  top: min(10.8rem, 10vh);
+  height: min(57rem, 52.8vh);
+  display: grid;
+  grid-template-columns: 1.52fr 1.52fr 2fr;
+  grid-template-rows: min(25rem, 23.2vh) min(14.4rem, 13.3vh) min(14.6rem, 13.5vh);
+  grid-template-areas:
+    "updates free friends"
+    "downloads achievements news"
+    "downloads achievements system";
+  gap: 1.6rem;
+  opacity: 0;
+  transform: translateY(1.6rem);
+  transition: opacity 0.3s var(--ps5-blast), transform 0.3s var(--ps5-blast);
+}
+.qm.open .qm-info-grid {
+  opacity: 1;
+  transform: none;
+}
+.qm.style-info.panel-open .qm-info-grid {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.qm-info-card {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 1.8rem;
+  background: rgba(23, 26, 35, 0.94);
+  color: #fff;
+  text-align: left;
+  padding: min(2rem, 1.9vh) 2.8rem min(1.7rem, 1.6vh);
+  display: flex;
+  flex-direction: column;
+  --fx-r: 1.8rem;
+  transition: background 0.18s, transform 0.25s var(--ease-out);
+}
+.qm-info-card.focused {
+  background: rgba(31, 35, 47, 0.97);
+}
+.qi-updates { grid-area: updates; }
+.qi-free { grid-area: free; }
+.qi-friends { grid-area: friends; }
+.qi-downloads { grid-area: downloads; }
+.qi-achievements { grid-area: achievements; }
+.qi-news { grid-area: news; }
+.qi-system { grid-area: system; }
+.qi-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  min-height: 3.2rem;
+}
+.qi-icon {
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.9);
+}
+.qi-icon svg {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+.qi-title {
+  font-size: min(2.45rem, 2.3vh);
+  font-weight: 700;
+  line-height: 1.15;
+}
+.qi-badge {
+  margin-left: auto;
+  min-width: 3rem;
+  height: 3rem;
+  padding: 0 0.9rem;
+  border-radius: 0.8rem;
+  background: #1677c8;
+  display: grid;
+  place-items: center;
+  font-size: 1.55rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+}
+.qi-badge.green {
+  background: #07875f;
+}
+.qi-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding-top: 1.15rem;
+}
+.qi-line {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.qi-main {
+  font-size: min(2.08rem, 1.95vh);
+  line-height: 1.28;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qi-sub {
+  font-size: min(1.78rem, 1.68vh);
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qi-bar {
+  display: block;
+  height: 0.65rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+.qi-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #f4f5f7;
+  transition: width 0.5s var(--ease);
+}
+.qi-action {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 1rem;
+  padding: 0.85rem 1.5rem;
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 0.1rem rgba(255, 255, 255, 0.18);
+  font-size: min(1.75rem, 1.65vh);
+  font-weight: 650;
+  line-height: 1.15;
+}
+.qm-info-card.focused .qi-action {
+  background: #f4f5f7;
+  color: #111318;
+}
+.qi-news .qi-action,
+.qi-system .qi-action {
+  display: none;
+}
+.qi-friend {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  min-width: 0;
+}
+.qi-avatar {
+  position: relative;
+  flex: none;
+  width: 4.6rem;
+  height: 4.6rem;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 2rem;
+  font-weight: 700;
+}
+.qi-avatar img,
+.qi-avatar .av-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+}
+.qi-friend::after {
+  content: "";
+  position: absolute;
+  left: 3.5rem;
+  bottom: 0;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: #34c66a;
+  box-shadow: 0 0 0 0.25rem rgba(23, 26, 35, 0.95);
+}
+
+/* Customize keeps its proven all-items arrangement in every style. */
+.qm.customizing .qm-frequent-row,
+.qm.customizing .qm-shell-divider,
+.qm.customizing .qm-info-head,
+.qm.customizing .qm-info-grid {
+  display: none;
+}
+.qm.customizing .qm-shell {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48rem;
+  padding: 0;
+  border-radius: 0;
+  background: linear-gradient(180deg, rgba(5, 6, 9, 0) 0%, rgba(5, 6, 9, 0.9) 16%, rgb(5, 6, 9) 24%, rgb(5, 6, 9) 100%);
+  box-shadow: none;
+  transform: none;
+}
+.qm.customizing .qm-shell .qm-bar {
+  position: absolute;
+  inset: 0;
+  height: 48rem;
+}
+.qm.customizing .qm-shell .qm-bar-row {
+  position: absolute;
+  left: 50%;
+  bottom: 6.4rem;
+  transform: translateX(-50%);
+  justify-content: center;
+  gap: 1rem;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn,
+.qm.style-info.customizing .qm-shell .qm-btn {
+  flex: none;
+  width: 7.8rem;
+  height: 13.8rem;
+  margin-left: 0;
+  padding-top: 2.2rem;
+  gap: 2.2rem;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn.group-start::after,
+.qm.style-info.customizing .qm-shell .qm-btn.group-start::after {
+  display: none;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn .qm-ic,
+.qm.style-info.customizing .qm-shell .qm-btn .qm-ic {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn .qm-ic svg,
+.qm.style-info.customizing .qm-shell .qm-btn .qm-ic svg {
+  width: 3.7rem;
+  height: 3.7rem;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn .qm-label,
+.qm.style-info.customizing .qm-shell .qm-btn .qm-label {
+  position: absolute;
+  bottom: calc(100% + 1.2rem);
+  left: 50%;
+  transform: translate(-50%, 0.8rem);
+  opacity: 0;
+  white-space: nowrap;
+  font-size: 2rem;
+}
+.qm.style-panel.customizing .qm-shell .qm-btn.focused .qm-label,
+.qm.style-info.customizing .qm-shell .qm-btn.focused .qm-label {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.qm.customizing .qm-shell .qm-hints {
+  display: none;
+}
+
+/* Game themes tint the new surfaces like the classic ones. */
+html[data-appearance^="game-"] .qm-shell,
+html[data-appearance^="game-"] .qm-info-card {
+  background: rgb(var(--mat) / 0.95);
+  box-shadow: inset 0 0 0 0.16rem rgb(var(--accent) / 0.16), 0 2.4rem 7rem rgba(0, 0, 0, 0.5);
+}
+html[data-appearance^="game-"] .qm-frequent {
+  background: rgb(var(--mat) / 0.82);
+  box-shadow: inset 0 0 0 0.12rem rgb(var(--accent) / 0.14);
+}
+html[data-appearance^="game-"] .qm-frequent.focused {
+  background: #f4f5f7;
+}

@@ -408,7 +408,18 @@ pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, S
 
 /// The monitor's running games changed: watch the Steam and emulator ones, stop the rest (after a last look).
 pub fn on_running(app: &AppHandle, list: &Value) {
+    // V61, Edley's main rule: nothing watches in the background while a game
+    // runs. Achievements are read when the game page/hub opens, never polled
+    // during play, and no trophy pop-up interrupts a match.
     crate::emu_achievements::on_running(app, list);
+    let _ = list;
+    let mut watches = st(app).watches.lock().unwrap();
+    for (_, w) in watches.drain() {
+        w.stop.store(true, Ordering::SeqCst);
+    }
+    return;
+    #[allow(unreachable_code)]
+    {
     let mut now: HashMap<String, Value> = HashMap::new();
     for r in list.as_array().cloned().unwrap_or_default() {
         if r["app"] == true {
@@ -439,6 +450,7 @@ pub fn on_running(app: &AppHandle, list: &Value) {
         watches.insert(app_id.clone(), Watch { stop: stop.clone() });
         let app = app.clone();
         tauri::async_runtime::spawn(async move { watch(app, app_id, g, stop).await });
+    }
     }
 }
 

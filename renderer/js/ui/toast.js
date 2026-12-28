@@ -279,7 +279,22 @@ export function popupFor(n) {
   return { ...n, duration: DURATIONS[s.notifDuration] || DURATIONS.default, preview: s.notifPreview !== false };
 }
 
+// V61: a finished download never pops over a game. It is held and shown
+// when the launcher is back in front (the notification list has it either way).
+const heldDownloads = [];
+on('running', () => {
+  if (state.running.size || !heldDownloads.length) return;
+  for (const n of heldDownloads.splice(0)) {
+    const p = popupFor(n);
+    if (p) toast(p);
+  }
+});
+
 on('toast', (n) => {
+  if (n.kind === 'downloads' && state.running.size > 0) {
+    heldDownloads.push(n);
+    return;
+  }
   const p = popupFor(n);
   if (!p) return;
   const launcherInFront = state.window.focused !== false && document.visibilityState === 'visible';

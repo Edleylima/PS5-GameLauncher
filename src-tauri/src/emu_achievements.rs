@@ -1064,6 +1064,14 @@ pub async fn get(app: &AppHandle, game_id: &str, opts: &Value) -> Result<Value, 
 }
 
 pub fn on_running(app: &AppHandle, list: &Value) {
+    // V61: no achievement watcher while a game runs (see achievements.rs).
+    let _ = list;
+    let mut watches = st(app).watches.lock().unwrap();
+    for (_, w) in watches.drain() {
+        w.stop.store(true, Ordering::SeqCst);
+    }
+    return;
+    #[allow(unreachable_code)]
     let mut now: HashMap<String, Value> = HashMap::new();
     if crate::setting(app, "emulatorAchievements") != Value::Bool(false) {
         for r in list.as_array().cloned().unwrap_or_default() {

@@ -10,7 +10,9 @@
 // Those four buttons do nothing else on Home, so navigation behind him
 // never moves; every other press falls through to the surface.
 
-import { state, api, setSetting, on } from '../state.js';
+import { state, api, setSetting, on, gamesIn, playtimeOf } from '../state.js';
+import { profileLevel } from '../profilelevel.js';
+import { achievementsUnlockedTotal } from './achievements.js';
 import { h } from '../util.js';
 import { t } from '../i18n.js';
 import { IDLE_STOCK, BORED_STOCK, SLEEP_STOCK, EXPLORE_STOCK, STORE_STOCK, PROP_ITEMS, editorNameFor, FUN_STOCK, gameThemeFor, makeBag } from './sonaclips.js';
@@ -330,7 +332,8 @@ export class SonaHost {
 
   sync() {
     const s = state.settings;
-    this.nameEl.textContent = s.profileName || '';
+    const lvl = s.profileLevel === false ? null : profileLevel(gamesIn('game').reduce((n, g) => n + playtimeOf(g), 0), achievementsUnlockedTotal());
+    this.nameEl.textContent = [s.profileName || '', lvl ? t('Level {n}', { n: lvl.level }) : ''].filter(Boolean).join(' · ');
     const show = avatarShouldShow({
       enabled: s.avatar3d !== false,
       asleep: state.asleep,

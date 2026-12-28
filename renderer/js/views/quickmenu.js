@@ -1,6 +1,6 @@
 // Control-centre style quick menu (Guide / PS button, Home or F1).
 
-import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
+import { h, escapeHtml, clamp, timeAgo, bump, fmtBytes, fmtDate } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
 import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, isAppEntry, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
@@ -17,11 +17,13 @@ import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
-import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored } from '../ui/quickorder.js';
+import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored, sanitizeQuickMenuStyle, splitQuickPanel } from '../ui/quickorder.js';
+import { activeDownloadItems, updateDownloadItems, currentFreeGames, achievementInfoSummary, storageInfoSummary } from '../ui/quickinfo.js';
+import { achievementsFor, cachedAchievements, openAchievements } from '../ui/achievements.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t, language } from '../i18n.js';
 import { mainBattery, modelName, powerLabel, batteryIcon, showControllerBattery } from '../dualsense.js';
-import { statusText as dlStatus, progressOf, fmtLeft, pulsing } from '../ui/downloads.js';
+import { statusText as dlStatus, progressOf, fmtLeft, pulsing, infoLine, fmtDownloadBytes, startUpdate, resumable } from '../ui/downloads.js';
 import {
   sys,
   watchMedia,
@@ -112,6 +114,14 @@ export async function pickInputDevice(anchor) {
 // Customize never hides or moves it.
 const FIXED = new Set(['home', 'game', 'apptray', 'notifications', 'settings', 'power']);
 const isFixed = (id) => FIXED.has(id);
+// The grouped bar under the frequent row in the panel styles: apps/library,
+// people and media, then the machine itself. Dividers follow these groups
+// in whatever order Customize left the shortcuts.
+const QM_GROUPS = {
+  apptray: 0, library: 0,
+  party: 1, search: 1, music: 1, youtube: 1, ytmusic: 1, browser: 1,
+  sound: 2, bluetooth: 2, display: 2, settings: 2, appearance: 2, closestores: 2,
+};
 
 /** Apps running right now (DS4Windows, MSI Afterburner…), oldest first. */
 export function runningAppEntries(games, runningApps, since = {}) {
@@ -138,6 +148,25 @@ export function storeListText(wasOpen, lang = 'en') {
   } catch {
     return labels.join(', ');
   }
+}
+
+// Per-game FPS limit (V61): presets in the game panel, fine adjustment
+// one by one. 0 is off; anything else is 10-240, the same rule the
+// backend sanitizes with (fpslimit.rs).
+export const FPS_PRESETS = [0, 30, 45, 60, 90, 120];
+export function sanitizeFpsLimit(v) {
+  const n = Math.round(Number(v) || 0);
+  return n <= 0 ? 0 : Math.min(240, Math.max(10, n));
+}
+export function fpsLimitLabel(v) {
+  const n = sanitizeFpsLimit(v);
+  return n ? `${n} FPS` : 'Off';
+}
+/** One step of the fine adjustment: off <-> 10, then one by one. */
+export function nextFpsLimit(v, delta) {
+  const n = sanitizeFpsLimit(v);
+  if (delta > 0) return n === 0 ? 10 : Math.min(240, n + 1);
+  return n <= 10 ? 0 : n - 1;
 }
 
 // The bar's and the panels' icons are solid, as on the PS5 (icons.js qm*).
@@ -238,11 +267,12 @@ export class QuickMenu {
         if (runningAppEntries(state.games, state.runningApps, state.runningAppsSince).length) this.rebuildPanel();
         else this.closePanel();
       }
-      if (!this.customizing && !this.panel) this.refreshBar();
-      if (!this.panel) this.renderCards(false);
+      if (!this.customizing && (!this.panel || this.panel.preview)) this.refreshBar();
+      if (this.style !== 'info' && (!this.panel || this.panel.preview)) this.renderCards(false);
+      if (this.style === 'info' && !this.panel) this.scheduleInfoRender();
     });
     on('settings', (k) => {
-      if ((k === null || k === 'qmHidden' || k === 'qmOrder') && this.ctl && !this.customizing && !this.panel) this.refreshBar();
+      if ((k === null || k === 'qmHidden' || k === 'qmOrder') && this.ctl && !this.customizing && (!this.panel || this.panel.preview)) this.refreshBar();
       if (k === 'showControllerBattery' && this.ctl) { this.updateBattery(); if (this.panelIs('accessories')) this.rebuildPanel(); }
     });
     on('notifications', () => this.ctl && this.updateBadge());
@@ -255,7 +285,7 @@ export class QuickMenu {
       if (this.panelIs('accessories')) this.rebuildPanel();
     });
     on('downloads', () => this.ctl && this.onDownloads());
-    on('capture-saved', () => this.ctl && !this.panel && this.cardSignature() !== this.cardSig && this.renderCards(false));
+    on('capture-saved', () => this.ctl && this.style !== 'info' && !this.panel && this.cardSignature() !== this.cardSig && this.renderCards(false));
     on('media', () => this.ctl && this.onMedia());
     on('volume', () => {
       if (!this.ctl) return;
@@ -278,7 +308,7 @@ export class QuickMenu {
       if (!this.ctl) return;
       if (this.baseTab('party')) this.refreshParty();
       else if (this.baseTab('messages')) this.rebuildPanel();
-      else if (!this.panel && this.cardSignature() !== this.cardSig) this.renderCards(false);
+      else if (this.style !== 'info' && !this.panel && this.cardSignature() !== this.cardSig) this.renderCards(false);
       if (this.panelIs('party')) this.renderRail();
       this.updatePartyIcon();
     });
@@ -287,6 +317,7 @@ export class QuickMenu {
       if (this.baseTab('friends')) this.refreshFriends();
       if (this.panelIs('party')) this.renderRail();
       this.updatePartyIcon();
+      if (this.style === 'info' && !this.panel) this.scheduleInfoRender();
     });
   }
 
@@ -304,6 +335,7 @@ export class QuickMenu {
 
   close({ quiet = false } = {}) {
     if (!this.ctl) return;
+    if (this.infoRenderTimer) { clearTimeout(this.infoRenderTimer); this.infoRenderTimer = null; }
     if (this.customizing) this.exitCustomize({ quiet: true });
     if (!quiet) sfx.menuOut();
     // Close anything stacked above us first.
@@ -376,18 +408,138 @@ export class QuickMenu {
     return this.orderedItems().filter((it) => isFixed(it.id) || !hidden.has(it.id));
   }
 
-  /** (Re)build the icon bar for this.items, keeping focus on the same control. */
+  /** The style this opening uses (Settings › Appearance › Quick Menu Style). */
+  get style() {
+    return this.openStyle || sanitizeQuickMenuStyle(state.settings.qmStyle);
+  }
+
+  /** The frequent row's items in a panel style (empty in Classic). */
+  frequentItems() {
+    return this.style === 'classic' || this.customizing ? [] : splitQuickPanel(this.items || []).frequent;
+  }
+
+  /** What the lower bar shows: everything in Classic/Customize, the rest in a panel style. */
+  barList() {
+    if (this.customizing || this.style === 'classic') return this.items || [];
+    return splitQuickPanel(this.items || []).rest;
+  }
+
+  frequentIndex(id) {
+    return this.frequentItems().findIndex((it) => it.id === id);
+  }
+
+  /** (Re)build the large frequent row, keeping focus on the same control. */
+  renderFrequent(focusId = null) {
+    if (!this.frequentRow) return;
+    const items = this.frequentItems();
+    const keepId = focusId || (this.frequentNav && items[this.frequentNav.index] ? items[this.frequentNav.index].id : null);
+    const els = items.map((it, i) => {
+      const label = it.id === 'game' ? 'Back to Game' : it.label;
+      const sub = it.id === 'game' ? it.game.name : it.id === 'notifications' ? 'Downloads inside' : '';
+      const el = h(
+        'button',
+        {
+          class: `qm-frequent fx qm-${it.id}${this.panel && this.panel.id === it.id ? ' active' : ''}`,
+          onmouseenter: () => {
+            if (!mouseActive()) return;
+            this.focus('frequent', i, true);
+            this.previewFrequent(i);
+          },
+          onclick: () => {
+            this.focus('frequent', i, true);
+            this.activateFrequent(i);
+          },
+        },
+        h('span', { class: 'qm-ic', html: icon(it.id === 'game' ? 'play' : solid(it.icon)) }),
+        h('span', { class: 'qm-frequent-label', text: t(label) }),
+        h('span', { class: 'qm-frequent-sub', text: sub ? t(sub) : '' }),
+        it.id === 'notifications' ? h('span', { class: 'qm-badge' }) : null,
+        it.id === 'accessories' ? h('span', { class: 'qm-batt', html: '<i></i>' }) : null
+      );
+      return el;
+    });
+    this.frequentRow.replaceChildren(...els);
+    const idx = Math.max(0, keepId ? items.findIndex((x) => x.id === keepId) : 0);
+    this.frequentNav = new FocusList(els, { index: idx });
+    if (this.el) {
+      this.updateBadge();
+      this.updateBattery();
+      this.applyFocus();
+    }
+  }
+
+  /**
+   * In the New Panel style the frequent row previews its panel on the
+   * right as focus passes (the approved mock: Voltar ao jogo lit, its
+   * panel beside it). Confirm enters the panel; Back from inside comes
+   * back here with the preview still up; Back here closes the menu.
+   * The information style never previews — it would cover the centre.
+   */
+  previewFrequent(i) {
+    if (this.style !== 'panel' || this.customizing) return;
+    const it = this.frequentItems()[i];
+    if (!it) return;
+    if (!it.panel) {
+      if (this.panel && this.panel.preview) this.closePanelQuiet();
+      return;
+    }
+    if (this.panelIs(it.id)) {
+      this.panel.preview = true;
+      this.panel.returnZone = 'frequent';
+      this.panel.returnIndex = i;
+      this.applyFocus();
+      return;
+    }
+    this.openPanel(-1, { item: it, preview: true, silent: true, returnZone: 'frequent', returnIndex: i });
+  }
+
+  /** The preview becomes the open panel (its onOpen runs only now). */
+  claimPanel() {
+    if (!this.panel) return;
+    this.panel.preview = false;
+    this.panel.el.classList.remove('preview');
+    if (this.panel.onOpen && !this.panel.onOpenCalled) {
+      this.panel.onOpenCalled = true;
+      this.panel.onOpen();
+    }
+  }
+
+  /** Step into the open (preview) panel: its first row takes the focus. */
+  enterPanel() {
+    if (!this.panel) return;
+    const p = this.panel;
+    this.claimPanel();
+    this.zone = p.nav.els.length ? 'panel' : p.rail ? 'rail' : p.returnZone || 'bar';
+    sfx.select();
+    this.applyFocus();
+    this.updateHints();
+  }
+
+  activateFrequent(i) {
+    const it = this.frequentItems()[i];
+    if (!it) return;
+    if (it.panel) {
+      if (this.panelIs(it.id)) this.enterPanel();
+      else this.openPanel(-1, { item: it, returnZone: 'frequent', returnIndex: i });
+    } else {
+      sfx.select();
+      it.run();
+    }
+  }
+
+  /** (Re)build the icon bar, keeping focus on the same control. */
   renderBar(focusId = null) {
-    const keepId = focusId || (this.barNav && this.items[this.barNav.index] ? this.items[this.barNav.index].id : null);
+    const list = this.barList();
+    const keepId = focusId || (this.barNav && list[this.barNav.index] ? list[this.barNav.index].id : null);
     const hidden = this.customHidden || new Set(state.settings.qmHidden || []);
-    const barEls = this.items.map((it, i) => {
+    const barEls = list.map((it, i) => {
       const ic = it.game
         ? `<img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt="">`
         : icon(solid(it.id === 'sound' && (sys.muted || sys.volume === 0) ? 'mute' : it.icon));
       const el = h(
         'button',
         {
-          class: `qm-btn fx qm-${it.id}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}`,
+          class: `qm-btn fx qm-${it.id}${this.customizing && !isFixed(it.id) && hidden.has(it.id) ? ' off' : ''}${!this.customizing && this.style !== 'classic' && i > 0 && QM_GROUPS[it.id] !== QM_GROUPS[list[i - 1].id] ? ' group-start' : ''}`,
           onmouseenter: () => mouseActive() && this.focus('bar', i, true),
           onclick: () => {
             this.focus('bar', i, true);
@@ -395,6 +547,9 @@ export class QuickMenu {
             else this.activateBar(i);
           },
         },
+        !this.customizing && this.style !== 'classic' && i > 0 && QM_GROUPS[it.id] !== QM_GROUPS[list[i - 1].id]
+          ? h('span', { class: 'qm-group-divider', 'aria-hidden': 'true' })
+          : null,
         h('span', { class: 'qm-label', text: t(it.label) }),
         h('span', { class: `qm-ic${it.game ? ' qm-game-ic' : ''}`, html: ic }),
         h('span', { class: 'qm-active-dot', 'aria-hidden': 'true' }),
@@ -413,7 +568,7 @@ export class QuickMenu {
     });
     this.barRow.replaceChildren(...barEls);
     this.updateBattery();
-    const idx = Math.max(0, keepId ? this.items.findIndex((x) => x.id === keepId) : 0);
+    const idx = Math.max(0, keepId ? list.findIndex((x) => x.id === keepId) : 0);
     this.barNav = new FocusList(barEls, { index: idx });
     if (this.el) {
       this.updateBadge();
@@ -426,9 +581,14 @@ export class QuickMenu {
   refreshBar() {
     const next = this.barItems();
     if (next.length === this.items.length && next.every((it, i) => it.id === this.items[i].id && it.game?.id === this.items[i].game?.id)) return;
-    const focus = this.items[this.barNav.index]?.id;
+    const barFocus = this.barList()[this.barNav.index]?.id;
+    const frequentFocus = this.frequentItems()[this.frequentNav?.index]?.id;
     this.items = next;
-    this.renderBar(focus);
+    if (this.panel && this.panel.preview && !next.some((it) => it.id === this.panel.id)) this.closePanelQuiet();
+    this.renderFrequent(frequentFocus && this.frequentIndex(frequentFocus) >= 0 ? frequentFocus : 'home');
+    this.renderBar(barFocus);
+    if (this.zone === 'frequent' && !this.frequentItems().length) this.zone = 'bar';
+    this.applyFocus();
   }
 
   /* ------------------------------ customize ------------------------------ */
@@ -437,9 +597,12 @@ export class QuickMenu {
     if (this.customizing) return;
     if (this.panel) this.closePanelQuiet();
     sfx.select();
+    const id =
+      this.zone === 'frequent'
+        ? this.frequentItems()[this.frequentNav?.index]?.id
+        : this.barList()[this.barNav.index]?.id;
     this.customizing = true;
     this.customHidden = new Set(state.settings.qmHidden || []);
-    const id = this.items[this.barNav.index] && this.items[this.barNav.index].id;
     this.items = this.orderedItems();
     this.zone = 'bar';
     this.el.classList.add('customizing');
@@ -508,7 +671,17 @@ export class QuickMenu {
     setSetting('qmHidden', hidden);
     this.el.classList.remove('customizing');
     this.updateHints();
+    this.renderFrequent(id);
     this.renderBar(id);
+    if (this.style !== 'classic') {
+      const fi = this.frequentIndex(id);
+      this.zone = fi >= 0 ? 'frequent' : 'bar';
+      if (fi >= 0) {
+        this.frequentNav.set(fi);
+        this.previewFrequent(fi);
+      }
+      this.applyFocus();
+    }
   }
 
   panelIs(id) {
@@ -516,15 +689,26 @@ export class QuickMenu {
   }
 
   barIndex(id) {
-    return this.items.findIndex((b) => b.id === id);
+    return this.barList().findIndex((b) => b.id === id);
   }
 
-  /** Open a panel by bar item id, even if the user hid that icon from the bar. */
+  /** The focus to come back to when a panel closes. */
+  returnPoint() {
+    const nav = { cards: this.cardNav, bar: this.barNav, frequent: this.frequentNav, info: this.infoNav }[this.zone];
+    return { returnZone: this.zone, returnIndex: nav ? nav.index : 0 };
+  }
+
+  /** Open a panel by item id, even if the user hid that icon. */
   openPanelById(id) {
-    const i = this.barIndex(id);
-    if (i >= 0) return this.openPanel(i);
     const it = this.allItems().find((b) => b.id === id);
-    if (it && it.panel) this.openPanel(-1, { item: it });
+    if (!it || !it.panel) return;
+    if (this.panelIs(id) && this.panel.preview) {
+      this.panel.returnZone = this.zone;
+      this.panel.returnIndex = this.returnPoint().returnIndex;
+      this.enterPanel();
+      return;
+    }
+    this.openPanel(this.barIndex(id), { item: it, ...this.returnPoint() });
   }
 
   cardDefs() {
@@ -560,7 +744,7 @@ export class QuickMenu {
     if (shot && Date.now() - shot.time < 30 * 60000) {
       const img = shot.image ? (window.appUrl ? window.appUrl(shot.image) : shot.image) : null;
       cards.push({
-        capture: true,
+        capture: true, kind: 'capture',
         img,
         icon: shot.kind === 'screenshot' ? 'camera' : 'clipRecent',
         cap: shot.kind === 'screenshot' ? 'Screenshot' : shot.kind === 'recording' ? 'Recording' : 'Recent Gameplay',
@@ -578,7 +762,7 @@ export class QuickMenu {
       const d = dls[0];
       const g = d.gameId ? findGame(d.gameId) : null;
       cards.push({
-        download: d.appid,
+        download: d.appid, kind: 'download',
         img: g ? artUrl(g, 'hero') || artUrl(g, 'banner') : null,
         tile: g && !artUrl(g, 'hero') && !artUrl(g, 'banner') ? g : null,
         icon: 'download',
@@ -592,7 +776,7 @@ export class QuickMenu {
     const m = sys.media;
     if (m && m.active) {
       cards.push({
-        media: true,
+        media: true, kind: 'media',
         cap: `${appName(m.app)} · ${t(m.status === 'Playing' ? 'Now playing' : 'Paused')}`,
         title: m.title || 'Unknown title',
         sub: m.artist || '',
@@ -603,7 +787,7 @@ export class QuickMenu {
     if (inCall()) {
       const st = party.state;
       cards.push({
-        party: true,
+        party: true, kind: 'party',
         panel: true,
         cap: `${t('Party')} · ${t(st.members.length === 1 ? '1 member' : '{n} members', { n: st.members.length })}`,
         title: st.channel.name,
@@ -619,6 +803,7 @@ export class QuickMenu {
       cards.push({
         img: artUrl(last, 'hero') || artUrl(last, 'banner'),
         logo: artUrl(last, 'hero') ? artUrl(last, 'logo') : null,
+        kind: 'last',
         cap: t('Last played: {when}', { when: timeAgo(lastActive(last)) }),
         title: last.name,
         tile: !artUrl(last, 'hero') && !artUrl(last, 'banner') ? last : null,
@@ -630,6 +815,7 @@ export class QuickMenu {
       cards.push({
         img: artUrl(added, 'hero') || artUrl(added, 'banner'),
         logo: artUrl(added, 'hero') ? artUrl(added, 'logo') : null,
+        kind: 'added',
         cap: 'Recently added',
         title: added.name,
         tile: !artUrl(added, 'hero') && !artUrl(added, 'banner') ? added : null,
@@ -638,12 +824,23 @@ export class QuickMenu {
     }
     const n = state.notifications[0];
     cards.push({
+      kind: 'notifications',
       icon: n ? n.icon || 'bell' : 'bell',
-      cap: n ? `${state.notifications.length} notification${state.notifications.length === 1 ? '' : 's'}` : 'All caught up',
+      cap: n ? (state.notifications.length === 1 ? t('1 notification') : t('{n} notifications', { n: state.notifications.length })) : 'All caught up',
       title: n ? n.title : 'No new notifications',
       panel: true,
       run: () => this.openPanelById('notifications'),
     });
+    // The panel style already carries the running game in the frequent
+    // row and its panel (Voltar ao jogo / Fechar jogo), as in the mock;
+    // its cards are the other things. Classic keeps every card.
+    if (this.style === 'panel') {
+      const rank = { download: 0, notifications: 1, media: 2, party: 3, capture: 4, last: 5, added: 6 };
+      return cards
+        .filter((c) => !c.playing && !c.closeGame)
+        .sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9))
+        .slice(0, 3);
+    }
     return cards.slice(0, 4);
   }
 
@@ -655,6 +852,10 @@ export class QuickMenu {
   }
 
   renderCards(animate) {
+    if (!this.cardRow || this.style === 'info') {
+      this.cards = [];
+      return;
+    }
     // animate: the menu is opening (everything built afresh).
     const fresh = animate;
     const keep = this.cardNav ? this.cardNav.index : 0;
@@ -762,7 +963,8 @@ export class QuickMenu {
   }
 
   onDownloads() {
-    if (!this.panel && this.cardSignature() !== this.cardSig) this.renderCards(false);
+    if (this.style === 'info' && !this.panel) this.scheduleInfoRender();
+    else if (this.style !== 'info' && !this.panel && this.cardSignature() !== this.cardSig) this.renderCards(false);
     else this.paintDownloadCard();
     if (this.panelIs('notifications')) {
       const ids = activeDownloads().map((d) => d.appid).join(',');
@@ -778,14 +980,399 @@ export class QuickMenu {
     return (currentGame()?.id || '') + '|' + (m && m.active ? `${m.app}|${m.key}|${m.status}|${sys.artKey}` : 'none') + '|' + p + '|' + activeDownloads().map((d) => d.appid).join(',') + '|' + (state.lastCapture ? state.lastCapture.time : '');
   }
 
+  /* ---------------------- information centre ---------------------- */
+  // Only in the third style, and only read when the menu opens: no
+  // watcher, no polling, nothing at all while a game runs behind a
+  // closed menu. Every card shows real data or says plainly that there
+  // is none — never an invented friend, deal or temperature.
+
+  infoCardDefs() {
+    const d = this.infoData || {};
+    const dlItems = (state.downloads && state.downloads.items) || [];
+    const updates = updateDownloadItems(dlItems);
+    const downloads = activeDownloadItems(dlItems);
+    const openDownloads = (item) => {
+      this.close();
+      this.router.open('downloads', item ? { appid: item.appid } : undefined);
+    };
+    const line = (main, sub = '') =>
+      h('span', { class: 'qi-line' }, h('span', { class: 'qi-main', text: main }), sub ? h('span', { class: 'qi-sub', text: sub }) : null);
+    const bar = (pct) => h('span', { class: 'qi-bar' }, h('i', { style: { width: `${Math.max(0, Math.min(100, pct || 0))}%` } }));
+
+    const actionable = updates.find((u) => (u.status === 'available' || u.status === 'paused') && u.gameId && findGame(u.gameId));
+    const updatesCard = {
+      id: 'updates', x: 0, y: 0, icon: 'refresh', title: 'Game Updates',
+      badge: updates.length ? String(updates.length) : '',
+      body: updates.length
+        ? updates.slice(0, 2).map((u) =>
+            line(
+              u.total > 0 ? `${u.name} · ${fmtDownloadBytes(u.total, u.source)}` : u.name,
+              u.status === 'available' ? dlStatus(u) : infoLine(u) || dlStatus(u)
+            )
+          )
+        : [line(t('No game updates'), t('Everything is up to date.'))],
+      action: actionable ? (resumable(actionable) ? 'Resume Download' : 'Download Update') : 'Open Downloads',
+      run: () => {
+        if (actionable) startUpdate(findGame(actionable.gameId));
+        else openDownloads(updates[0]);
+      },
+    };
+
+    const free = d.free;
+    const freeCard = {
+      id: 'free', x: 1, y: 0, icon: 'tag', title: 'Free Games', badge: 'Menu Only', badgeClass: 'green',
+      body:
+        free === null
+          ? [line(t('Checking Epic…'), t('Free games show here, in the menu only.'))]
+          : free.length
+            ? [
+                line(
+                  free[0].name,
+                  free[0].freeUntil
+                    ? t('Free on Epic · Claim by {date}', { date: `${fmtDate(free[0].freeUntil)} · ${new Date(free[0].freeUntil).toLocaleTimeString(language(), { hour: 'numeric', minute: '2-digit' })}` })
+                    : t('Free on Epic')
+                ),
+                free.length > 1 ? line(t('+{n} more free games', { n: free.length - 1 })) : null,
+              ].filter(Boolean)
+            : [line(t('No free games right now'), d.freeError ? t('Could not check Epic. Check your connection.') : t('Nothing free on Epic at the moment.'))],
+      action: free && free.length ? 'View on Epic' : d.freeError ? 'Try Again' : 'Open Epic Store',
+      run: () => {
+        if (d.freeError && !(free && free.length)) return this.loadInfoFree(this.infoToken);
+        const item = free && free[0];
+        this.close();
+        // Viewing only: claiming stays the user's own press in the store.
+        if (item) this.router.open('epicstoreapp', { appid: item.appid, item });
+        else this.router.open('epicstore');
+      },
+    };
+
+    const st = steam.state;
+    const online = friendsList().filter((f) => f.state && f.state !== 'offline');
+    const friendsCard = {
+      id: 'friends', x: 2, y: 0, icon: 'party', title: 'Friends Online',
+      badge: online.length ? String(online.length) : '', badgeClass: 'green',
+      body: !st
+        ? [line(t('Checking Steam friends…'))]
+        : !st.configured
+          ? [line(t('Steam friends not set up'), t('Set it up to see who is online and what they play.'))]
+          : online.length
+            ? online.slice(0, 2).map((f) =>
+                h(
+                  'span',
+                  { class: 'qi-friend' },
+                  h('span', { class: 'qi-avatar', html: avatarFor(f) }),
+                  h('span', { class: 'qi-line' }, h('span', { class: 'qi-main', text: f.name }), h('span', { class: 'qi-sub', text: f.game ? t('Playing {game}', { game: f.game }) : presenceText(f) }))
+                )
+              )
+            : [line(friendsList().length ? t('Nobody online') : t('No Steam friends yet'), friendsList().length ? t('Your friends are offline right now.') : t('Your Steam friends list is empty.'))],
+      action: 'Open Social',
+      run: () => {
+        this.gbTab = 'friends';
+        this.openPanelById('party');
+      },
+    };
+
+    const firstDl = downloads[0];
+    const downloadsCard = {
+      id: 'downloads', x: 0, y: 1, icon: 'download', title: 'Downloads',
+      body: firstDl
+        ? [
+            line(firstDl.install ? firstDl.name : t('Update for {name}', { name: firstDl.name }), infoLine(firstDl) || dlStatus(firstDl)),
+            bar(progressOf(firstDl) * 100),
+            downloads.length > 1 ? line(t('+{n} more downloads', { n: downloads.length - 1 })) : null,
+          ].filter(Boolean)
+        : [line(t('No downloads'), t('Downloads live inside Notifications.'))],
+      action: 'Open Downloads',
+      run: () => openDownloads(firstDl),
+    };
+
+    const ach = d.achievements;
+    const achGame = d.achGame;
+    const achSum = ach ? achievementInfoSummary(ach) : null;
+    const achievementsCard = {
+      id: 'achievements', x: 1, y: 1, icon: 'trophy', title: 'Achievements',
+      body:
+        ach === null
+          ? [line(t('Checking achievements…'))]
+          : achSum && achSum.total
+            ? [
+                line(
+                  achSum.recent ? t('Latest: {name}', { name: achSum.recent.name }) : t('None unlocked yet'),
+                  achGame ? `${achGame.name}${achSum.recent && achSum.recent.time ? ` · ${fmtDate(achSum.recent.time)}` : ''}` : ''
+                ),
+                line(achSum.next ? t('Next: {name}', { name: achSum.next.name }) : t('All achievements unlocked')),
+                bar(achSum.known ? achSum.percent : 0),
+                line(achSum.known ? t('{n} of {total} unlocked', { n: achSum.unlocked, total: achSum.total }) : t('{total} achievements · progress unknown', { total: achSum.total })),
+              ]
+            : [line(t('No achievements to show'), t('Open a Steam game page and they show here.'))],
+      action: achGame && achSum && achSum.total ? 'View Achievements' : 'Open Game Library',
+      run: () => {
+        if (achGame && achSum && achSum.total) openAchievements(achGame);
+        else {
+          this.close();
+          this.router.open('library');
+        }
+      },
+    };
+
+    const deal = d.news;
+    const newsCard = {
+      id: 'news', x: 2, y: 1, icon: 'tag', title: 'News',
+      body:
+        deal === null
+          ? [line(t('Checking Steam deals…'))]
+          : deal
+            ? [
+                line(t('Steam deal: {name}', { name: deal.name })),
+                line(
+                  [
+                    deal.price && deal.price.discount ? `-${deal.price.discount}%` : '',
+                    deal.price && deal.price.final ? deal.price.final : '',
+                    deal.price && deal.price.ends ? t('until {date}', { date: fmtDate(deal.price.ends) }) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                ),
+              ]
+            : [line(t('No Steam deals right now'), d.newsError ? t('Could not check Steam. Check your connection.') : '')],
+      action: deal ? 'View on Steam' : d.newsError ? 'Try Again' : 'Open Steam Store',
+      run: () => {
+        if (d.newsError && !deal) return this.loadInfoNews(this.infoToken);
+        this.close();
+        if (deal) this.router.open('storeapp', { appid: deal.appid, item: deal });
+        else this.router.open('store');
+      },
+    };
+
+    const storage = d.storage ? storageInfoSummary(d.storage) : null;
+    const systemCard = {
+      id: 'system', x: 2, y: 2, icon: 'storage', title: 'System',
+      body:
+        d.storage === null
+          ? [line(t('Checking free space…'))]
+          : storage && storage.total
+            ? [
+                line(t('Free space: {free} of {total}', { free: fmtDownloadBytes(storage.free, 'binary'), total: fmtDownloadBytes(storage.total, 'binary') })),
+                bar((storage.free / storage.total) * 100),
+              ]
+            : [line(t('Free space unavailable'), d.storageError ? t('Could not read the drives.') : '')],
+      action: 'Open Storage',
+      run: () => {
+        this.close();
+        this.router.open('settings', { category: 'storage' });
+      },
+    };
+
+    return [updatesCard, freeCard, friendsCard, downloadsCard, achievementsCard, newsCard, systemCard];
+  }
+
+  /** Coalesce download/friend ticks while the menu is open: at most one
+   *  grid rebuild a second, never a watcher behind a closed menu. */
+  scheduleInfoRender() {
+    if (!this.ctl || this.style !== 'info' || this.panel || this.infoRenderTimer) return;
+    this.infoRenderTimer = setTimeout(() => {
+      this.infoRenderTimer = null;
+      if (this.ctl && this.style === 'info' && !this.panel) this.renderInfo();
+    }, 1000);
+  }
+
+  renderInfo() {
+    if (!this.infoGrid || this.style !== 'info') return;
+    const keep = this.infoNav ? this.infoNav.index : 0;
+    this.infoCards = this.infoCardDefs();
+    const els = this.infoCards.map((c, i) =>
+      h(
+        'button',
+        {
+          class: `qm-info-card fx qi-${c.id}`,
+          onmouseenter: () => mouseActive() && this.focus('info', i, true),
+          onclick: () => {
+            this.focus('info', i, true);
+            this.activateInfo(i);
+          },
+        },
+        h(
+          'span',
+          { class: 'qi-head' },
+          h('span', { class: 'qi-icon', html: icon(c.icon) }),
+          h('span', { class: 'qi-title', text: t(c.title) }),
+          c.badge ? h('span', { class: `qi-badge${c.badgeClass ? ` ${c.badgeClass}` : ''}`, text: t(c.badge) }) : null
+        ),
+        h('span', { class: 'qi-body' }, ...c.body),
+        h('span', { class: 'qi-action', text: t(c.action) })
+      )
+    );
+    this.infoGrid.replaceChildren(...els);
+    this.infoNav = new FocusList(els, { index: Math.min(keep, els.length - 1) });
+    if (this.infoStatus) {
+      const g = currentGame();
+      this.infoStatus.textContent = g
+        ? t('{game} running · updates when the menu opens', { game: g.name })
+        : t('Updates when the menu opens');
+    }
+    if (this.el) this.applyFocus();
+  }
+
+  activateInfo(i) {
+    const c = this.infoCards && this.infoCards[i];
+    if (!c) return;
+    sfx.select();
+    c.run();
+  }
+
+  /** Arrow keys across the information grid; down from its foot is the frequent row. */
+  moveInfo(action) {
+    const cards = this.infoCards || [];
+    const cur = cards[this.infoNav ? this.infoNav.index : 0];
+    if (!cur) return false;
+    let next = null;
+    if (action === 'left' || action === 'right') {
+      const dir = action === 'left' ? -1 : 1;
+      next = cards
+        .filter((c) => c.y === cur.y && (dir < 0 ? c.x < cur.x : c.x > cur.x))
+        .sort((a, b) => Math.abs(a.x - cur.x) - Math.abs(b.x - cur.x))[0];
+    } else if (action === 'up') {
+      next = cards
+        .filter((c) => c.x === cur.x && c.y < cur.y)
+        .sort((a, b) => b.y - a.y)[0];
+    } else if (action === 'down') {
+      next = cards
+        .filter((c) => c.x === cur.x && c.y > cur.y)
+        .sort((a, b) => a.y - b.y)[0];
+      if (!next) {
+        const frequent = this.frequentItems();
+        const wanted = ['home', 'game', 'notifications'][cur.x] || 'home';
+        const i = Math.max(0, frequent.findIndex((it) => it.id === wanted));
+        this.focus('frequent', i);
+        return true;
+      }
+    }
+    if (!next) return false;
+    this.focus('info', cards.indexOf(next));
+    return true;
+  }
+
+  infoAlive(token) {
+    return this.ctl && this.style === 'info' && token === this.infoToken;
+  }
+
+  async loadInfoFree(token) {
+    if (!api.epicStoreQuery) {
+      this.infoData.free = [];
+      this.infoData.freeError = true;
+      return this.renderInfo();
+    }
+    try {
+      const r = await api.epicStoreQuery({ kind: 'free', start: 0, count: 24 });
+      if (!this.infoAlive(token)) return;
+      this.infoData.free = currentFreeGames((r && r.items) || []);
+      this.infoData.freeError = false;
+    } catch {
+      if (!this.infoAlive(token)) return;
+      this.infoData.free = [];
+      this.infoData.freeError = true;
+    }
+    this.renderInfo();
+  }
+
+  async loadInfoNews(token) {
+    if (!api.storeQuery) {
+      this.infoData.news = false;
+      this.infoData.newsError = true;
+      return this.renderInfo();
+    }
+    try {
+      const lang = { pt: 'brazilian', de: 'german', fr: 'french', es: 'spanish', ru: 'russian', vi: 'vietnamese', zh: 'schinese' }[language()] || 'english';
+      const r = await api.storeQuery(
+        { start: 0, count: 24, sort: 10, filters: { released_only: true, type_filters: { include_games: true }, price_filters: { min_discount_percent: 1 } } },
+        lang
+      );
+      if (!this.infoAlive(token)) return;
+      const owned = new Set(state.games.map((g) => String(g.steamAppId || '')).filter(Boolean));
+      const deals = ((r && r.items) || []).filter((it) => it && it.appid && it.name && it.price && it.price.discount > 0 && !owned.has(String(it.appid)));
+      deals.sort((a, b) => b.price.discount - a.price.discount);
+      this.infoData.news = deals[0] || false;
+      this.infoData.newsError = false;
+    } catch {
+      if (!this.infoAlive(token)) return;
+      this.infoData.news = false;
+      this.infoData.newsError = true;
+    }
+    this.renderInfo();
+  }
+
+  async loadInfoStorage(token) {
+    try {
+      const info = await api.storageInfo();
+      if (!this.infoAlive(token)) return;
+      this.infoData.storage = info || { drives: [] };
+      this.infoData.storageError = false;
+    } catch {
+      if (!this.infoAlive(token)) return;
+      this.infoData.storage = { drives: [] };
+      this.infoData.storageError = true;
+    }
+    this.renderInfo();
+  }
+
+  async loadInfoAchievements(token) {
+    const playing = currentGame();
+    const recent = sortGames(gamesIn('game').filter(isInstalled), 'recent');
+    const candidates = [];
+    for (const g of [playing, ...recent]) {
+      if (g && !candidates.some((x) => x.id === g.id)) candidates.push(g);
+      if (candidates.length >= 4) break;
+    }
+    for (const g of candidates) {
+      const cached = cachedAchievements(g);
+      if (cached && cached.total > 0) {
+        if (!this.infoAlive(token)) return;
+        this.infoData.achievements = cached;
+        this.infoData.achGame = g;
+        this.renderInfo();
+        return;
+      }
+    }
+    for (const g of candidates) {
+      const data = await achievementsFor(g).catch(() => null);
+      if (!this.infoAlive(token)) return;
+      if (data && data.total > 0) {
+        this.infoData.achievements = data;
+        this.infoData.achGame = g;
+        this.renderInfo();
+        return;
+      }
+    }
+    if (!this.infoAlive(token)) return;
+    this.infoData.achievements = false;
+    this.infoData.achGame = null;
+    this.renderInfo();
+  }
+
+  /** Read the centre's data once, as the menu opens. Nothing polls. */
+  loadInfo() {
+    const token = this.infoToken;
+    loadFriends();
+    this.loadInfoFree(token);
+    this.loadInfoNews(token);
+    this.loadInfoStorage(token);
+    this.loadInfoAchievements(token);
+  }
+
   /** quiet: no sound (prewarm). */
-  open({ quiet = false } = {}) {
+  open({ quiet = false, prewarm = false } = {}) {
     clearTimeout(this.closedTimer);
     this.closedTimer = 0;
     if (!quiet) sfx.menuIn();
-    this.zone = 'bar';
+    this.openStyle = sanitizeQuickMenuStyle(state.settings.qmStyle);
+    this.zone = this.openStyle === 'classic' ? 'bar' : 'frequent';
     this.panel = null;
     this.cardNav = null;
+    this.frequentNav = null;
+    this.infoNav = null;
+    this.infoCards = [];
+    this.infoToken = (this.infoToken || 0) + 1;
+    this.infoData = { free: null, freeError: false, news: null, newsError: false, storage: null, storageError: false, achievements: null, achGame: null };
     this.unwatch = watchMedia();
     loadVolume();
     loadOutputs();
@@ -797,6 +1384,15 @@ export class QuickMenu {
     if (sys.displays === null) loadBrightness();
 
     this.cardRow = h('div', { class: 'qm-cards' });
+    this.frequentRow = h('div', { class: 'qm-frequent-row' });
+    this.infoStatus = h('div', { class: 'qm-info-status' });
+    this.infoHead = h(
+      'div',
+      { class: 'qm-info-head' },
+      h('div', { class: 'qm-info-title', text: t('Information Centre') }),
+      this.infoStatus
+    );
+    this.infoGrid = h('div', { class: 'qm-info-grid' });
 
     // Bar
     this.customizing = false;
@@ -804,7 +1400,8 @@ export class QuickMenu {
     this.barNav = null;
     this.el = null;
     this.barRow = h('div', { class: 'qm-bar-row' });
-    this.renderBar('home');
+    this.renderFrequent(this.frequentIndex('game') >= 0 ? 'game' : 'home');
+    this.renderBar(this.barList()[0]?.id || 'home');
     this.panelHost = h('div', { class: 'qm-panel-host' });
     this.hints = h('div', { class: 'qm-hints' });
     this.hintSig = null;
@@ -814,23 +1411,37 @@ export class QuickMenu {
     // size, and a band across the bottom behind the cards and the bar.
     const top = designArt('top');
     const bottom = designArt('bottom');
+    const bottomBar =
+      this.openStyle === 'classic'
+        ? [h('div', { class: 'qm-bar' }, this.barRow), this.hints]
+        : [
+            h(
+              'div',
+              { class: 'qm-shell' },
+              this.frequentRow,
+              h('div', { class: 'qm-shell-divider' }),
+              h('div', { class: 'qm-bar' }, this.barRow),
+              this.hints
+            ),
+          ];
     this.el = h(
       'div',
-      { class: `overlay qm${this.overlay ? ' in-game' : ''}${bottom ? ' has-art' : ''}` },
+      { class: `overlay qm style-${this.openStyle}${this.overlay ? ' in-game' : ''}${bottom ? ' has-art' : ''}` },
       h('div', { class: 'qm-shade' }),
       bottom && h('div', { class: 'qm-art qm-art-bottom', style: { backgroundImage: `url("${bottom.url}")`, aspectRatio: String(bottom.w / bottom.h) } }),
       top && h('div', { class: 'qm-art qm-art-top', style: { backgroundImage: `url("${top.url}")`, width: `${top.w}rem`, height: `${top.h}rem` } }),
       h('div', { class: 'qm-top' }, h('div', { class: 'qm-clock', dataset: { clock: '' } })),
-      this.cardRow,
+      this.openStyle === 'info' ? this.infoHead : null,
+      this.openStyle === 'info' ? this.infoGrid : this.cardRow,
       this.panelHost,
       h('div', { class: 'qm-custom-msg', text: t('You can customize your control center. Use L1 and R1 to move a shortcut, and Confirm to show or hide it.') }),
-      h('div', { class: 'qm-bar' }, this.barRow),
-      this.hints
+      ...bottomBar
     );
     this.el.addEventListener('click', (e) => {
       if (e.target === this.el || e.target.classList.contains('qm-shade')) this.close();
     });
     this.renderCards(true);
+    this.renderInfo();
     this.ticker = setInterval(() => this.tickProgress(), 500);
     // The Friends tab stays current while it is on screen (main asks Steam at most every 30 s).
     this.friendsTicker = setInterval(() => {
@@ -847,17 +1458,29 @@ export class QuickMenu {
         clearTimeout(this.panelOpenTimer);
         clearTimeout(this.adjustOffTimer);
         clearTimeout(this.seekTimer);
+        clearInterval(this.fpsTimer);
+        clearTimeout(this.fpsApplyTimer);
+        this.fpsTimer = null;
         this.adjusting = null;
         if (this.unwatch) this.unwatch();
         this.unwatch = null;
         this.panel = null;
         this.el = null;
         this.cardRow = null;
+        this.frequentRow = null;
+        this.infoHead = null;
+        this.infoGrid = null;
+        this.infoStatus = null;
         this.barRow = null;
         this.panelHost = null;
         this.hints = null;
         this.barNav = null;
         this.cardNav = null;
+        this.frequentNav = null;
+        this.infoNav = null;
+        this.infoCards = [];
+        this.infoToken = (this.infoToken || 0) + 1;
+        this.openStyle = null;
         this.dcGuilds = null;
         this.dcDirect = null;
         this.dcChannels = null;
@@ -868,6 +1491,8 @@ export class QuickMenu {
     this.updatePartyIcon();
     emit('clock');
     this.applyFocus();
+    if (!prewarm && this.openStyle === 'panel') this.previewFrequent(this.frequentNav.index);
+    if (!prewarm && this.openStyle === 'info') this.loadInfo();
   }
 
   /**
@@ -880,7 +1505,7 @@ export class QuickMenu {
    */
   async prewarm() {
     if (this.ctl) return;
-    this.open({ quiet: true });
+    this.open({ quiet: true, prewarm: true });
     const el = this.el;
     el.classList.add('prewarm');
     this.prewarming = el;
@@ -909,11 +1534,12 @@ export class QuickMenu {
   }
 
   updateBadge() {
-    const b = this.el && this.el.querySelector('.qm-badge');
-    if (!b) return;
+    if (!this.el) return;
     const n = state.notifications.filter((x) => !x.read).length;
-    b.textContent = n ? String(n) : '';
-    b.style.display = n ? '' : 'none';
+    this.el.querySelectorAll('.qm-badge').forEach((b) => {
+      b.textContent = n ? String(n) : '';
+      b.style.display = n ? '' : 'none';
+    });
   }
 
   updatePartyIcon() {
@@ -940,7 +1566,7 @@ export class QuickMenu {
 
   onMedia() {
     this.updateEq();
-    if (this.cardSignature() !== this.cardSig && !this.panel) this.renderCards(false);
+    if (this.style !== 'info' && this.cardSignature() !== this.cardSig && !this.panel) this.renderCards(false);
     if (this.panel && this.panel.player) this.updatePlayer();
     this.tickProgress();
     this.updateHints();
@@ -952,7 +1578,7 @@ export class QuickMenu {
    */
   updateHints() {
     if (!this.hints) return;
-    let list = [['options', 'Customize']];
+    let list = this.style === 'classic' ? [['options', 'Customize']] : [['confirm', 'Select'], ['back', 'Back'], ['options', 'Customize']];
     if (this.customizing) list = [];
     else if (this.panel && this.panel.player) {
       const m = sys.media;
@@ -965,6 +1591,8 @@ export class QuickMenu {
     this.hints.classList.remove('raised', 'under-card');
     this.hints.style.right = '';
     this.hints.style.top = '';
+    // The panel styles keep their prompts in the shell's foot, as mocked.
+    if (this.style !== 'classic') return;
     const card = this.panel && this.panel.player ? this.panel.el : null;
     if (card) {
       // As in the PS5's screenshot: the prompts' glyphs 2.6rem under the
@@ -1023,8 +1651,10 @@ export class QuickMenu {
     this.cardMouse = fromMouse && zone === 'cards';
     if (zone !== this.zone && !fromMouse) sfx.move();
     this.zone = zone;
-    if (zone === 'cards') this.cardNav.set(i);
-    if (zone === 'bar') this.barNav.set(i);
+    if (zone === 'cards' && this.cardNav) this.cardNav.set(i);
+    if (zone === 'bar' && this.barNav) this.barNav.set(i);
+    if (zone === 'frequent' && this.frequentNav) this.frequentNav.set(i);
+    if (zone === 'info' && this.infoNav) this.infoNav.set(i);
     this.applyFocus();
   }
 
@@ -1033,16 +1663,27 @@ export class QuickMenu {
     if (this.adjusting && !(this.zone === 'panel' && this.panel && this.panel.nav.current === this.adjusting)) this.endAdjust(true);
     this.layoutCards();
     this.cardNav && this.cardNav.blur();
-    this.barNav.blur();
+    this.barNav && this.barNav.blur();
+    this.frequentNav && this.frequentNav.blur();
+    this.infoNav && this.infoNav.blur();
     if (this.panel) this.panel.nav.blur();
     if (this.panel && this.panel.rail) this.panel.rail.forEach((el, i) => el.classList.toggle('focused', this.zone === 'rail' && i === this.panel.railIndex));
     if (this.zone === 'cards' && this.cardNav) this.cardNav.refocus();
-    else if (this.zone === 'bar') this.barNav.refocus();
+    else if (this.zone === 'bar' && this.barNav) this.barNav.refocus();
+    else if (this.zone === 'frequent' && this.frequentNav) this.frequentNav.refocus();
+    else if (this.zone === 'info' && this.infoNav) this.infoNav.refocus();
     else if (this.zone === 'panel' && this.panel) {
       this.panel.nav.refocus();
       this.scrollToRow(this.panel.nav.current);
     }
-    this.barNav.els.forEach((el, i) => el.classList.toggle('active', !!this.panel && i === this.panel.index));
+    // A preview panel keeps its first row ringed beside the lit frequent
+    // button, as in the mock; Confirm steps into it.
+    if (this.panel && this.panel.preview && this.zone === 'frequent') this.panel.nav.refocus();
+    if (this.barNav) this.barNav.els.forEach((el, i) => el.classList.toggle('active', !!this.panel && i === this.panel.index));
+    if (this.frequentNav) {
+      const frequent = this.frequentItems();
+      this.frequentNav.els.forEach((el, i) => el.classList.toggle('active', !!this.panel && frequent[i] && frequent[i].id === this.panel.id));
+    }
     if (this.panel) this.panel.nav.els.forEach((el) => this.renderRow(el));
   }
 
@@ -1074,8 +1715,9 @@ export class QuickMenu {
   }
 
   activateBar(i) {
-    const it = this.items[i];
-    if (it.panel) this.openPanel(i);
+    const it = this.barList()[i];
+    if (!it) return;
+    if (it.panel) this.openPanel(i, { item: it, returnZone: 'bar', returnIndex: i });
     else {
       sfx.select();
       it.run();
@@ -1086,8 +1728,8 @@ export class QuickMenu {
   /* Panels                                                            */
   /* ---------------------------------------------------------------- */
 
-  openPanel(i, { keepIndex = null, item = null } = {}) {
-    const it = item || this.items[i];
+  openPanel(i, { keepIndex = null, item = null, preview = false, silent = false, returnZone = null, returnIndex = null } = {}) {
+    const it = item || this.barList()[i];
     if (!it || !it.panel) return;
     if (this.adjusting) this.endAdjust(true);
     const same = !!(this.panel && this.panel.id === it.id);
@@ -1096,20 +1738,23 @@ export class QuickMenu {
       this.closePanel();
       return;
     }
-    if (!rebuild) sfx.select();
-    if (i >= 0) this.barNav.set(i);
+    const old = rebuild ? this.panel : null;
+    if (!rebuild && !silent) sfx.select();
+    if (i >= 0 && this.barNav) this.barNav.set(i);
     const def = it.panel();
     const rows = def.rows.map((r, ri) => {
       const el = h('button', {
         class: `qp-row fx fx-in t-${r.type || 'action'}${r.danger ? ' danger' : ''}${r.desc ? ' has-desc' : ''}${r.cls ? ` ${r.cls}` : ''}`,
         onmouseenter: () => {
           if (mouseActive() && this.panel && r.type !== 'section' && !el.classList.contains('disabled')) {
+            this.claimPanel();
             this.zone = 'panel';
             this.panel.nav.set(ri);
             this.applyFocus();
           }
         },
         onclick: (e) => {
+          this.claimPanel();
           this.zone = 'panel';
           this.panel.nav.set(ri);
           const btn = e.target.closest('[data-bi]');
@@ -1138,7 +1783,8 @@ export class QuickMenu {
       if (r.type === 'range') {
         dragSlider(el, (p) => {
           const step = r.step || 5;
-          const v = Math.round(((p / 100) * (r.max || 100)) / step) * step;
+          let v = Math.round(((p / 100) * (r.max || 100)) / step) * step;
+          if (r.fps && v > 0 && v < 10) v = 10;
           if (v !== r.value()) {
             r.set(v);
             this.renderRow(el);
@@ -1199,24 +1845,51 @@ export class QuickMenu {
     } else {
       if (this.panel) this.dismissPanelEl(this.panel.el);
       const roomy = it.wide || def.rows.some((r) => r.type === 'range');
-      panelEl = h('div', { class: `qm-panel${roomy ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}${def.panelClass ? ` ${def.panelClass}` : ''}` }, ...content);
+      panelEl = h('div', { class: `qm-panel${roomy ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}${def.panelClass ? ` ${def.panelClass}` : ''}${preview ? ' preview' : ''}` }, ...content);
       this.panelHost.append(panelEl);
-      const btn = i >= 0 ? this.barNav.els[i] : null;
-      const pw = panelEl.offsetWidth;
-      const cx = btn ? btn.getBoundingClientRect().left + btn.getBoundingClientRect().width / 2 : window.innerWidth / 2;
-      panelEl.style.left = `${clamp(cx - pw / 2, 24, window.innerWidth - pw - 24)}px`;
+      if (this.style === 'classic') {
+        const btn = i >= 0 ? this.barNav.els[i] : null;
+        const pw = panelEl.offsetWidth;
+        const cx = btn ? btn.getBoundingClientRect().left + btn.getBoundingClientRect().width / 2 : window.innerWidth / 2;
+        panelEl.style.left = `${clamp(cx - pw / 2, 24, window.innerWidth - pw - 24)}px`;
+      }
     }
     const first = def.initial ?? Math.max(0, def.rows.findIndex((r) => r.type !== 'section'));
     const nav = new FocusList(rows, { index: rebuild ? Math.max(first, Math.min(keepIndex, rows.length - 1)) : first });
     const tabs = def.tabs || null;
-    this.panel = { index: i, id: it.id, item: it, el: panelEl, nav, rows: def.rows, player, dlIds: def.dlIds, rail, tabs, railIndex: tabs ? tabs.findIndex((x) => x.id === def.tab) : -1, sig: def.sig };
+    this.panel = {
+      index: i,
+      id: it.id,
+      item: it,
+      el: panelEl,
+      nav,
+      rows: def.rows,
+      player,
+      dlIds: def.dlIds,
+      rail,
+      tabs,
+      railIndex: tabs ? tabs.findIndex((x) => x.id === def.tab) : -1,
+      sig: def.sig,
+      preview: rebuild ? !!old.preview : preview,
+      returnZone: returnZone || (old && old.returnZone) || 'bar',
+      returnIndex: returnIndex ?? (old ? old.returnIndex : Math.max(0, i)),
+      onOpen: def.onOpen || null,
+      onOpenCalled: rebuild ? !!old.onOpenCalled : false,
+    };
+    panelEl.classList.toggle('preview', this.panel.preview);
     if (rail) this.renderRail();
     if (!rebuild) {
-      this.zone = rows.length ? 'panel' : rail ? 'rail' : 'bar';
-      if (def.onOpen) def.onOpen();
+      this.zone = preview ? 'frequent' : rows.length ? 'panel' : rail ? 'rail' : this.panel.returnZone;
+      if (!preview && def.onOpen) {
+        this.panel.onOpenCalled = true;
+        def.onOpen();
+      }
     } else {
-      if (def.onOpen && def.tab !== undefined && def.tab !== this.lastTabOpened) def.onOpen();
-      if (this.zone === 'panel' && !rows.length) this.zone = rail ? 'rail' : 'bar';
+      if (def.onOpen && def.tab !== undefined && def.tab !== this.lastTabOpened && !this.panel.preview) {
+        this.panel.onOpenCalled = true;
+        def.onOpen();
+      }
+      if (this.zone === 'panel' && !rows.length) this.zone = rail ? 'rail' : this.panel.returnZone;
     }
     this.lastTabOpened = def.tab;
     this.setPanelOpen(true);
@@ -1252,8 +1925,8 @@ export class QuickMenu {
       return;
     }
     this.panelOpenTimer = setTimeout(() => {
-      if (this.panel) return;
-      if (this.cardSignature() !== this.cardSig) this.renderCards(false);
+      if (this.panel || !this.el) return;
+      if (this.style !== 'info' && this.cardSignature() !== this.cardSig) this.renderCards(false);
       this.el.classList.remove('panel-open');
     }, 200);
   }
@@ -1268,11 +1941,16 @@ export class QuickMenu {
 
   closePanel() {
     if (!this.panel) return;
+    const { returnZone = 'bar', returnIndex = 0 } = this.panel;
+    clearInterval(this.fpsTimer);
+    this.fpsTimer = null;
     this.lastTabOpened = undefined;
     this.dcView = null;
     this.dismissPanelEl(this.panel.el);
     this.panel = null;
-    this.zone = 'bar';
+    this.zone = returnZone;
+    const nav = { cards: this.cardNav, bar: this.barNav, frequent: this.frequentNav, info: this.infoNav }[returnZone];
+    if (nav && nav.els.length) nav.set(Math.max(0, Math.min(returnIndex, nav.els.length - 1)));
     this.refreshBar();
     sfx.back();
     this.setPanelOpen(false);
@@ -1358,6 +2036,13 @@ export class QuickMenu {
       put(`<span class="qp-vol"><span class="qp-ic">${icon(solid(!mv || mv.muted || !mv.volume ? 'mute' : 'volume'))}</span>${sliderHtml(mv ? mv.volume : 0)}</span>`);
       return;
     }
+    if (r.type === 'buttons' && r.fpsPresets) {
+      put(`<span class="qp-fps-presets">${r
+        .buttons()
+        .map((b, bi) => `<span class="qp-fps-pill fx${b.on ? ' on' : ''}${focused && bi === r.bi ? ' sel' : ''}" data-bi="${bi}">${escapeHtml(t(b.label))}</span>`)
+        .join('')}</span>`);
+      return;
+    }
     if (r.type === 'buttons') {
       put(`<span class="qp-btns${r.labels ? ' labelled' : ''}${r.plain ? ' plain' : ''}">${r
         .buttons()
@@ -1411,7 +2096,8 @@ export class QuickMenu {
     if (r.type === 'range') {
       const ic = typeof r.icon === 'function' ? r.icon() : r.icon;
       // As on the PS5's Sound card: icon, name and the slider on one line.
-      put(`${ic ? `<span class="qp-ic">${icon(solid(ic))}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml((val / (r.max || 100)) * 100)}`);
+      const valueText = r.valueText ? `<span class="qp-val qp-range-val">${escapeHtml(t(r.valueText()))}</span>` : '';
+      put(`${ic ? `<span class="qp-ic">${icon(solid(ic))}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml((val / (r.max || 100)) * 100)}${valueText}`);
       return;
     }
     let right = '';
@@ -1538,6 +2224,19 @@ export class QuickMenu {
       return true;
     }
     if (r.type !== 'range') return false;
+    if (r.fps) {
+      const v = nextFpsLimit(r.value() || 0, delta);
+      if (v === sanitizeFpsLimit(r.value() || 0)) {
+        sfx.bump();
+        return true;
+      }
+      r.set(v);
+      sfx.slider(delta > 0);
+      this.renderRow(el);
+      // The preset pills and the status line follow the fine value.
+      this.panel.nav.els.forEach((x) => { if (x !== el) this.renderRow(x); });
+      return true;
+    }
     const step = r.step || 5;
     const v = clamp(Math.round(((r.value() || 0) + delta * step) / step) * step, 0, r.max || 100);
     if (v === r.value()) {
@@ -2112,6 +2811,161 @@ export class QuickMenu {
     }
   }
 
+  /* ------------------------- FPS limit (V61) ------------------------ */
+
+  /** The FPS state for one game, seeded from its remembered limit. */
+  fpsFor(g) {
+    if (!this.fpsState || this.fpsState.id !== g.id) {
+      const game = state.games.find((x) => x.id === g.id) || g;
+      this.fpsState = {
+        id: g.id,
+        wanted: sanitizeFpsLimit(game.fpsLimit),
+        installed: null,
+        running: null,
+        hooked: false,
+        fps: null,
+        fpsAgeMs: null,
+        applied: null,
+        reason: null,
+        loading: true,
+      };
+    }
+    return this.fpsState;
+  }
+
+  /** Ask the backend what RTSS can do for this game right now. Only
+   *  while the game panel is open: a one-second look at RTSS's shared
+   *  memory for the current FPS, nothing at all while playing. */
+  async loadFps(g) {
+    const st = this.fpsFor(g);
+    if (!api.fpsState) {
+      st.loading = false;
+      st.installed = false;
+      st.reason = 'unavailable';
+      return;
+    }
+    try {
+      const r = await api.fpsState(g.id);
+      if (this.fpsState !== st) return;
+      Object.assign(st, r, { loading: false });
+      // The remembered limit is the game's; a load never overrides a
+      // change the user just made in this panel.
+      if (st.pending == null) st.wanted = sanitizeFpsLimit(r.wanted);
+    } catch {
+      st.loading = false;
+      st.reason = 'unavailable';
+    }
+    if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+  }
+
+  /** Change this game's limit: shown at once, remembered on the game,
+   *  applied to RTSS's profile for its executable. Fine adjustment is
+   *  debounced so holding a direction is one write, not thirty. */
+  applyFps(g, limit, immediate) {
+    const st = this.fpsFor(g);
+    st.wanted = sanitizeFpsLimit(limit);
+    st.pending = st.wanted;
+    st.reason = null;
+    const game = state.games.find((x) => x.id === g.id);
+    if (game) game.fpsLimit = st.wanted;
+    if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+    clearTimeout(this.fpsApplyTimer);
+    const send = async () => {
+      const wanted = st.pending;
+      st.pending = null;
+      if (!api.fpsSet) {
+        st.reason = 'unavailable';
+        return;
+      }
+      try {
+        const r = await api.fpsSet(g.id, wanted);
+        if (this.fpsState !== st) return;
+        st.applied = r.applied ?? st.applied;
+        st.reason = r.ok ? null : r.reason || 'save-failed';
+        if (r.ok) {
+          st.installed = true;
+          st.running = true;
+        }
+      } catch {
+        st.reason = 'unavailable';
+      }
+      if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+    };
+    if (immediate) send();
+    else this.fpsApplyTimer = setTimeout(send, 350);
+  }
+
+  /** The honest line under Current FPS: what RTSS is doing, or why
+   *  the limit cannot bite right now. Never an invented number. */
+  fpsStatusText(g) {
+    const st = this.fpsFor(g);
+    if (st.loading) return 'Checking RivaTuner Statistics Server…';
+    if (st.reason === 'not-installed' || st.installed === false) {
+      return 'RivaTuner Statistics Server was not found. It comes with MSI Afterburner; install it and the limit works here.';
+    }
+    if (st.reason === 'not-running' || st.running === false) {
+      return 'RivaTuner Statistics Server is not running. Open MSI Afterburner or RTSS and the limit applies.';
+    }
+    if (st.reason === 'save-failed') {
+      return 'The limit was remembered for this game, but RTSS would not save it. Running the launcher as administrator once usually fixes this.';
+    }
+    if (st.reason === 'no-exe') return 'The game program could not be identified, so there is no RTSS profile to limit.';
+    if (st.reason === 'unavailable') return 'The FPS limit is not available in this build.';
+    if (st.fps != null && st.fpsAgeMs > 3000) return 'Last measured before the game paused behind this menu.';
+    if (st.fps != null) return 'Measured by RivaTuner Statistics Server.';
+    return 'RTSS is not measuring this game yet. Anti-cheat games may block it; the limit is still saved on its profile.';
+  }
+
+  /** The FPS limit rows for the running game's panel. */
+  fpsRows(g) {
+    if (state.settings.fpsLimiter === false) return [];
+    const st = this.fpsFor(g);
+    // Load once, then keep the current FPS fresh while the panel is
+    // open (and only then).
+    if (!this.fpsTimer) {
+      this.loadFps(g);
+      this.fpsTimer = setInterval(() => {
+        if (this.panelIs('game')) this.loadFps(g);
+      }, 1000);
+    }
+    return [
+      { type: 'section', label: 'FPS Limit' },
+      {
+        type: 'buttons',
+        fpsPresets: true,
+        defaultButton: Math.max(0, FPS_PRESETS.indexOf(st.wanted)),
+        buttons: () =>
+          FPS_PRESETS.map((v) => ({
+            label: v ? String(v) : 'Off',
+            on: this.fpsFor(g).wanted === v,
+            run: () => this.applyFps(g, v, true),
+          })),
+      },
+      {
+        type: 'range',
+        fps: true,
+        icon: 'sliders',
+        label: 'Fine Adjustment',
+        max: 240,
+        step: 1,
+        value: () => this.fpsFor(g).wanted,
+        valueText: () => fpsLimitLabel(this.fpsFor(g).wanted),
+        set: (v) => this.applyFps(g, v, false),
+      },
+      {
+        icon: 'info',
+        cls: 'qp-fps-status',
+        label: 'Current FPS',
+        value: () => {
+          const f = this.fpsFor(g).fps;
+          return f != null ? `${f} FPS` : '—';
+        },
+        sub: () => this.fpsStatusText(g),
+        run: () => this.loadFps(g),
+      },
+    ];
+  }
+
   gamePanel(g) {
     const game = () => state.games.find((x) => x.id === g.id) || g;
     const pad = state.settings.controllerPassthrough
@@ -2135,6 +2989,7 @@ export class QuickMenu {
           label: 'Back to Game',
           run: () => this.backToGame(game()),
         },
+        ...this.fpsRows(g),
         {
           icon: 'info',
           label: 'Game Details',
@@ -2250,7 +3105,7 @@ export class QuickMenu {
 
   /** The DualSense battery on the Accessories icon, as in the PS5's control center. */
   updateBattery() {
-    const el = this.barRow && this.barRow.querySelector('.qm-accessories .qm-batt');
+    const el = this.el && this.el.querySelector('.qm-accessories .qm-batt');
     if (!el) return;
     const p = showControllerBattery() ? mainBattery() : null;
     el.parentElement.classList.toggle('has-batt', !!p);
@@ -2662,6 +3517,23 @@ export class QuickMenu {
         this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
         this.applyFocus();
         this.loadDiscordView();
+      } else if (this.panel && this.panel.preview && this.zone === 'frequent') {
+        // The preview is ambient, not a layer to peel: Back closes the menu.
+        this.close();
+      } else if (
+        this.panel &&
+        this.style === 'panel' &&
+        this.panel.returnZone === 'frequent' &&
+        (this.zone === 'panel' || this.zone === 'rail')
+      ) {
+        // Back out of the panel to the frequent row, preview still up.
+        this.panel.preview = true;
+        this.panel.el.classList.add('preview');
+        this.zone = 'frequent';
+        if (this.frequentNav) this.frequentNav.set(Math.max(0, Math.min(this.panel.returnIndex, this.frequentNav.els.length - 1)));
+        sfx.back();
+        this.applyFocus();
+        this.updateHints();
       } else if (this.panel) this.closePanel();
       else this.close();
       return true;
@@ -2673,9 +3545,49 @@ export class QuickMenu {
         else sfx.bump();
         this.layoutCards();
       }
-      else if (action === 'down') this.focus('bar', this.barNav.index);
+      else if (action === 'down') {
+        if (this.style === 'panel') {
+          this.focus('frequent', this.frequentNav.index);
+          this.previewFrequent(this.frequentNav.index);
+        } else this.focus('bar', this.barNav.index);
+      }
       else if (action === 'confirm') this.activateCard(this.cardNav.index);
       else if (action === 'up') sfx.bump();
+      return true;
+    }
+    if (this.zone === 'info') {
+      if (action === 'confirm') this.activateInfo(this.infoNav.index);
+      else if (['left', 'right', 'up', 'down'].includes(action)) {
+        if (!this.moveInfo(action)) sfx.bump();
+      } else sfx.bump();
+      return true;
+    }
+    if (this.zone === 'frequent') {
+      if (action === 'left' || action === 'right') {
+        if (this.frequentNav.move(action === 'left' ? -1 : 1)) {
+          sfx.move();
+          this.applyFocus();
+          this.previewFrequent(this.frequentNav.index);
+        } else {
+          sfx.bump();
+          bump(this.frequentNav.current, action);
+        }
+      } else if (action === 'up') {
+        if (this.style === 'info') {
+          const id = this.frequentItems()[this.frequentNav.index]?.id;
+          const x = id === 'home' ? 0 : id === 'notifications' || id === 'power' ? 2 : 1;
+          const target = (this.infoCards || []).filter((c) => c.x === x).sort((a, b) => b.y - a.y)[0];
+          if (target) this.focus('info', this.infoCards.indexOf(target));
+          else sfx.bump();
+        } else if (this.cards && this.cards.length) {
+          if (this.panel && this.panel.preview) this.closePanelQuiet();
+          this.focus('cards', this.cardNav.index < 0 ? 0 : this.cardNav.index);
+        } else sfx.bump();
+      } else if (action === 'down') {
+        if (this.panel && this.panel.preview) this.closePanelQuiet();
+        this.focus('bar', this.barNav.index);
+      } else if (action === 'confirm') this.activateFrequent(this.frequentNav.index);
+      else sfx.bump();
       return true;
     }
     if (this.zone === 'bar') {
@@ -2688,7 +3600,7 @@ export class QuickMenu {
           bump(this.barNav.current, action);
         }
       } else if (action === 'up') {
-        if (!this.panel && this.items[this.barNav.index]?.id === 'apptray') {
+        if (!this.panel && this.barList()[this.barNav.index]?.id === 'apptray') {
           // Up on the tray's chevron opens the tray, as on the taskbar.
           this.activateBar(this.barNav.index);
         } else if (this.panel && this.panel.rail) {
@@ -2705,6 +3617,9 @@ export class QuickMenu {
             sfx.move();
             this.applyFocus();
           } else sfx.bump();
+        } else if (!this.panel && this.style !== 'classic') {
+          this.focus('frequent', this.frequentNav.index);
+          this.previewFrequent(this.frequentNav.index);
         } else if (!this.panel && this.cards.length) this.focus('cards', this.cardNav.index < 0 ? 0 : this.cardNav.index);
         else sfx.bump();
       } else if (action === 'confirm') this.activateBar(this.barNav.index);
@@ -2769,6 +3684,9 @@ export class QuickMenu {
   }
 
   closePanelQuiet() {
+    if (!this.panel) return;
+    clearInterval(this.fpsTimer);
+    this.fpsTimer = null;
     this.dismissPanelEl(this.panel.el);
     this.panel = null;
     if (!this.customizing) this.refreshBar();

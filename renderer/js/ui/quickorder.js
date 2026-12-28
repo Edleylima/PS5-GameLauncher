@@ -8,6 +8,31 @@ export const QM_HEAD = ['home', 'game', 'apptray'];
 export const QM_TAIL = ['power'];
 const ANCHORED = new Set([...QM_HEAD, ...QM_TAIL]);
 
+// The three quick-menu styles (Settings › Appearance). Classic is the
+// long-proven bar and stays the default: a new layout only appears when
+// the user picks it, and an unknown saved value falls back to Classic
+// instead of leaving the menu in a shape nobody chose.
+export const QM_STYLES = ['classic', 'panel', 'info'];
+export const sanitizeQuickMenuStyle = (value) => (QM_STYLES.includes(value) ? value : 'classic');
+
+// The large frequent row in the two panel styles, in this order. The
+// running game is conditional (absent without one); every other real
+// item stays in the grouped bar below, in the user's saved order.
+export const QM_FREQUENT = ['home', 'game', 'accessories', 'notifications', 'power'];
+
+/**
+ * Split the visible items for a panel style: the frequent row and the
+ * grouped bar under it. Nothing is invented or dropped — the two lists
+ * together are exactly the items handed in, so Customize's hidden set
+ * and saved order survive a style switch untouched.
+ */
+export function splitQuickPanel(items) {
+  const byId = new Map(items.map((it) => [it.id, it]));
+  const frequent = QM_FREQUENT.map((id) => byId.get(id)).filter(Boolean);
+  const rest = items.filter((it) => !QM_FREQUENT.includes(it.id));
+  return { frequent, rest };
+}
+
 export const isAnchored = (id) => ANCHORED.has(id);
 
 /** Items in the saved order; ones the order doesn't know keep their place after the known ones. */

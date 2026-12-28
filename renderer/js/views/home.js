@@ -3,7 +3,9 @@
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api, HOME_TABS, adjacentHomeTab } from '../state.js';
+import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api, HOME_TABS, adjacentHomeTab, playtimeOf } from '../state.js';
+import { profileLevel } from '../profilelevel.js';
+import { achievementsUnlockedTotal } from '../ui/achievements.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
@@ -800,7 +802,7 @@ export class HomeView {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     const view = this.el.getBoundingClientRect();
     optionsMenu({
-      title: state.settings.profileName || 'Player',
+      title: [state.settings.profileName || 'Player', state.settings.profileLevel === false ? '' : t('Level {n}', { n: profileLevel(gamesIn('game').reduce((n, g) => n + playtimeOf(g), 0), achievementsUnlockedTotal()).level })].filter(Boolean).join(' · '),
       look: 'profile',
       anchor: this.profileBtn,
       // Where the PS5's Home puts it: 118.8rem across, 12.6rem down, 65.2rem wide.

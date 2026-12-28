@@ -13,6 +13,7 @@ mod epicdownloads;
 mod epicstore;
 mod encoders;
 mod files;
+mod fpslimit;
 mod games;
 mod gpu;
 mod ipc;
@@ -22,6 +23,7 @@ mod legendary;
 mod library;
 mod metadata;
 mod monitor;
+mod nettest;
 mod obs;
 mod overlay;
 mod pcinfo;
@@ -266,6 +268,12 @@ fn main() {
                     save_settings = true;
                 }
             }
+        }
+        // V61 quick-menu styles: only the three known values survive;
+        // anything else lands on Classic, the proven menu.
+        if !matches!(obj.get("qmStyle").and_then(|v| v.as_str()), Some("classic" | "panel" | "info")) {
+            obj.insert("qmStyle".into(), json!("classic"));
+            save_settings = true;
         }
     }
     let mut library = JsonStore::load(dirs.data.join("library.json"), json!({ "games": [], "excluded": [] }));

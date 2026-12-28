@@ -284,6 +284,14 @@ class SteamAchievements {
 
   /** The monitor's running games changed: watch the Steam ones, stop the rest (after a last look). */
   onRunning(list) {
+    // V61, Edley's main rule: nothing watches in the background while a game
+    // runs. Achievements are read when the game page/hub opens only.
+    for (const w of this.watches.values()) {
+      clearInterval(w.timer);
+      clearInterval(w.webTimer);
+    }
+    this.watches.clear();
+    return;
     const now = new Map();
     for (const r of list || []) {
       if (r.app) continue;

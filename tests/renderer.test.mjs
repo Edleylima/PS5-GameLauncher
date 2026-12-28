@@ -2972,3 +2972,181 @@ test('V60: quick menu Home closes web screens above Home', async () => {
   const quick = await read('../renderer/js/views/quickmenu.js');
   assert.match(quick, /close\(\); closeWebOverlays\(\); this\.router\.home/);
 });
+
+test('V61: FPS limit presets, fine steps and per-game memory', async () => {
+  const { FPS_PRESETS, sanitizeFpsLimit, fpsLimitLabel, nextFpsLimit } = await import('../renderer/js/views/quickmenu.js');
+  assert.deepEqual(FPS_PRESETS, [0, 30, 45, 60, 90, 120]);
+  assert.equal(sanitizeFpsLimit(0), 0);
+  assert.equal(sanitizeFpsLimit(5), 10);
+  assert.equal(sanitizeFpsLimit(999), 240);
+  assert.equal(fpsLimitLabel(0), 'Off');
+  assert.equal(fpsLimitLabel(60), '60 FPS');
+  // Fine adjustment: off <-> 10, then one by one.
+  assert.equal(nextFpsLimit(0, 1), 10);
+  assert.equal(nextFpsLimit(10, -1), 0);
+  assert.equal(nextFpsLimit(60, 1), 61);
+  assert.equal(nextFpsLimit(60, -1), 59);
+  assert.equal(nextFpsLimit(240, 1), 240);
+
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /\.\.\.this\.fpsRows\(g\)/);
+  assert.match(quick, /label: 'Current FPS'/);
+  // The current FPS is only read while the game panel is open.
+  assert.match(quick, /if \(this\.panelIs\('game'\)\) this\.loadFps\(g\)/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /fpsLimiter', 'FPS Limit in the Quick Menu'/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.fpsLimiter, true);
+  // Remembered per game, surviving rescans, sanitized in the library.
+  const library = await read('../src-tauri/src/library.rs');
+  assert.match(library, /"padEmulation", "fpsLimit"/);
+  assert.match(library, /sanitize_limit\(&g\["fpsLimit"\]\)/);
+  // RTSS route: only the game's own profile, read back after saving.
+  const fps = await read('../src-tauri/src/fpslimit.rs');
+  assert.match(fps, /FramerateLimit/);
+  assert.match(fps, /saved_limit\(dir, profile\)/);
+  assert.match(fps, /RTSSSharedMemoryV2/);
+  assert.doesNotMatch(fps, /LoadProfile\(""\)|load\)\(""\)/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['FPS Limit'], 'Limite de FPS');
+  assert.equal(pt['Current FPS'], 'FPS atual');
+  assert.equal(pt['Fine Adjustment'], 'Ajuste fino');
+});
+
+test('V61 queue: achievements/stats/net/timer/download/profile', async () => {
+  const { profileLevel } = await import('../renderer/js/profilelevel.js');
+  assert.equal(profileLevel(0, 0).level, 1);
+  assert.equal(profileLevel(600, 0).level, 2);
+  assert.ok(profileLevel(6000, 40).level > profileLevel(600, 0).level);
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  assert.match(await read('../src-tauri/src/achievements.rs'), /nothing watches in the background while a game/);
+  assert.match(await read('../main/achievements.js'), /nothing watches in the background while a game/);
+  assert.match(await read('../src-tauri/src/library.rs'), /last\.max\(now_ms\(\)\)/);
+  assert.match(await read('../src-tauri/src/nettest.rs'), /speed\.cloudflare\.com/);
+  assert.match(await read('../renderer/js/power.js'), /shutdown-\$\{minutes \* 60\}/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /"shutdown-1800"/);
+  assert.match(await read('../renderer/js/ui/toast.js'), /heldDownloads/);
+  const explore = await read('../renderer/js/ui/explore.js');
+  // The Free Games card was removed at Edley's request: no widget, no
+  // setting, no fetch left behind in Explore.
+  assert.doesNotMatch(explore, /freegames|exploreFreeGames|loadFreeGames/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.exploreFreeGames, undefined);
+  assert.equal(defaults.profileLevel, true);
+  assert.equal(defaults.notif_downloads, 'notInGame');
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Test Connection'], 'Testar conexão');
+  assert.equal(pt['Free Games Card'], undefined);
+  assert.equal(pt['Level {n}'], 'Nível {n}');
+});
+
+test('V61: three quick-menu styles, Classic by default, customization kept', async () => {
+  const { QM_STYLES, sanitizeQuickMenuStyle, splitQuickPanel, applyQuickOrder, quickOrderIds } =
+    await import('../renderer/js/ui/quickorder.js');
+  assert.deepEqual(QM_STYLES, ['classic', 'panel', 'info']);
+  assert.equal(sanitizeQuickMenuStyle(undefined), 'classic');
+  assert.equal(sanitizeQuickMenuStyle('panel'), 'panel');
+  assert.equal(sanitizeQuickMenuStyle('info'), 'info');
+  assert.equal(sanitizeQuickMenuStyle('xbox'), 'classic');
+
+  // All 19 real items with a game and running apps: the frequent row and
+  // the grouped bar together are exactly the visible set, nothing lost.
+  const ids = ['home', 'game', 'apptray', 'library', 'notifications', 'party', 'search', 'music', 'sound',
+    'bluetooth', 'youtube', 'ytmusic', 'browser', 'accessories', 'display', 'settings', 'appearance',
+    'closestores', 'power'];
+  assert.equal(ids.length, 19);
+  const items = ids.map((id) => ({ id }));
+  const { frequent, rest } = splitQuickPanel(items);
+  assert.deepEqual(frequent.map((i) => i.id), ['home', 'game', 'accessories', 'notifications', 'power']);
+  assert.deepEqual([...frequent, ...rest].map((i) => i.id).sort(), [...ids].sort());
+  // Without a game the frequent row is the mock's four.
+  assert.deepEqual(splitQuickPanel(items.filter((i) => i.id !== 'game')).frequent.map((i) => i.id),
+    ['home', 'accessories', 'notifications', 'power']);
+  // A hidden non-fixed frequent item (Controllers) stays hidden: the
+  // split only sees visible items, so Customize survives a style switch.
+  const visible = items.filter((i) => i.id !== 'accessories');
+  assert.ok(!splitQuickPanel(visible).frequent.some((i) => i.id === 'accessories'));
+  // Saved order is the same list whichever style reads it.
+  const order = ['power', 'browser', 'library', 'home'];
+  assert.deepEqual(quickOrderIds(applyQuickOrder(items, order)).slice(0, 2), ['browser', 'library']);
+
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.qmStyle, 'classic');
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /key: 'qmStyle'/);
+  assert.match(schema, /label: 'Quick Menu Style'/);
+  assert.match(schema, /value: 'classic', label: 'Classic'/);
+  assert.match(schema, /value: 'panel', label: 'New Panel'/);
+  assert.match(schema, /value: 'info', label: 'New Panel With Information'/);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  // No invented menu items in any style.
+  assert.doesNotMatch(quick, /id: 'temperatures'|id: 'downloads', icon/);
+  assert.match(quick, /Downloads inside/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Quick Menu Style'], 'Estilo do menu rápido');
+  assert.equal(pt['Classic'], 'Clássico');
+  assert.equal(pt['New Panel'], 'Painel novo');
+  assert.equal(pt['New Panel With Information'], 'Painel novo com informações');
+});
+
+test('V61: information centre picks only real, current data', async () => {
+  const { activeDownloadItems, updateDownloadItems, currentFreeGames, achievementInfoSummary, storageInfoSummary } =
+    await import('../renderer/js/ui/quickinfo.js');
+  const dls = [
+    { appid: '1', name: 'Update waiting', status: 'available', install: false },
+    { appid: '2', name: 'Update downloading', status: 'downloading', install: false },
+    { appid: '3', name: 'Fresh install', status: 'downloading', install: true },
+    { appid: '4', name: 'Paused install', status: 'paused', install: true },
+    { appid: '5', name: 'Broken', status: 'error', install: false },
+  ];
+  assert.deepEqual(updateDownloadItems(dls).map((d) => d.appid), ['1', '2']);
+  assert.deepEqual(activeDownloadItems(dls).map((d) => d.appid), ['2', '3', '4']);
+
+  const now = 1_800_000_000_000;
+  const free = currentFreeGames([
+    { name: 'Real Free', freeNow: true, freeUntil: now + 1000 },
+    { name: 'Mystery Game', freeNow: true, mystery: true, freeUntil: now + 1000 },
+    { name: 'Next Week', freeNow: false, upcomingFree: true, freeFrom: now + 1000 },
+    { name: 'Expired', freeNow: true, freeUntil: now - 1000 },
+  ], now);
+  assert.deepEqual(free.map((g) => g.name), ['Real Free']);
+
+  const ach = achievementInfoSummary({
+    total: 4, unlocked: 2, percent: 50, known: true,
+    list: [
+      { name: 'First', achieved: true, time: 100 },
+      { name: 'Latest', achieved: true, time: 300 },
+      { name: 'Secret', achieved: false, hidden: true },
+      { name: 'Next visible', achieved: false, hidden: false },
+    ],
+  });
+  assert.equal(ach.recent.name, 'Latest');
+  assert.equal(ach.next.name, 'Next visible');
+
+  assert.deepEqual(
+    storageInfoSummary({ drives: [{ free: 10, total: 100 }, { free: 5, total: 50 }] }),
+    { drives: 2, free: 15, total: 150 }
+  );
+
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  // Read on open only; free games view-only; news never claims wishlist.
+  assert.match(quick, /if \(!prewarm && this\.openStyle === 'info'\) this\.loadInfo\(\)/);
+  assert.match(quick, /epicStoreQuery\(\{ kind: 'free'/);
+  assert.match(quick, /router\.open\('epicstoreapp'/);
+  assert.doesNotMatch(quick, /wishlist/i);
+  assert.match(quick, /Steam deal: \{name\}/);
+  const explore = await read('../renderer/js/ui/explore.js');
+  assert.doesNotMatch(explore, /freegames|exploreFreeGames|loadFreeGames/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Information Centre'], 'Central de informações');
+  assert.equal(pt['Game Updates'], 'Atualizações de jogos');
+  assert.equal(pt['Menu Only'], 'Só no menu');
+  assert.equal(pt['Friends Online'], 'Amigos online');
+});

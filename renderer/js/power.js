@@ -7,8 +7,8 @@
 // Like the PS5, sleep goes at once. Turning off and restarting ask first:
 // unlike a PS5, a PC can have unsaved work open in other apps.
 
-import { api } from './state.js';
-import { confirmDialog } from './ui/dialogs.js';
+import { api, state, setSetting, pushNotification } from './state.js';
+import { confirmDialog, optionsMenu } from './ui/dialogs.js';
 import { sfx } from './sound.js';
 
 const ask = (title, message, label, fn, quietYes = false) => async () => {
@@ -50,6 +50,54 @@ export async function restartLauncher() {
   await api.windowAction('restart');
 }
 
+/**
+ * Sleep timer (V61): Windows counts down and warns before turning off, so
+ * the launcher watches nothing — it works with a game open and even if the
+ * launcher closes. The deadline in settings is only for showing what is left.
+ */
+export function shutdownTimerLeft() {
+  const until = Number(state.settings.shutdownTimerUntil) || 0;
+  return until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
+}
+export async function setShutdownTimer(minutes) {
+  if (!minutes) {
+    await api.power('shutdown-cancel');
+    await setSetting('shutdownTimerUntil', 0);
+    pushNotification({ title: 'Shutdown timer cancelled', icon: 'powerOff', kind: 'system' });
+    return;
+  }
+  await api.power(`shutdown-${minutes * 60}`);
+  await setSetting('shutdownTimerUntil', Date.now() + minutes * 60000);
+  pushNotification({
+    title: 'Shutdown timer set',
+    body: 'The PC turns off in {n} minutes. Windows warns before it does.',
+    bodyVars: { n: minutes },
+    icon: 'powerOff',
+    kind: 'system',
+  });
+}
+async function askShutdownTimer(close) {
+  const left = shutdownTimerLeft();
+  const pick = await optionsMenu({
+    title: 'Turn Off Later',
+    items: [
+      { label: 'In 30 minutes', icon: 'clock', run: () => 30 },
+      { label: 'In 60 minutes', icon: 'clock', run: () => 60 },
+      ...(left ? [{ label: 'Cancel the timer', icon: 'close', run: () => 0 }] : []),
+    ],
+  });
+  const minutes = pick && pick.run ? pick.run() : null;
+  if (minutes === null || minutes === undefined) return;
+  if (minutes && !(await confirmDialog({
+    title: 'Turn off the PC later?',
+    message: 'Windows turns the PC off when the time ends and warns before it does. Unsaved work in other apps will be lost.',
+    confirmLabel: 'Set Timer',
+    danger: true,
+  }))) return;
+  close();
+  setShutdownTimer(minutes);
+}
+
 export const askRestartLauncher = ask('Restart the launcher?', 'It closes and opens again right away. The PC and Xbox mode stay as they are.', 'Restart', restartLauncher, true);
 
 /** The options: { id, label, desc, icon, run }. `close` runs first for the quick menu's own close. */
@@ -68,6 +116,15 @@ export function powerOptions({ close = () => {} } = {}) {
       label: 'Turn Off PC',
       desc: 'Close all games and apps, and turn off your PC. Select this before unplugging the power cord.',
       run: ask('Turn off the PC?', 'Unsaved work in other apps will be lost.', 'Turn Off', () => api.power('shutdown')),
+    },
+    {
+      id: 'shutdown-timer',
+      icon: 'clock',
+      label: shutdownTimerLeft() ? 'Cancel Shutdown Timer' : 'Turn Off Later',
+      desc: shutdownTimerLeft()
+        ? 'A shutdown timer is set. Select to change or cancel it.'
+        : 'Turn the PC off in 30 or 60 minutes, like a TV sleep timer. Windows warns before it does.',
+      run: () => askShutdownTimer(close),
     },
     {
       id: 'restart',

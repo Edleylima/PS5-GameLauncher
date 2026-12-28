@@ -1277,6 +1277,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "pc:info" => Ok(crate::pcinfo::info()),
         // The This PC card's one-second tick: only CPU/GPU/RAM use (pcinfo::live).
         "pc:live" => Ok(crate::pcinfo::live()),
+        // Per-game FPS limit through RTSS (fpslimit.rs): state for the
+        // quick-menu panel, and changing it applies at once.
+        "fps:state" => Ok(crate::fpslimit::state(&app, &arg_str(&args, 0))),
+        "fps:set" => Ok(crate::fpslimit::set(&app, &arg_str(&args, 0), crate::fpslimit::sanitize_limit(&arg(&args, 1)))),
         "storage:delete" => {
             let ids = match arg(&args, 0) {
                 Value::Array(a) => a,
@@ -1397,6 +1401,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
             Ok(crate::stores::close_stores_except(&keep).await)
         }
+        "net:test" => crate::nettest::test().await,
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {
@@ -1404,6 +1409,11 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             };
             match arg_str(&args, 0).as_str() {
                 "shutdown" => run("shutdown", &["/s", "/t", "0"]),
+                // Sleep timer: Windows itself counts down and warns before
+                // turning off, so nothing watches in the launcher (V61).
+                "shutdown-1800" => run("shutdown", &["/s", "/t", "1800"]),
+                "shutdown-3600" => run("shutdown", &["/s", "/t", "3600"]),
+                "shutdown-cancel" => run("shutdown", &["/a"]),
                 "restart" => run("shutdown", &["/r", "/t", "0"]),
                 "sleep" => winapi::sleep_pc(),
                 _ => {}
