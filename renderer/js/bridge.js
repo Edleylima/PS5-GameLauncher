@@ -136,6 +136,7 @@
     pcLive: 'pc:live',
     fpsState: 'fps:state',
     fpsSet: 'fps:set',
+    osdSet: 'osd:set',
     storageDelete: 'storage:delete',
     downloadsState: 'downloads:state',
     downloadsUpdate: 'downloads:update',

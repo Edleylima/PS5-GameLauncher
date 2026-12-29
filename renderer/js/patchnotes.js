@@ -4,6 +4,19 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.65.0': {
+    from: '2.64.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["Back to the Game, With Focus", "Returning to PUBG had two faces: in borderless window it would not come back at all and the notice said the window could not be switched to; in fullscreen it came back on screen but focus stayed stuck until a click or opening the menu twice. The launcher stayed full-screen in front for every try and only minimized afterwards. Now it hands its foreground rights to the game, steps aside first when the plain tries fail, checks the game really is in front, and activates its window properly — the click's road, without the click. If the return still fails, the launcher comes back and says so instead of leaving a black screen. Holding PS stays Xbox, and nothing runs behind the game."],
+          ["Wi-Fi Name Read Properly", "The connected network could show a garbled name, a made-up signal and unknown security: the launcher asked Windows the wrong question and read the short answer as the connection. It asks the right one now, so the name, signal and security are the real ones, and a name that truly cannot be read is said plainly instead of shown as garbage. When Windows still blocks the search for Location permission, the Wi-Fi tab gains Open Windows Location Settings, straight to the right Windows page with the controller; turn Location on, allow desktop apps, come back and search again."],
+          ["MSI Information On or Off", "The running game's Quick Menu panel gains MSI Information: turn the MSI Afterburner overlay — FPS, temperatures and usage — on or off on that game screen alone, without leaving the game, remembered per game. It uses RivaTuner Statistics Server, which comes with MSI Afterburner and already draws that overlay, so nothing new runs in the background while you play and the FPS limit keeps working either way. If MSI Afterburner is closed, the panel says so plainly: without it there are no temperatures to show. Turn the option off in Settings \u203a Games \u203a Performance \u203a MSI Information on the Game Screen."],
+        ],
+      },
+    ],
+  },
   '2.64.0': {
     from: '2.63.0',
     sections: [

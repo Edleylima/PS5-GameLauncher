@@ -23,7 +23,17 @@
 //! - A game RTSS has not hooked (anti-cheat titles, some store
 //!   launchers) cannot be limited this way; the panel says so.
 //! - Only the game's own profile is ever loaded/saved, never the
-//!   global one, and only the two framerate properties are touched.
+//!   global one (it is read, for the inherited OSD state), and only
+//!   the framerate properties and EnableOSD are touched.
+//!
+//! The MSI information on the game screen (V65, his request while
+//! playing PUBG) is the same road: RTSS renders MSI Afterburner's
+//! monitoring overlay, and the per-game profile property EnableOSD
+//! turns that overlay on or off for this game alone, live, through
+//! UpdateProfiles. The choice is remembered per game; nothing new
+//! runs while playing — Afterburner/RTSS were already there. When
+//! Afterburner is closed the overlay has no temperatures to show,
+//! and the panel says so instead of pretending.
 
 use serde_json::{json, Value};
 use std::ffi::CString;
@@ -80,6 +90,14 @@ fn rtss_running() -> bool {
         .any(|(_, _, name)| name.eq_ignore_ascii_case("RTSS.exe"))
 }
 
+/// Is MSI Afterburner itself running? It feeds the temperatures and
+/// usage into the RTSS overlay; RTSS alone can only show its own FPS.
+fn afterburner_running() -> bool {
+    crate::winapi::processes()
+        .iter()
+        .any(|(_, _, name)| name.eq_ignore_ascii_case("MSIAfterburner.exe"))
+}
+
 /// The profile name RTSS uses for an executable: its file name
 /// ("FC26.exe"), never a path and never empty (empty is RTSS's global
 /// profile, which this code must never touch).
@@ -115,6 +133,37 @@ fn parse_saved_limit(text: &str) -> Option<u32> {
             if let Some((k, v)) = line.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("Limit") {
                     return v.trim().parse::<u32>().ok();
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Read "[OSD] EnableOSD" back from a saved profile file. The global
+/// profile's file is read the same way for the inherited state when a
+/// game has no value of its own — read only, never written.
+fn saved_osd(dir: &Path, profile: &str) -> Option<bool> {
+    let text = std::fs::read_to_string(dir.join("Profiles").join(format!("{profile}.cfg"))).ok()?;
+    parse_saved_osd(&text)
+}
+
+fn parse_saved_osd(text: &str) -> Option<bool> {
+    let mut in_osd = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') {
+            in_osd = line.eq_ignore_ascii_case("[OSD]");
+            continue;
+        }
+        if in_osd {
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("EnableOSD") {
+                    return match v.trim() {
+                        "1" => Some(true),
+                        "0" => Some(false),
+                        _ => None,
+                    };
                 }
             }
         }
@@ -208,6 +257,23 @@ fn apply(dir: &Path, profile: &str, limit: u32) -> Option<u32> {
         (h.update)();
     })?;
     saved_limit(dir, profile)
+}
+
+/// Turn the MSI/RTSS overlay on or off for one executable's profile
+/// (EnableOSD) and make hooked processes re-read it at once, so the
+/// information appears or disappears on the game screen without
+/// leaving the game. Returns what the saved profile holds after.
+fn apply_osd(dir: &Path, profile: &str, on: bool) -> Option<bool> {
+    let name = CString::new(profile).ok()?;
+    let prop = CString::new("EnableOSD").ok()?;
+    with_hooks(dir, |h| unsafe {
+        (h.load)(name.as_ptr().cast());
+        let mut value: u32 = u32::from(on);
+        (h.set)(prop.as_ptr().cast(), (&mut value as *mut u32).cast(), 4);
+        (h.save)(name.as_ptr().cast());
+        (h.update)();
+    })?;
+    saved_osd(dir, profile)
 }
 
 /// The game's current FPS from RTSS's shared memory, matched by
@@ -340,6 +406,15 @@ pub fn state(app: &AppHandle, id: &str) -> Value {
     } else {
         None
     };
+    // MSI information (EnableOSD): the remembered choice wins, else
+    // the game's own profile, else the global profile it inherits.
+    let osd_remembered = g["msiOsd"].as_bool();
+    let osd_profile = match (&dir, profile.is_empty()) {
+        (Some(d), false) => saved_osd(d, &profile),
+        _ => None,
+    };
+    let osd_global = dir.as_ref().and_then(|d| saved_osd(d, "Global"));
+    let osd_on = osd_remembered.or(osd_profile).or(osd_global).unwrap_or(true);
     let (fps, fps_age_ms) = match measured {
         Some((f, age)) => (Some(f), Some(age)),
         None => (None, None),
@@ -353,6 +428,9 @@ pub fn state(app: &AppHandle, id: &str) -> Value {
         "fps": fps,
         "fpsAgeMs": fps_age_ms,
         "hooked": fps.is_some(),
+        "osdOn": osd_on,
+        "osdApplied": osd_profile,
+        "afterburnerRunning": afterburner_running(),
     })
 }
 
@@ -387,12 +465,39 @@ pub fn set(app: &AppHandle, id: &str, limit: u32) -> Value {
     }
 }
 
+/// Turn the MSI information on or off for one game: remembered on
+/// the library entry and applied to its RTSS profile right away,
+/// with the read-back proof in the reply like the FPS limit.
+pub fn set_osd(app: &AppHandle, id: &str, on: bool) -> Value {
+    crate::library::update(app, id, &json!({ "msiOsd": on }));
+    let Some(dir) = install_dir() else {
+        return json!({ "ok": false, "reason": "not-installed", "osdOn": on });
+    };
+    if !rtss_running() {
+        return json!({ "ok": false, "reason": "not-running", "osdOn": on });
+    }
+    let Some((profile, _pid)) = game_exe(app, id) else {
+        return json!({ "ok": false, "reason": "no-exe", "osdOn": on });
+    };
+    match apply_osd(&dir, &profile, on) {
+        Some(held) if held == on => json!({
+            "ok": true, "osdOn": on, "osdApplied": held, "profile": profile,
+            "afterburnerRunning": afterburner_running(),
+        }),
+        other => json!({
+            "ok": false, "reason": "save-failed", "osdOn": on,
+            "osdApplied": other, "profile": profile,
+            "afterburnerRunning": afterburner_running(),
+        }),
+    }
+}
+
 /// A game just started (monitor hook): if its remembered limit is not
 /// what RTSS's profile holds — chosen while RTSS was closed, say —
 /// apply it now, once for this session. No polling: this runs on the
 /// monitor's change event only, and RTSS does the holding after.
 pub fn on_running(app: &AppHandle, list: &Value) {
-    if crate::setting(app, "fpsLimiter") == false {
+    if crate::setting(app, "fpsLimiter") == false && crate::setting(app, "msiOsd") == false {
         return;
     }
     static DONE: Mutex<Option<HashSet<(String, u32, u32)>>> = Mutex::new(None);
@@ -423,8 +528,18 @@ pub fn on_running(app: &AppHandle, list: &Value) {
                 return;
             }
             let Some((profile, _)) = game_exe(&app, &id) else { return };
-            if saved_limit(&dir, &profile) != Some(wanted) {
+            if crate::setting(&app, "fpsLimiter") != false && saved_limit(&dir, &profile) != Some(wanted) {
                 let _ = apply(&dir, &profile, wanted);
+            }
+            // A remembered MSI-information choice goes back on the
+            // profile too (chosen while RTSS was closed, say). Only
+            // when he actually chose: no choice, RTSS keeps its own.
+            if crate::setting(&app, "msiOsd") != false {
+                if let Some(on) = crate::library::find(&app, &id).and_then(|g| g["msiOsd"].as_bool()) {
+                    if saved_osd(&dir, &profile) != Some(on) {
+                        let _ = apply_osd(&dir, &profile, on);
+                    }
+                }
             }
         });
     }
@@ -460,5 +575,13 @@ mod tests {
         assert_eq!(parse_saved_limit("[Framerate]\nLimit = 0\n"), Some(0));
         assert_eq!(parse_saved_limit("[OSD]\nLimit=30\n"), None);
         assert_eq!(parse_saved_limit(""), None);
+    }
+
+    #[test]
+    fn saved_osd_reads_the_osd_section() {
+        assert_eq!(parse_saved_osd("[OSD]\nEnableOSD=1\n"), Some(true));
+        assert_eq!(parse_saved_osd("[OSD]\nEnableOSD = 0\n"), Some(false));
+        assert_eq!(parse_saved_osd("[Framerate]\nEnableOSD=1\n"), None);
+        assert_eq!(parse_saved_osd(""), None);
     }
 }

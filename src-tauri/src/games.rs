@@ -1002,6 +1002,11 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     if overlay::visible(app) {
         overlay::hide_now_reason(app, false, "continue-game").await;
     }
+    // We hold the foreground rights right now (the user just pressed
+    // Continue here): pass them on, so the game's window may take
+    // the foreground from the helper's focus try instead of Windows'
+    // foreground lock refusing it behind our full-screen window.
+    winapi::allow_foreground_any();
     // Back to the game, with retries: after the emergency return the game
     // sits minimized (an exclusive-fullscreen one especially), and one
     // focus try often landed while it was still restoring. A game that
@@ -1010,6 +1015,17 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     // not minimized/cloaked), with family processes and the game's
     // folders' windows tried early (a child process can own the window
     // the monitor's pid doesn't).
+    //
+    // PUBG on V64 (his report, both modes): in borderless window this
+    // loop never verified — the launcher stayed full-screen in front
+    // for all eight tries and Continue gave up with the error notice;
+    // in fullscreen it returned but focus stayed stuck until he
+    // clicked the game or opened the menu twice. The app path already
+    // had the missing half (step aside first, then ask again,
+    // verified and reversible); the game path now takes it too, and
+    // on success the launcher steps aside at once and re-verifies
+    // instead of lingering full-screen over the game until an async
+    // minimize 300 ms later.
     let mut ok = false;
     let mut saw_window = false;
     for attempt in 0..8 {
@@ -1052,34 +1068,54 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
+    if !ok && saw_window {
+        // The game has a window but the launcher kept ending up in
+        // front of it (borderless PUBG): step aside first, then ask
+        // once more — with nothing of ours covering the screen, the
+        // game is what shows and takes focus. Still verified
+        // afterwards, and reversible: a failed check brings the
+        // launcher back instead of leaving a black screen.
+        step_aside_for_app(app);
+        winapi::allow_foreground_any();
+        let mut saw = false;
+        let focused = try_focus_target(app, id, &target, &mut cache, 1, &mut saw).await
+            || focus_game_window_in_dirs(app, id, &target, &mut cache).await;
+        if focused && verify_after_step_aside(app, &target, &mut cache).await {
+            ok = true;
+        } else {
+            if crate::debug::on() {
+                crate::debug::note("continue", json!({ "verifyFailed": true, "game": id, "stepAsideFirst": true, "fgPid": winapi::window_pid(winapi::foreground_hwnd()) }));
+            }
+            show_launcher(app, None).await;
+            return json!({ "continued": false });
+        }
+    }
     if crate::debug::on() {
         crate::debug::note("continue", json!({ "game": id, "continued": ok, "sawWindow": saw_window, "fgPid": winapi::window_pid(winapi::foreground_hwnd()) }));
     }
-    if ok && setting(app, "onLaunch") == "minimize" {
-        // Stepping aside is verified too: if minimizing leaves nothing
-        // of the game's on screen (and the user hasn't switched away
-        // to something else on purpose), the launcher comes back.
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            if let Some(w) = main_window(&app) {
-                if !main_focused(&app) {
-                    let _ = w.minimize();
-                    let mut cache: HashMap<u32, bool> = HashMap::new();
-                    if !verify_after_step_aside(&app, &target, &mut cache).await {
-                        let fg = winapi::foreground_hwnd();
-                        let fg_pid = winapi::window_pid(fg);
-                        // Only undo when nothing real took the screen:
-                        // no foreground, our own window, or the game
-                        // minimized/cloaked. A switcher/other app in
-                        // front is the user's doing — never fight it.
-                        if fg == 0 || fg == main_hwnd(&app) || fg_pid == target.pid || winapi::is_iconic(fg) {
-                            show_launcher(&app, None).await;
-                        }
-                    }
-                }
+    if ok {
+        // Step aside at once, verified: minimizing the launcher is
+        // what hands the screen (and input focus) fully to the game.
+        // If that leaves nothing of the game's on screen — and the
+        // user has not switched away to something else on purpose —
+        // the launcher comes back and the failure is reported.
+        step_aside_for_app(app);
+        if !verify_after_step_aside(app, &target, &mut cache).await {
+            let fg = winapi::foreground_hwnd();
+            let fg_pid = winapi::window_pid(fg);
+            if fg == 0 || fg == main_hwnd(app) || fg_pid == target.pid || winapi::is_iconic(fg) {
+                show_launcher(app, None).await;
+                return json!({ "continued": false });
             }
-        });
+        }
+        // One last activation now that nothing of ours covers the
+        // game: foreground alone left PUBG in fullscreen without
+        // input focus until a click; activating its window again,
+        // with the launcher already minimized, is the click's road.
+        let fg = winapi::foreground_hwnd();
+        if fg != 0 && fg != main_hwnd(app) {
+            let _ = l.system.focus_window(fg).await;
+        }
     }
     json!({ "continued": ok })
 }

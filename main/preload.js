@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('api', {
   storageInfo: invoke('storage:info'),
   fpsState: invoke('fps:state'),
   fpsSet: invoke('fps:set'),
+  osdSet: invoke('osd:set'),
   storageDelete: invoke('storage:delete'),
   downloadsState: invoke('downloads:state'),
   downloadsUpdate: invoke('downloads:update'),

@@ -64,6 +64,8 @@ import {
   wifiSignalLabel,
   wifiSecurityLabel,
   wifiNotes,
+  wifiNameLabel,
+  openWindowsLocation,
 } from '../system.js';
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText } from '../discord.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
@@ -518,7 +520,7 @@ function wifiItems() {
       type: 'action',
       icon: 'wifi',
       // wifi| keeps t() from translating a network named like a UI word.
-      label: `wifi|${r.connected.ssid}`,
+      label: wifiNameLabel(r.connected),
       value:
         w.busy && w.busy.kind === 'disconnect'
           ? 'Disconnecting…'
@@ -539,7 +541,7 @@ function wifiItems() {
       items.push({
         type: 'action',
         icon: 'wifi',
-        label: `wifi|${net.ssid}`,
+        label: wifiNameLabel(net),
         value: wifiNetworkSub(net),
         desc:
           (net.security === 'enterprise' || net.security === 'wep') && !net.saved
@@ -555,6 +557,16 @@ function wifiItems() {
     }
   }
   for (const note of wifiNotes()) items.push({ type: 'note', label: note });
+  if (r && r.reason === 'location-denied') {
+    items.push({
+      type: 'action',
+      icon: 'external',
+      label: 'Open Windows Location Settings',
+      desc: 'Opens Windows Settings on the Location page. Turn Location on and allow desktop apps to access your location, then come back here and search again.',
+      disabled: busy || w.scanning,
+      run: () => openWindowsLocation(),
+    });
+  }
   items.push({
     type: 'action',
     icon: 'refresh',
@@ -1961,6 +1973,7 @@ export function buildSchema(router) {
           label: 'Performance',
           items: () => [
             onOff('performanceMode', 'Performance Mode', 'Free the processor for the game: close the other stores, pause downloads that can be paused, give the game high priority and use the High performance power plan while it runs. Everything is put back when the game closes, and tools in Apps, like DS4Windows and MSI Afterburner, are never closed. If any part fails, the game still opens.'),
+            onOff('msiOsd', 'MSI Information on the Game Screen', 'In a running game, the Quick Menu game panel gains MSI Information: turn the MSI Afterburner overlay (FPS, temperatures and usage) on or off on that game screen alone, without leaving the game, remembered per game. It uses RivaTuner Statistics Server, which comes with MSI Afterburner and already draws that overlay, so nothing new runs in the background while you play. If MSI Afterburner is closed, the panel says so — without it there are no temperatures to show — and if RTSS is not installed or not running, nothing changes.'),
             onOff('fpsLimiter', 'FPS Limit in the Quick Menu', 'In a running game, the Quick Menu game panel gains an FPS limit for that game alone: Off, 30, 45, 60, 90, 120 or fine adjustment one by one, with the current FPS beside it. It uses RivaTuner Statistics Server, which comes with MSI Afterburner, and changes the limit without leaving the game. Nothing runs in the background while you play: RTSS holds the limit, and the launcher only reads the current FPS while the panel is open. If RTSS is not installed or not running, the panel says so and nothing changes. The limit is remembered per game.'),
             ...(state.settings.performanceMode ? [
               onOff('performanceCloseStores', 'Close the Other Stores', 'After the game starts, close the other store apps. The game’s own store stays open, and local shortcuts keep Steam and the EA App open. A store with a known download that could not be paused stays open too; downloads inside Ubisoft Connect or the EA App cannot be detected.'),

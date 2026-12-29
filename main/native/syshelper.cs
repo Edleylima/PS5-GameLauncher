@@ -1922,8 +1922,15 @@ namespace PS5GameLauncher
         const int ACM_DISCONNECTED = 21;
         const int IFACE_NOT_READY = 0;
         const int IFACE_CONNECTED = 1;
-        const int OPCODE_RADIO_STATE = 3;
-        const int OPCODE_CURRENT_CONNECTION = 6;
+        // WLAN_INTF_OPCODE: autoconf_start 0, autoconf_enabled 1,
+        // background_scan_enabled 2, media_streaming_mode 3,
+        // radio_state 4, bss_type 5, interface_state 6,
+        // current_connection 7. (V64 had 3 and 6: asking for the
+        // interface state and reading its 4 bytes as the connection
+        // struct showed a garbled network name, a made-up signal and
+        // unknown security.)
+        const int OPCODE_RADIO_STATE = 4;
+        const int OPCODE_CURRENT_CONNECTION = 7;
 
         // One scan at a time; a second caller waits for the first and then
         // scans afresh. Connect/disconnect ride the helper's serial queue
@@ -2192,12 +2199,24 @@ namespace PS5GameLauncher
             return -1;
         }
 
+        /// <summary>
+        /// The network name as text, or null when the bytes are not a
+        /// readable name (control characters, replacement characters):
+        /// the UI then says the name could not be read instead of
+        /// showing garbage.
+        /// </summary>
         static string DecodeSsid(byte[] bytes)
         {
             string s;
             try { s = new UTF8Encoding(false, true).GetString(bytes); }
             catch { s = Encoding.GetEncoding(28591).GetString(bytes); } // legacy Latin-1 SSIDs
-            return s.TrimEnd('\0');
+            s = s.TrimEnd('\0');
+            if (s.Length == 0) return null;
+            foreach (var c in s)
+            {
+                if (char.IsControl(c) || c == '\uFFFD') return null;
+            }
+            return s;
         }
 
         /// <summary>DOT11_AUTH_ALGORITHM + cipher to the contract's security names.</summary>
@@ -2294,10 +2313,13 @@ namespace PS5GameLauncher
             IntPtr data;
             err = WlanQueryInterface(handle, ref guid, OPCODE_CURRENT_CONNECTION, IntPtr.Zero, out dataSize, out data, IntPtr.Zero);
             if (err != 0 || data == IntPtr.Zero) return null;
+            // Never read a shorter answer as the connection struct.
+            if (dataSize < Marshal.SizeOf(typeof(WLAN_CONNECTION_ATTRIBUTES))) { WlanFreeMemory(data); return null; }
             try
             {
                 var attr = (WLAN_CONNECTION_ATTRIBUTES)Marshal.PtrToStructure(data, typeof(WLAN_CONNECTION_ATTRIBUTES));
                 if (attr.isState != IFACE_CONNECTED) return null;
+                if (attr.wlanAssociationAttributes.dot11Ssid.uSSIDLength > 32) return null;
                 var bytes = SsidBytes(attr.wlanAssociationAttributes.dot11Ssid);
                 ssidHex = Hex(bytes);
                 return new Dictionary<string, object>
@@ -8858,6 +8880,8 @@ namespace PS5GameLauncher
         }
 
         [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+        [DllImport("user32")] static extern IntPtr SetActiveWindow(IntPtr h);
+        [DllImport("user32")] static extern IntPtr SetFocus(IntPtr h);
         [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
 
         /// <summary>
@@ -8874,12 +8898,22 @@ namespace PS5GameLauncher
             var h = new IntPtr(hwnd);
             if (!IsWindow(h)) return false;
             var fg = GetForegroundWindow();
-            if (fg == h && onto == null && !IsIconic(h)) return true;
+            // Already foreground is not already focused: PUBG in
+            // fullscreen came back on screen with input focus stuck
+            // elsewhere until a click (V64 report). Never shortcut
+            // out — fall through and activate the window properly.
             uint fgPid = 0;
             var fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out fgPid);
+            uint targetPid = 0;
+            var targetThread = GetWindowThreadProcessId(h, out targetPid);
             var me = GetCurrentThreadId();
             // Never attach to a suspended process's thread (deadlock hazard).
             var attached = fgThread != 0 && fgThread != me && !GameWin.IsSuspended((int)fgPid) && AttachThreadInput(me, fgThread, true);
+            // Attach to the target's thread too, so SetActiveWindow /
+            // SetFocus below land in its input queue — foreground
+            // alone left the game showing without the controller.
+            var attachedTarget = targetThread != 0 && targetThread != me && targetThread != fgThread
+                && !GameWin.IsSuspended((int)targetPid) && AttachThreadInput(me, targetThread, true);
             try
             {
                 if (onto != null)
@@ -8918,9 +8952,17 @@ namespace PS5GameLauncher
                     BringWindowToTop(h);
                     SetForegroundWindow(h);
                 }
+                // The click's half: activate the window and give it
+                // keyboard focus, not just the foreground slot.
+                if (GetForegroundWindow() == h && !IsIconic(h))
+                {
+                    SetActiveWindow(h);
+                    SetFocus(h);
+                }
             }
             finally
             {
+                if (attachedTarget) AttachThreadInput(me, targetThread, false);
                 if (attached) AttachThreadInput(me, fgThread, false);
             }
             return GetForegroundWindow() == h;

@@ -109,6 +109,7 @@
   "minimizeSteamOnGameStart": true,
   "performanceMode": false,
   "fpsLimiter": true,
+  "msiOsd": true,
   "performanceCloseStores": true,
   "performancePauseDownloads": true,
   "pauseDownloadsWhilePlaying": false,

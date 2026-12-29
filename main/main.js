@@ -94,6 +94,7 @@ const DEFAULT_SETTINGS = {
   pauseGames: true,
   performanceMode: false,
   fpsLimiter: true,
+  msiOsd: true,
   performanceCloseStores: true,
   performancePauseDownloads: true,
   pauseDownloadsWhilePlaying: false,
@@ -2053,21 +2054,42 @@ function start() {
     }
     await resumeNow();
     if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
+    // Mirrors games.rs (PUBG on V64): borderless never verified with
+    // the launcher full-screen in front for all tries, and fullscreen
+    // returned without input focus until a click. Step aside first
+    // when the plain tries fail, and on success step aside at once
+    // and re-verify instead of an async minimize 300 ms later.
+    const stepAsideGame = () => {
+      if (win && !win.isDestroyed()) {
+        win.setAlwaysOnTop(false);
+        if (win.isVisible() && !win.isMinimized()) win.minimize();
+      }
+    };
     let ok = false;
     for (let attempt = 0; attempt < 8 && !ok; attempt++) {
       ok = await tryFocus(attempt);
       if (!ok) await new Promise((res) => setTimeout(res, 300));
     }
-    if (ok && win && settings.data.onLaunch === 'minimize') {
-      setTimeout(async () => {
-        if (!win || win.isFocused()) return;
-        win.minimize();
-        if (!(await verifyAfterStepAside())) {
-          const fg = await system.foreground().catch(() => null);
-          // Only undo when nothing real took the screen on purpose.
-          if (!fg || !fg.pid || fg.pid === process.pid || fg.pid === r.pid) await showLauncher();
+    if (!ok && sawWindow) {
+      stepAsideGame();
+      if ((await tryFocus(1)) && (await verifyAfterStepAside())) ok = true;
+      else {
+        await showLauncher();
+        return { continued: false };
+      }
+    }
+    if (ok) {
+      stepAsideGame();
+      if (!(await verifyAfterStepAside())) {
+        const fg = await system.foreground().catch(() => null);
+        // Only undo when nothing real took the screen on purpose.
+        if (!fg || !fg.pid || fg.pid === process.pid || fg.pid === r.pid) {
+          await showLauncher();
+          return { continued: false };
         }
-      }, 300);
+      }
+      const fg = await system.foreground().catch(() => null);
+      if (fg && fg.hwnd && fg.pid !== process.pid) await system.focusWindow(fg.hwnd).catch(() => false);
     }
     return { continued: !!ok };
   }
@@ -2212,7 +2234,7 @@ function start() {
   ipcMain.handle('cache:size', () => library.cacheSize());
   ipcMain.handle('app:dataDir', () => dataDir);
   ipcMain.handle('app:openExternal', (_e, url) => {
-    if (/^(steam:\/\/|discord:\/\/|com\.epicgames\.launcher:\/\/(store|apps)\/|https:\/\/(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com\/developers|steamcommunity\.com\/dev\/apikey|github\.com\/nefarius\/HidHide|github\.com\/Alia5\/VIIPER|obsproject\.com)\/?)/.test(String(url))) {
+    if (/^(ms-settings:privacy-location$|steam:\/\/|discord:\/\/|com\.epicgames\.launcher:\/\/(store|apps)\/|https:\/\/(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com\/developers|steamcommunity\.com\/dev\/apikey|github\.com\/nefarius\/HidHide|github\.com\/Alia5\/VIIPER|obsproject\.com)\/?)/.test(String(url))) {
       return shell.openExternal(url);
     }
     return null;

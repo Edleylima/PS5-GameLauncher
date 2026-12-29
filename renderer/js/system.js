@@ -715,9 +715,19 @@ export function wifiSecurityLabel(security) {
       wpa2wpa3: 'WPA2/WPA3',
       wep: 'WEP',
       enterprise: 'Enterprise (802.1X)',
-      unknown: 'Unknown security',
-    }[security] || 'Unknown security'
+      unknown: 'Security not reported by Windows',
+    }[security] || 'Security not reported by Windows'
   );
+}
+
+/** A network's name, or plain words when Windows' bytes were unreadable. */
+export function wifiNameLabel(net) {
+  return net && net.ssid ? `wifi|${net.ssid}` : 'Network With an Unreadable Name';
+}
+
+/** Open Windows' own Location page (controller navigates there). */
+export function openWindowsLocation() {
+  if (api.openExternal) api.openExternal('ms-settings:privacy-location');
 }
 
 export function wifiSignalLabel(signal) {

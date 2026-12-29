@@ -65,6 +65,8 @@ import {
   wifiSignalLabel,
   wifiSecurityLabel,
   wifiNotes,
+  wifiNameLabel,
+  openWindowsLocation,
   connectDevice,
   turnOffController,
   turnOnController,
@@ -2902,6 +2904,9 @@ export class QuickMenu {
         fps: null,
         fpsAgeMs: null,
         applied: null,
+        osdOn: null,
+        osdReason: null,
+        afterburnerRunning: null,
         reason: null,
         loading: true,
       };
@@ -2927,6 +2932,7 @@ export class QuickMenu {
       // The remembered limit is the game's; a load never overrides a
       // change the user just made in this panel.
       if (st.pending == null) st.wanted = sanitizeFpsLimit(r.wanted);
+      if (st.osdPending == null && typeof r.osdOn === 'boolean') st.osdOn = r.osdOn;
     } catch {
       st.loading = false;
       st.reason = 'unavailable';
@@ -2971,6 +2977,64 @@ export class QuickMenu {
     else this.fpsApplyTimer = setTimeout(send, 350);
   }
 
+  /** Turn the MSI information on or off on this game's screen:
+   *  shown at once, remembered on the game, applied to its RTSS
+   *  profile (EnableOSD) without leaving the game. */
+  async toggleOsd(g) {
+    const st = this.fpsFor(g);
+    const on = !(st.osdOn ?? true);
+    st.osdOn = on;
+    st.osdPending = on;
+    st.osdReason = null;
+    const game = state.games.find((x) => x.id === g.id);
+    if (game) game.msiOsd = on;
+    if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+    if (!api.osdSet) {
+      st.osdReason = 'unavailable';
+      st.osdPending = null;
+      return;
+    }
+    try {
+      const r = await api.osdSet(g.id, on);
+      if (this.fpsState !== st) return;
+      st.osdPending = null;
+      st.osdReason = r.ok ? null : r.reason || 'save-failed';
+      if (typeof r.afterburnerRunning === 'boolean') st.afterburnerRunning = r.afterburnerRunning;
+      if (r.ok) {
+        st.installed = true;
+        st.running = true;
+      }
+    } catch {
+      st.osdPending = null;
+      st.osdReason = 'unavailable';
+    }
+    if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+  }
+
+  /** The honest line under MSI Information: what will really show,
+   *  or why not. Never an invented temperature or FPS. */
+  osdStatusText(g) {
+    const st = this.fpsFor(g);
+    if (st.loading) return 'Checking RivaTuner Statistics Server…';
+    if (st.osdReason === 'not-installed' || st.installed === false) {
+      return 'RivaTuner Statistics Server was not found. It comes with MSI Afterburner; install it and the information works here.';
+    }
+    if (st.osdReason === 'not-running' || st.running === false) {
+      return 'RivaTuner Statistics Server is not running. Open MSI Afterburner or RTSS and the information applies.';
+    }
+    if (st.osdReason === 'save-failed') {
+      return 'The choice was remembered for this game, but RTSS would not save it. Running the launcher as administrator once usually fixes this.';
+    }
+    if (st.osdReason === 'no-exe') return 'The game program could not be identified, so there is no RTSS profile for the information.';
+    if (st.osdReason === 'unavailable') return 'The MSI information is not available in this build.';
+    if (st.osdOn && st.afterburnerRunning === false) {
+      return 'MSI Afterburner is closed, no temperatures.';
+    }
+    return st.osdOn
+      ? 'FPS, temperatures and usage, on this game screen.'
+      : 'Off on this game screen. The FPS limit below keeps working either way.';
+  }
+
   /** The honest line under Current FPS: what RTSS is doing, or why
    *  the limit cannot bite right now. Never an invented number. */
   fpsStatusText(g) {
@@ -2994,7 +3058,9 @@ export class QuickMenu {
 
   /** The FPS limit rows for the running game's panel. */
   fpsRows(g) {
-    if (state.settings.fpsLimiter === false) return [];
+    const fpsOn = state.settings.fpsLimiter !== false;
+    const osdOn = state.settings.msiOsd !== false;
+    if (!fpsOn && !osdOn) return [];
     const st = this.fpsFor(g);
     // Load once, then keep the current FPS fresh while the panel is
     // open (and only then).
@@ -3005,40 +3071,57 @@ export class QuickMenu {
       }, 1000);
     }
     return [
-      { type: 'section', label: 'FPS Limit' },
-      {
-        type: 'buttons',
-        fpsPresets: true,
-        defaultButton: Math.max(0, FPS_PRESETS.indexOf(st.wanted)),
-        buttons: () =>
-          FPS_PRESETS.map((v) => ({
-            label: v ? String(v) : 'Off',
-            on: this.fpsFor(g).wanted === v,
-            run: () => this.applyFps(g, v, true),
-          })),
-      },
-      {
-        type: 'range',
-        fps: true,
-        icon: 'sliders',
-        label: 'Fine Adjustment',
-        max: 240,
-        step: 1,
-        value: () => this.fpsFor(g).wanted,
-        valueText: () => fpsLimitLabel(this.fpsFor(g).wanted),
-        set: (v) => this.applyFps(g, v, false),
-      },
-      {
-        icon: 'info',
-        cls: 'qp-fps-status',
-        label: 'Current FPS',
-        value: () => {
-          const f = this.fpsFor(g).fps;
-          return f != null ? `${f} FPS` : '—';
-        },
-        sub: () => this.fpsStatusText(g),
-        run: () => this.loadFps(g),
-      },
+      { type: 'section', label: fpsOn ? 'FPS Limit' : 'MSI Information' },
+      ...(fpsOn
+        ? [
+            {
+              type: 'buttons',
+              fpsPresets: true,
+              defaultButton: Math.max(0, FPS_PRESETS.indexOf(st.wanted)),
+              buttons: () =>
+                FPS_PRESETS.map((v) => ({
+                  label: v ? String(v) : 'Off',
+                  on: this.fpsFor(g).wanted === v,
+                  run: () => this.applyFps(g, v, true),
+                })),
+            },
+            {
+              type: 'range',
+              fps: true,
+              icon: 'sliders',
+              label: 'Fine Adjustment',
+              max: 240,
+              step: 1,
+              value: () => this.fpsFor(g).wanted,
+              valueText: () => fpsLimitLabel(this.fpsFor(g).wanted),
+              set: (v) => this.applyFps(g, v, false),
+            },
+            {
+              icon: 'info',
+              cls: 'qp-fps-status',
+              label: 'Current FPS',
+              value: () => {
+                const f = this.fpsFor(g).fps;
+                return f != null ? `${f} FPS` : '—';
+              },
+              sub: () => this.fpsStatusText(g),
+              run: () => this.loadFps(g),
+            },
+          ]
+        : []),
+      ...(osdOn
+        ? [
+            {
+              type: 'toggle',
+              icon: 'info',
+              cls: 'qp-msi-osd',
+              label: 'MSI Information',
+              value: () => this.fpsFor(g).osdOn ?? true,
+              sub: () => this.osdStatusText(g),
+              toggle: () => this.toggleOsd(g),
+            },
+          ]
+        : []),
     ];
   }
 
@@ -3199,7 +3282,7 @@ export class QuickMenu {
       if (r.connected) {
         rows.push({
           icon: 'wifi',
-          label: `wifi|${r.connected.ssid}`,
+          label: wifiNameLabel(r.connected),
           sub:
             w.busy && w.busy.kind === 'disconnect'
               ? 'Disconnecting…'
@@ -3218,7 +3301,7 @@ export class QuickMenu {
         for (const net of nets) {
           rows.push({
             icon: 'wifi',
-            label: `wifi|${net.ssid}`,
+            label: wifiNameLabel(net),
             sub: wifiNetworkSub(net),
             desc:
               (net.security === 'enterprise' || net.security === 'wep') && !net.saved
@@ -3234,6 +3317,15 @@ export class QuickMenu {
         }
       }
       for (const note of wifiNotes()) rows.push({ type: 'section', label: note });
+      if (r.reason === 'location-denied') {
+        rows.push({
+          icon: 'external',
+          label: 'Open Windows Location Settings',
+          sub: 'Turn Location on and allow desktop apps, then come back and search again.',
+          disabled: busy || w.scanning,
+          run: () => openWindowsLocation(),
+        });
+      }
     }
     rows.push({
       icon: 'refresh',

@@ -1296,6 +1296,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // quick-menu panel, and changing it applies at once.
         "fps:state" => Ok(crate::fpslimit::state(&app, &arg_str(&args, 0))),
         "fps:set" => Ok(crate::fpslimit::set(&app, &arg_str(&args, 0), crate::fpslimit::sanitize_limit(&arg(&args, 1)))),
+        "osd:set" => Ok(crate::fpslimit::set_osd(&app, &arg_str(&args, 0), arg(&args, 1) == true)),
         "storage:delete" => {
             let ids = match arg(&args, 0) {
                 Value::Array(a) => a,
@@ -1325,7 +1326,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "app:dataDir" => Ok(json!(l.dirs.data.to_string_lossy())),
         "app:openExternal" => {
             static ALLOWED: LazyLock<Regex> = LazyLock::new(|| {
-                Regex::new(r"^(steam://|discord://|com\.epicgames\.launcher://(store|apps)/|https://(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com/developers|steamcommunity\.com/dev/apikey|github\.com/nefarius/HidHide|github\.com/Alia5/VIIPER|obsproject\.com)/?)").unwrap()
+                Regex::new(r"^(ms-settings:privacy-location$|steam://|discord://|com\.epicgames\.launcher://(store|apps)/|https://(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com/developers|steamcommunity\.com/dev/apikey|github\.com/nefarius/HidHide|github\.com/Alia5/VIIPER|obsproject\.com)/?)").unwrap()
             });
             let url = s_or_empty(&arg(&args, 0));
             if ALLOWED.is_match(&url) {

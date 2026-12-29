@@ -3373,3 +3373,66 @@ test('V64: wifi scan-only-on-open, customize per style, Epic family focus', asyn
   assert.match(releaseNotes('2.64.0'), /12,4\/37,0 GB/);
   assert.doesNotMatch(releaseNotes('2.64.0'), /Wi-Fi Is Back|Download Sizes Match/);
 });
+
+test('V65: PUBG return steps aside and activates; MSI information toggle', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // PUBG, both modes as he corrected them: borderless would not
+  // return at all, fullscreen returned without input focus. The
+  // game path now steps aside first on failure (like the app path),
+  // steps aside at once on success and re-verifies, and hands its
+  // foreground rights to the game.
+  const games = await read('../src-tauri/src/games.rs');
+  const gamePath = games.slice(games.indexOf('resume_now(app).await;'));
+  assert.match(gamePath, /allow_foreground_any/);
+  assert.match(gamePath, /if !ok && saw_window/);
+  assert.match(gamePath, /step_aside_for_app\(app\);[\s\S]*?verify_after_step_aside/);
+  assert.doesNotMatch(gamePath, /onLaunch.*minimize[\s\S]*?sleep\(Duration::from_millis\(300\)\)/);
+  const main = await read('../main/main.js');
+  assert.match(main, /stepAsideGame/);
+  // The helper activates properly: no already-foreground shortcut,
+  // attaches to the target thread, SetActiveWindow + SetFocus.
+  const helper = await read('../main/native/syshelper.cs');
+  assert.doesNotMatch(helper, /if \(fg == h && onto == null && !IsIconic\(h\)\) return true;/);
+  assert.match(helper, /attachedTarget/);
+  assert.match(helper, /SetActiveWindow\(h\);\s+SetFocus\(h\);/);
+  // MSI information: EnableOSD on the game's own RTSS profile,
+  // remembered per game, Afterburner-closed named plainly.
+  const fps = await read('../src-tauri/src/fpslimit.rs');
+  assert.match(fps, /EnableOSD/);
+  assert.match(fps, /pub fn set_osd/);
+  assert.match(fps, /afterburner_running/);
+  assert.match(fps, /saved_osd\(d, "Global"\)/); // inherited state read, never written
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /label: 'MSI Information'/);
+  assert.match(quick, /toggleOsd/);
+  assert.match(quick, /MSI Afterburner is closed/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /onOff\('msiOsd', 'MSI Information on the Game Screen'/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.msiOsd, true);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['MSI Information'], 'Informações do MSI');
+  assert.match(pt['MSI Afterburner is closed, no temperatures.'], /fechado/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.65.0'), /Novidades da V65/);
+  assert.match(releaseNotes('2.65.0'), /Informações do MSI/);
+  assert.doesNotMatch(releaseNotes('2.65.0'), /MSI Information On or Off|Back to the Game, With Focus/);
+  // Wi-Fi (his V64 photo): opcode off by one read the 4-byte interface
+  // state as the connection struct — garbled name, invented signal,
+  // unknown security. Right opcodes, size guard, unreadable name said
+  // plainly, Location page openable with the controller.
+  assert.match(helper, /OPCODE_RADIO_STATE = 4;/);
+  assert.match(helper, /OPCODE_CURRENT_CONNECTION = 7;/);
+  assert.match(helper, /dataSize < Marshal\.SizeOf\(typeof\(WLAN_CONNECTION_ATTRIBUTES\)\)/);
+  assert.match(helper, /char\.IsControl\(c\)/);
+  const system = await read('../renderer/js/system.js');
+  assert.match(system, /wifiNameLabel/);
+  assert.match(system, /Security not reported by Windows/);
+  assert.match(system, /ms-settings:privacy-location/);
+  assert.match(quick, /Open Windows Location Settings/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /ms-settings:privacy-location\$/);
+  assert.match(main, /ms-settings:privacy-location\$/);
+  assert.equal(pt['Open Windows Location Settings'], 'Abrir a Localização do Windows');
+  assert.match(releaseNotes('2.65.0'), /Nome do Wi-Fi lido direito/);
+});
