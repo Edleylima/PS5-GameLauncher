@@ -729,6 +729,18 @@ html.font-sst .info-body {
   animation: launchDrop calc(0.667s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) both;
 }
 
+/* The quick menu opened over the Starting… screen (the launcher is still in
+   front, so the menu is this page's own, z 300/400): the launch screen drops
+   under it for as long as the menu is up — closing included, so the logo
+   never crosses the fading menu — instead of its logo and "Starting…" lying
+   over the menu's panel. Nothing else changes: dialogs opened from the menu
+   stay above both, the launch screen keeps its own life under the menu
+   (it still goes when the game shows), and closing the menu puts it back
+   on top exactly as it was. */
+#overlays:has(> .qm) > .launch-overlay {
+  z-index: 290;
+}
+
 .launch-overlay.closing {
   opacity: 0;
   --drop: 300vmax;

@@ -1978,36 +1978,94 @@ function start() {
     const stem = (n) => String(n || '').split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
     const targetPath = await system.request('procPath', { pid: r.pid }, 4000).catch(() => '');
     const targetName = stem(targetPath);
+    // The target's own folders (mirrors games.rs game_dirs): installDir,
+    // altDirs, its exe's folder, the target process's own folder. A
+    // window running from inside one is family even when a child
+    // process in another subfolder owns it.
+    const entry = library.find(id);
+    const dirs = [];
+    const pushDir = (d) => {
+      const v = String(d || '').trim();
+      if (v && !dirs.some((x) => x.toLowerCase() === v.toLowerCase())) dirs.push(v);
+    };
+    if (entry) {
+      pushDir(entry.installDir);
+      for (const d of entry.altDirs || []) pushDir(d);
+      if (entry.exe) pushDir(path.dirname(String(entry.exe)));
+    }
+    if (targetPath) pushDir(path.dirname(String(targetPath)));
+    const normPath = (v) => String(v || '').trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    const pathInDirs = (v) => {
+      const pth = normPath(v);
+      if (!pth) return false;
+      return dirs.some((d) => {
+        const dir = normPath(d);
+        if (dir.length <= 2 || dir.endsWith('\\windows') || dir.endsWith('\\windows\\system32')
+          || dir.endsWith('\\windows\\syswow64') || dir.endsWith('\\program files')
+          || dir.endsWith('\\program files (x86)')) return false;
+        return pth === dir || pth.startsWith(`${dir}\\`);
+      });
+    };
+    const SHELL_NAMES = ['explorer', 'gamebar', 'gamebarftserver', 'xboxgamebar', 'shellexperiencehost',
+      'startmenuexperiencehost', 'searchhost', 'searchui', 'textinputhost', 'applicationframehost', 'lockapp'];
+    // Held PS opens these: the user took the screen, never fight it.
+    // The desktop (explorer) is not here — landing on it after stepping
+    // aside is a failed Continue, not a user switch.
+    const SWITCHER_NAMES = ['gamebar', 'xboxgamebar', 'shellexperiencehost', 'startmenuexperiencehost'];
+    const familyCache = new Map();
     const fgIsTarget = async () => {
       const fg = await system.foreground().catch(() => null);
       if (!fg || !fg.pid || fg.pid === process.pid || !(fg.w > 0)) return false;
       if (fg.pid === r.pid) return true;
+      if (familyCache.has(fg.pid)) return familyCache.get(fg.pid);
       const name = stem(fg.name);
-      return !!name && STORE_FAMILIES.some((fam) => fam.includes(targetName) && fam.includes(name));
+      if (SHELL_NAMES.includes(name)) { familyCache.set(fg.pid, false); return false; }
+      if (name && STORE_FAMILIES.some((fam) => fam.includes(targetName) && fam.includes(name))) {
+        familyCache.set(fg.pid, true);
+        return true;
+      }
+      const fgPath = await system.request('procPath', { pid: fg.pid }, 4000).catch(() => '');
+      if (SHELL_NAMES.includes(stem(fgPath))) { familyCache.set(fg.pid, false); return false; }
+      const family = pathInDirs(fgPath);
+      // A "not family" verdict without a path read is not cached: the
+      // next round may read it and find the game's own folders.
+      if (family || fgPath) familyCache.set(fg.pid, family);
+      return family;
     };
-    const verifyAfterStepAside = async () => {
-      await new Promise((res) => setTimeout(res, 300));
-      if (await fgIsTarget()) return true;
-      await new Promise((res) => setTimeout(res, 200));
-      return fgIsTarget();
+    const fgIsUserSwitcher = async () => {
+      const fg = await system.foreground().catch(() => null);
+      return !!(fg && fg.pid && fg.pid !== process.pid && fg.w > 0 && SWITCHER_NAMES.includes(stem(fg.name)));
+    };
+    const fgIsOtherRealWindow = async () => {
+      const fg = await system.foreground().catch(() => null);
+      return !!(fg && fg.pid && fg.pid !== process.pid && fg.pid !== r.pid && fg.w > 0 && fg.h > 0
+        && stem(fg.name) && !SHELL_NAMES.includes(stem(fg.name)));
+    };
+    // Poll in short intervals for up to budgetMs (a restoring game can
+    // take ~2 s to land); only inside one Continue press.
+    const verifyAfterStepAside = async (budgetMs = 2000) => {
+      let waited = 0;
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 200));
+        waited += 200;
+        if (await fgIsTarget()) return 'target';
+        if (await fgIsUserSwitcher()) return 'switcher';
+        if (waited >= budgetMs) return 'timeout';
+      }
     };
     const focusInDirs = async () => {
-      const g = library.find(id);
-      const dirs = [g && g.installDir, ...((g && g.altDirs) || [])].filter(Boolean);
-      if (!dirs.length && g && g.exe) dirs.push(path.dirname(g.exe));
-      if (targetPath) {
-        const dir = path.dirname(String(targetPath));
-        if (dir && !dirs.some((d) => d.toLowerCase() === dir.toLowerCase())) dirs.push(dir);
-      }
       const wins = dirs.length ? await system.request('dirWindows', { dirs, includeMinimized: true }, 4000).catch(() => []) : [];
       const sorted = (Array.isArray(wins) ? wins : []).filter((w) => w && w.hwnd).sort((a, b) => b.w * b.h - a.w * a.h);
       for (const w of sorted.slice(0, 3)) {
-        if (await system.focusWindow(w.hwnd).catch(() => false)) {
-          // Running from the target's own folders is family evidence.
-          const fg = await system.foreground().catch(() => null);
-          if (fg && Number(fg.hwnd) === Number(w.hwnd) && fg.w > 0) return true;
-          if (await fgIsTarget()) return true;
-        }
+        // Running from the target's own folders is family evidence.
+        if (w.pid && !SHELL_NAMES.includes(stem(w.name))) familyCache.set(w.pid, true);
+        // The focus call's return is not the verdict — it can report
+        // false while the window is already landing in front. Only
+        // the foreground verification decides.
+        await system.focusWindow(w.hwnd).catch(() => false);
+        const fg = await system.foreground().catch(() => null);
+        if (fg && Number(fg.hwnd) === Number(w.hwnd) && fg.w > 0) return true;
+        if (await fgIsTarget()) return true;
       }
       return false;
     };
@@ -2018,27 +2076,48 @@ function start() {
       if (attempt === 1 && await focusInDirs()) { sawWindow = true; return true; }
       return false;
     };
+    const stepAside = () => {
+      if (win && !win.isDestroyed()) {
+        win.setAlwaysOnTop(false);
+        if (win.isVisible() && !win.isMinimized()) win.minimize();
+      }
+    };
+    // Step aside first, then ask in up to three short rounds, verifying
+    // the foreground between them (~2 s of verification in total).
+    // Success is the verification, never the focus call's return:
+    // minimizing alone can hand the foreground to the game while the
+    // focus call still reports false. 'failed' means the caller brings
+    // the launcher back; 'user' means they switched away themselves.
+    const stepAsideAndVerify = async () => {
+      stepAside();
+      for (const attempt of [1, 0, 1]) {
+        if (await fgIsTarget()) return 'verified';
+        if (await fgIsUserSwitcher()) return 'user';
+        await tryFocus(attempt);
+        const v = await verifyAfterStepAside(600);
+        if (v === 'target') return 'verified';
+        if (v === 'switcher') return 'user';
+      }
+      if (await fgIsTarget()) return 'verified';
+      if (await fgIsOtherRealWindow()) return 'user';
+      return 'failed';
+    };
     if (monitor.isApp(id)) {
       if (pausedPid === r.pid) await resumeNow();
-      const stepAside = () => {
-        if (win && !win.isDestroyed()) {
-          win.setAlwaysOnTop(false);
-          if (win.isVisible() && !win.isMinimized()) win.minimize();
-        }
-      };
       for (let attempt = 0; attempt < 8; attempt++) {
         if (await tryFocus(attempt)) {
           stepAside();
-          if (await verifyAfterStepAside()) return { continued: true };
+          if ((await verifyAfterStepAside()) !== 'timeout') return { continued: true };
           await showLauncher();
           return { continued: false };
         }
         await new Promise((res) => setTimeout(res, 300));
       }
       if (sawWindow) {
-        // Step aside first, then ask once more — verified and reversible.
-        stepAside();
-        if (await tryFocus(1) && await verifyAfterStepAside()) return { continued: true };
+        // Step aside first, then ask again in short rounds — success
+        // by verification, reversible. No window at all keeps the
+        // tray route below.
+        if ((await stepAsideAndVerify()) !== 'failed') return { continued: true };
         await showLauncher();
         return { continued: false };
       }
@@ -2051,7 +2130,7 @@ function start() {
         for (let i = 0; i < 6; i++) {
           if (await fgIsTarget()) {
             stepAside();
-            if (await verifyAfterStepAside()) return { continued: true };
+            if ((await verifyAfterStepAside()) !== 'timeout') return { continued: true };
             await showLauncher();
             return { continued: false };
           }
@@ -2064,40 +2143,39 @@ function start() {
     }
     await resumeNow();
     if (overlay.visible) await overlay.hideNow({ restoreFocus: false });
-    // Mirrors games.rs (PUBG on V64): borderless never verified with
-    // the launcher full-screen in front for all tries, and fullscreen
-    // returned without input focus until a click. Step aside first
-    // when the plain tries fail, and on success step aside at once
-    // and re-verify instead of an async minimize 300 ms later.
-    const stepAsideGame = () => {
-      if (win && !win.isDestroyed()) {
-        win.setAlwaysOnTop(false);
-        if (win.isVisible() && !win.isMinimized()) win.minimize();
-      }
-    };
+    // Mirrors games.rs (PUBG on V64/V67): the plain tries can all fail
+    // behind our full-screen window — on V67 no try even reported a
+    // window, and gating the step-aside on sawWindow meant the one
+    // move that hands the screen over never ran. A game always gets
+    // the step-aside when the plain tries fail, success by foreground
+    // verification alone, reversible on failure. On success step
+    // aside at once and re-verify instead of an async minimize later.
     let ok = false;
     for (let attempt = 0; attempt < 8 && !ok; attempt++) {
       ok = await tryFocus(attempt);
       if (!ok) await new Promise((res) => setTimeout(res, 300));
     }
-    if (!ok && sawWindow) {
-      stepAsideGame();
-      if ((await tryFocus(1)) && (await verifyAfterStepAside())) ok = true;
+    if (!ok) {
+      const outcome = await stepAsideAndVerify();
+      if (outcome === 'verified') ok = true;
+      else if (outcome === 'user') return { continued: true };
       else {
         await showLauncher();
         return { continued: false };
       }
     }
     if (ok) {
-      stepAsideGame();
-      if (!(await verifyAfterStepAside())) {
-        const fg = await system.foreground().catch(() => null);
-        // Only undo when nothing real took the screen on purpose.
-        if (!fg || !fg.pid || fg.pid === process.pid || fg.pid === r.pid) {
-          await showLauncher();
-          return { continued: false };
-        }
+      stepAside();
+      const verified = await verifyAfterStepAside();
+      if (verified === 'timeout') {
+        // Another real window means the user switched there — do not
+        // steal it back or poke it. Anything else (desktop, shell,
+        // nothing) brings the launcher back with the failure reported.
+        if (await fgIsOtherRealWindow()) return { continued: true };
+        await showLauncher();
+        return { continued: false };
       }
+      if (verified === 'switcher') return { continued: true };
       const fg = await system.foreground().catch(() => null);
       if (fg && fg.hwnd && fg.pid !== process.pid) await system.focusWindow(fg.hwnd).catch(() => false);
     }

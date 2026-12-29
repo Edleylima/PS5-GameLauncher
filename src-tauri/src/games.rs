@@ -848,9 +848,72 @@ async fn target_identity(app: &AppHandle, pid: u32) -> overlay::ProcIdentity {
     ident
 }
 
+fn push_dir(dirs: &mut Vec<String>, d: &str) {
+    let d = d.trim();
+    if !d.is_empty() && !dirs.iter().any(|x| x.eq_ignore_ascii_case(d)) {
+        dirs.push(d.to_string());
+    }
+}
+
+/// The folders that count as the target's own for one Continue: the
+/// library entry's installDir and altDirs, its exe's folder, and the
+/// target process's own folder. A window whose exe runs from inside one
+/// of these is family even when its process is a child in another
+/// subfolder of the game (the monitor's pid/name/folder alone missed
+/// it, so Continue declared failure over the game already in front).
+fn game_dirs(app: &AppHandle, id: &str, target: &overlay::ProcIdentity) -> Vec<String> {
+    let mut dirs: Vec<String> = Vec::new();
+    if let Some(g) = library::find(app, id) {
+        if let Some(d) = g["installDir"].as_str() {
+            push_dir(&mut dirs, d);
+        }
+        if let Some(alt) = g["altDirs"].as_array() {
+            for d in alt {
+                if let Some(d) = d.as_str() {
+                    push_dir(&mut dirs, d);
+                }
+            }
+        }
+        if let Some(e) = g["exe"].as_str().filter(|e| !e.is_empty()) {
+            push_dir(&mut dirs, &crate::util::dirname(e));
+        }
+    }
+    if !target.path.is_empty() {
+        push_dir(&mut dirs, &crate::util::dirname(&target.path));
+    }
+    dirs
+}
+
+fn norm_path(p: &str) -> String {
+    p.trim().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase()
+}
+
+/// Is `path` (an exe path) inside one of the target's folders? Folder
+/// boundaries only, and broad roots (a drive root, Windows, Program
+/// Files itself) never count: half the PC runs from those.
+fn path_in_dirs(path: &str, dirs: &[String]) -> bool {
+    let p = norm_path(path);
+    if p.is_empty() {
+        return false;
+    }
+    dirs.iter().any(|d| {
+        let d = norm_path(d);
+        if d.len() <= 2
+            || d.ends_with("\\windows")
+            || d.ends_with("\\windows\\system32")
+            || d.ends_with("\\windows\\syswow64")
+            || d.ends_with("\\program files")
+            || d.ends_with("\\program files (x86)")
+        {
+            return false;
+        }
+        p == d || p.starts_with(&format!("{d}\\"))
+    })
+}
+
 /// Is the foreground window the Continue target (see continue_success)?
 /// Family verdicts are cached per pid for the length of one Continue.
-async fn fg_is_target(app: &AppHandle, target: &overlay::ProcIdentity, cache: &mut HashMap<u32, bool>) -> bool {
+async fn fg_is_target(app: &AppHandle, target: &overlay::ProcIdentity, dirs: &[String], cache: &mut HashMap<u32, bool>) -> bool {
     let fg = winapi::foreground_hwnd();
     let pid = winapi::window_pid(fg);
     let family = if pid == 0 || pid == std::process::id() {
@@ -858,59 +921,180 @@ async fn fg_is_target(app: &AppHandle, target: &overlay::ProcIdentity, cache: &m
     } else if let Some(v) = cache.get(&pid) {
         *v
     } else {
-        let v = if pid == target.pid {
-            true
+        // A "not family" verdict reached without ever reading the
+        // process path (helper timeout) is not cached: the next round
+        // may read it and find the window inside the game's folders.
+        let (v, cacheable) = if pid == target.pid {
+            (true, true)
         } else {
             let procs = tauri::async_runtime::spawn_blocking(winapi::processes).await.unwrap_or_default();
             let name = procs.iter().find(|p| p.0 == pid).map(|p| p.2.clone()).unwrap_or_default();
             if overlay::is_shell_name(&name) {
-                false
+                (false, true)
             } else {
                 let mut ident = overlay::ProcIdentity::new(pid, &name, "");
                 if overlay::same_app_family(target, &ident, &[]) {
-                    true
+                    (true, true)
                 } else {
                     ident.path = overlay::proc_path(app, pid).await;
+                    let v = if path_in_dirs(&ident.path, dirs) {
+                        // A child/helper window running from inside the
+                        // game's own folders is the game, whatever its
+                        // process name or parent chain says.
+                        true
                     // A store target: name/folder only — its descendant
                     // in front is a game it launched, not the store.
                     // Other targets may have a child owning the window.
-                    if crate::stores::store_family(&target.name).is_some() {
+                    } else if crate::stores::store_family(&target.name).is_some() {
                         overlay::same_app_family(target, &ident, &[])
                     } else {
                         overlay::same_app_family(target, &ident, &procs)
-                    }
+                    };
+                    (v, v || !ident.path.is_empty())
                 }
             }
         };
-        cache.insert(pid, v);
+        if cacheable {
+            cache.insert(pid, v);
+        }
         v
     };
     continue_success(fg, pid, winapi::is_visible(fg), winapi::is_iconic(fg), window_cloaked(fg), family, main_hwnd(app), overlay::hwnd(app))
 }
 
-/// After stepping aside (launcher minimized), prove the target is what
-/// is on screen ~300-500 ms later. False means the caller must bring
-/// the launcher back and report failure — never leave a black screen
-/// with a success toast suppressed.
-async fn verify_after_step_aside(app: &AppHandle, target: &overlay::ProcIdentity, cache: &mut HashMap<u32, bool>) -> bool {
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    if fg_is_target(app, target, cache).await {
-        return true;
+/// What a step-aside verification saw on screen.
+#[derive(PartialEq)]
+enum StepAsideVerify {
+    /// The target is in front: Continue worked.
+    Target,
+    /// The user took the screen themselves (held PS into the Xbox
+    /// switcher / Game Bar): never fight that switch.
+    UserSwitcher,
+    /// Neither, within the budget.
+    Timeout,
+}
+
+async fn fg_process_name(pid: u32) -> String {
+    let procs = tauri::async_runtime::spawn_blocking(winapi::processes).await.unwrap_or_default();
+    procs.iter().find(|p| p.0 == pid).map(|p| p.2.clone()).unwrap_or_default()
+}
+
+/// The Xbox switcher / Game Bar surfaces a held PS opens. The desktop
+/// (explorer) is deliberately not here: landing on it after stepping
+/// aside is a failed Continue, not a user switch.
+fn is_user_switcher_name(name: &str) -> bool {
+    matches!(crate::stores::proc_stem(name).as_str(), "gamebar" | "xboxgamebar" | "shellexperiencehost" | "startmenuexperiencehost")
+}
+
+async fn fg_is_user_switcher(app: &AppHandle) -> bool {
+    let fg = winapi::foreground_hwnd();
+    let pid = winapi::window_pid(fg);
+    if fg == 0 || fg == main_hwnd(app) || fg == overlay::hwnd(app) || pid == 0 || pid == std::process::id() {
+        return false;
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    fg_is_target(app, target, cache).await
+    if !winapi::is_visible(fg) || winapi::is_iconic(fg) || window_cloaked(fg) {
+        return false;
+    }
+    is_user_switcher_name(&fg_process_name(pid).await)
+}
+
+/// A real window that is neither ours, nor the target, nor a shell
+/// surface: somebody's app is on screen. At the end of a step-aside
+/// that means the user switched there on purpose (or it was what the
+/// minimize revealed) — either way the launcher must not steal the
+/// screen back over it.
+async fn fg_is_other_real_window(app: &AppHandle, target: &overlay::ProcIdentity) -> bool {
+    let fg = winapi::foreground_hwnd();
+    let pid = winapi::window_pid(fg);
+    if fg == 0 || fg == main_hwnd(app) || fg == overlay::hwnd(app) || pid == 0 || pid == std::process::id() || pid == target.pid {
+        return false;
+    }
+    if !winapi::is_visible(fg) || winapi::is_iconic(fg) || window_cloaked(fg) {
+        return false;
+    }
+    let name = fg_process_name(pid).await;
+    !name.is_empty() && !overlay::is_shell_name(&name)
+}
+
+/// After stepping aside (launcher minimized), prove the target is what
+/// is on screen, polling in short intervals for up to `budget_ms`
+/// (a restoring game can take ~2 s to really land). Only ever runs
+/// inside one Continue press — nothing polls while playing. Timeout
+/// means the caller must bring the launcher back and report failure —
+/// never leave a black screen with a success toast suppressed.
+async fn verify_after_step_aside(app: &AppHandle, target: &overlay::ProcIdentity, dirs: &[String], cache: &mut HashMap<u32, bool>, budget_ms: u64) -> StepAsideVerify {
+    let mut waited = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        waited += 200;
+        if fg_is_target(app, target, dirs, cache).await {
+            return StepAsideVerify::Target;
+        }
+        if fg_is_user_switcher(app).await {
+            return StepAsideVerify::UserSwitcher;
+        }
+        if waited >= budget_ms {
+            return StepAsideVerify::Timeout;
+        }
+    }
+}
+
+/// How a step-aside Continue ended.
+#[derive(PartialEq)]
+enum StepAsideOutcome {
+    Verified,
+    /// The user switched away themselves: leave the screen to them.
+    UserSwitched,
+    /// Nothing of the target's landed: caller brings the launcher back.
+    Failed,
+}
+
+/// Step aside first, then ask for the target in up to three short
+/// rounds, verifying the foreground between them (~2 s of verification
+/// in total). Success is the verification, never the focus call's own
+/// return: minimizing the launcher alone can hand the foreground to
+/// the game while the focus call still reports false, and declaring
+/// failure then stole the screen back from a game already in front.
+/// Reversible: Failed means the caller restores the launcher.
+async fn step_aside_and_verify(app: &AppHandle, target: &overlay::ProcIdentity, dirs: &[String], cache: &mut HashMap<u32, bool>) -> StepAsideOutcome {
+    step_aside_for_app(app);
+    winapi::allow_foreground_any();
+    // Round 1 asks by family/folders, round 2 is the cheap target-only
+    // ask while it restores, round 3 asks by family/folders again.
+    for attempt in [1u32, 0, 1] {
+        if fg_is_target(app, target, dirs, cache).await {
+            return StepAsideOutcome::Verified;
+        }
+        if fg_is_user_switcher(app).await {
+            return StepAsideOutcome::UserSwitched;
+        }
+        let mut saw = false;
+        let _ = try_focus_target(app, target, dirs, cache, attempt, &mut saw).await;
+        match verify_after_step_aside(app, target, dirs, cache, 600).await {
+            StepAsideVerify::Target => return StepAsideOutcome::Verified,
+            StepAsideVerify::UserSwitcher => return StepAsideOutcome::UserSwitched,
+            StepAsideVerify::Timeout => {}
+        }
+    }
+    if fg_is_target(app, target, dirs, cache).await {
+        return StepAsideOutcome::Verified;
+    }
+    if fg_is_other_real_window(app, target).await {
+        return StepAsideOutcome::UserSwitched;
+    }
+    StepAsideOutcome::Failed
 }
 
 /// Focus the target by family: its monitor pid first, then (from the
 /// second attempt) its other processes — known store helpers and
 /// children — and its folders' windows, which used to wait until the
 /// third attempt. True when the foreground verifies as the target.
-async fn try_focus_target(app: &AppHandle, id: &str, target: &overlay::ProcIdentity, cache: &mut HashMap<u32, bool>, attempt: u32, saw_window: &mut bool) -> bool {
+async fn try_focus_target(app: &AppHandle, target: &overlay::ProcIdentity, dirs: &[String], cache: &mut HashMap<u32, bool>, attempt: u32, saw_window: &mut bool) -> bool {
     let l = launcher(app);
     if l.system.request("focusProc", json!({ "pid": target.pid }), 4000).await.is_ok_and(|v| truthy(&v)) {
         *saw_window = true;
     }
-    if fg_is_target(app, target, cache).await {
+    if fg_is_target(app, target, dirs, cache).await {
         return true;
     }
     if attempt == 1 {
@@ -919,11 +1103,11 @@ async fn try_focus_target(app: &AppHandle, id: &str, target: &overlay::ProcIdent
             if l.system.request("focusProc", json!({ "pid": pid }), 4000).await.is_ok_and(|v| truthy(&v)) {
                 *saw_window = true;
             }
-            if fg_is_target(app, target, cache).await {
+            if fg_is_target(app, target, dirs, cache).await {
                 return true;
             }
         }
-        if focus_game_window_in_dirs(app, id, target, cache).await {
+        if focus_game_window_in_dirs(app, target, dirs, cache).await {
             *saw_window = true;
             return true;
         }
@@ -935,6 +1119,7 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     let l = launcher(app);
     let Some(r) = l.monitor.get(id) else { return json!({ "continued": false }) };
     let target = target_identity(app, r.pid).await;
+    let dirs = game_dirs(app, id, &target);
     let mut cache: HashMap<u32, bool> = HashMap::new();
     if crate::debug::on() {
         crate::debug::note("continue", json!({ "game": id, "app": l.monitor.is_app(id), "pid": target.pid, "name": target.name, "path": target.path }));
@@ -955,9 +1140,9 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         }
         let mut saw_window = false;
         for attempt in 0..8 {
-            if try_focus_target(app, id, &target, &mut cache, attempt, &mut saw_window).await {
+            if try_focus_target(app, &target, &dirs, &mut cache, attempt, &mut saw_window).await {
                 step_aside_for_app(app);
-                if verify_after_step_aside(app, &target, &mut cache).await {
+                if verify_after_step_aside(app, &target, &dirs, &mut cache, 2000).await != StepAsideVerify::Timeout {
                     return json!({ "continued": true });
                 }
                 if crate::debug::on() {
@@ -970,15 +1155,15 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         }
         if saw_window {
             // The app has a window but the launcher kept ending up in
-            // front of it: step aside first, then ask once more — with
-            // nothing of ours covering the screen, the app is what
-            // shows. Still verified afterwards, and reversible: a
+            // front of it: step aside first, then ask again in short
+            // rounds — with nothing of ours covering the screen, the
+            // app is what shows. Success is the foreground verifying,
+            // not the focus call's return, and it stays reversible: a
             // failed check brings the launcher back instead of leaving
-            // a black screen.
-            step_aside_for_app(app);
-            let mut saw = false;
-            let focused = try_focus_target(app, id, &target, &mut cache, 1, &mut saw).await;
-            if focused && verify_after_step_aside(app, &target, &mut cache).await {
+            // a black screen. No window at all keeps the tray route
+            // below; stepping aside for a tray tool would just strand
+            // the user on the desktop.
+            if step_aside_and_verify(app, &target, &dirs, &mut cache).await != StepAsideOutcome::Failed {
                 return json!({ "continued": true });
             }
             if crate::debug::on() {
@@ -997,9 +1182,9 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
             let opened = crate::launcher::launch_game(app, &l.system, &g, false).await.is_ok();
             if opened {
                 for _ in 0..6 {
-                    if fg_is_target(app, &target, &mut cache).await {
+                    if fg_is_target(app, &target, &dirs, &mut cache).await {
                         step_aside_for_app(app);
-                        if verify_after_step_aside(app, &target, &mut cache).await {
+                        if verify_after_step_aside(app, &target, &dirs, &mut cache, 2000).await != StepAsideVerify::Timeout {
                             return json!({ "continued": true });
                         }
                         show_launcher(app, None).await;
@@ -1055,7 +1240,7 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
                 }
             }
         }
-        if fg_is_target(app, &target, &mut cache).await {
+        if fg_is_target(app, &target, &dirs, &mut cache).await {
             ok = true;
             break;
         }
@@ -1066,7 +1251,7 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
                 if l.system.request("focusProc", json!({ "pid": pid }), 4000).await.is_ok_and(|v| truthy(&v)) {
                     saw_window = true;
                 }
-                if fg_is_target(app, &target, &mut cache).await {
+                if fg_is_target(app, &target, &dirs, &mut cache).await {
                     ok = true;
                     break;
                 }
@@ -1074,7 +1259,7 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
             if ok {
                 break;
             }
-            if focus_game_window_in_dirs(app, id, &target, &mut cache).await {
+            if focus_game_window_in_dirs(app, &target, &dirs, &mut cache).await {
                 saw_window = true;
                 ok = true;
                 break;
@@ -1082,26 +1267,32 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    if !ok && saw_window {
-        // The game has a window but the launcher kept ending up in
-        // front of it (borderless PUBG): step aside first, then ask
-        // once more — with nothing of ours covering the screen, the
-        // game is what shows and takes focus. Still verified
-        // afterwards, and reversible: a failed check brings the
-        // launcher back instead of leaving a black screen.
-        step_aside_for_app(app);
-        winapi::allow_foreground_any();
-        let mut saw = false;
-        let focused = try_focus_target(app, id, &target, &mut cache, 1, &mut saw).await
-            || focus_game_window_in_dirs(app, id, &target, &mut cache).await;
-        if focused && verify_after_step_aside(app, &target, &mut cache).await {
-            ok = true;
-        } else {
-            if crate::debug::on() {
-                crate::debug::note("continue", json!({ "verifyFailed": true, "game": id, "stepAsideFirst": true, "fgPid": winapi::window_pid(winapi::foreground_hwnd()) }));
+    if !ok {
+        // The launcher kept ending up in front of the game — or no
+        // focus try ever reported a window at all (PUBG from Home on
+        // V67: every try failed behind our full-screen window, and
+        // gating this on saw_window meant the one move that hands the
+        // screen over never ran). A game always gets the step-aside:
+        // minimize first, then ask again in short rounds, success by
+        // foreground verification alone. Still reversible: if nothing
+        // of the game's lands, the launcher comes back and the
+        // failure is reported instead of a black screen or dead pad.
+        match step_aside_and_verify(app, &target, &dirs, &mut cache).await {
+            StepAsideOutcome::Verified => ok = true,
+            StepAsideOutcome::UserSwitched => {
+                // Held PS / switched away on purpose: their screen.
+                if crate::debug::on() {
+                    crate::debug::note("continue", json!({ "game": id, "continued": true, "userSwitched": true, "fgPid": winapi::window_pid(winapi::foreground_hwnd()) }));
+                }
+                return json!({ "continued": true });
             }
-            show_launcher(app, None).await;
-            return json!({ "continued": false });
+            StepAsideOutcome::Failed => {
+                if crate::debug::on() {
+                    crate::debug::note("continue", json!({ "verifyFailed": true, "game": id, "stepAsideFirst": true, "sawWindow": saw_window, "fgPid": winapi::window_pid(winapi::foreground_hwnd()) }));
+                }
+                show_launcher(app, None).await;
+                return json!({ "continued": false });
+            }
         }
     }
     if crate::debug::on() {
@@ -1114,13 +1305,21 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         // user has not switched away to something else on purpose —
         // the launcher comes back and the failure is reported.
         step_aside_for_app(app);
-        if !verify_after_step_aside(app, &target, &mut cache).await {
-            let fg = winapi::foreground_hwnd();
-            let fg_pid = winapi::window_pid(fg);
-            if fg == 0 || fg == main_hwnd(app) || fg_pid == target.pid || winapi::is_iconic(fg) {
-                show_launcher(app, None).await;
-                return json!({ "continued": false });
+        let verified = verify_after_step_aside(app, &target, &dirs, &mut cache, 2000).await;
+        if verified == StepAsideVerify::Timeout {
+            // Another real window is on screen: the user switched
+            // there on purpose — do not steal it back or poke it.
+            // Anything else (desktop, shell, nothing, the game gone
+            // minimized/cloaked) brings the launcher back with the
+            // failure reported, never a black screen.
+            if fg_is_other_real_window(app, &target).await {
+                return json!({ "continued": true });
             }
+            show_launcher(app, None).await;
+            return json!({ "continued": false });
+        }
+        if verified == StepAsideVerify::UserSwitcher {
+            return json!({ "continued": true });
         }
         // One last activation now that nothing of ours covers the
         // game: foreground alone left PUBG in fullscreen without
@@ -1139,27 +1338,8 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
 /// folder), minimized ones included, brought forward onto its monitor.
 /// Family windows first, then biggest. True only when the foreground
 /// verifies as the target (continue_success).
-async fn focus_game_window_in_dirs(app: &AppHandle, id: &str, target: &overlay::ProcIdentity, cache: &mut HashMap<u32, bool>) -> bool {
+async fn focus_game_window_in_dirs(app: &AppHandle, target: &overlay::ProcIdentity, dirs: &[String], cache: &mut HashMap<u32, bool>) -> bool {
     let l = launcher(app);
-    let Some(g) = library::find(app, id) else { return false };
-    let mut dirs: Vec<String> = std::iter::once(g["installDir"].clone())
-        .chain(g["altDirs"].as_array().cloned().unwrap_or_default())
-        .filter_map(|d| d.as_str().filter(|s| !s.is_empty()).map(str::to_string))
-        .collect();
-    if dirs.is_empty() {
-        if let Some(e) = g["exe"].as_str().filter(|e| !e.is_empty()) {
-            dirs.push(crate::util::dirname(e));
-        }
-    }
-    // The target process's own folder: where its helper windows live
-    // (EpicWebHelper beside EpicGamesLauncher) even when the library
-    // entry points somewhere else.
-    if !target.path.is_empty() {
-        let dir = crate::util::dirname(&target.path);
-        if !dir.is_empty() && !dirs.iter().any(|d| d.eq_ignore_ascii_case(&dir)) {
-            dirs.push(dir);
-        }
-    }
     if dirs.is_empty() {
         return false;
     }
@@ -1189,11 +1369,14 @@ async fn focus_game_window_in_dirs(app: &AppHandle, id: &str, target: &overlay::
         if pid != 0 && !overlay::is_shell_name(w["name"].as_str().unwrap_or("")) {
             cache.insert(pid, true);
         }
-        let done = match winapi::window_monitor_rect(h) {
+        // The focus call's own return is not the verdict: it can
+        // report false while the window is already landing in front.
+        // Only the foreground verification decides.
+        let _done = match winapi::window_monitor_rect(h) {
             Some(rect) if winapi::is_iconic(h) => l.system.focus_window_onto(h, rect).await,
             _ => l.system.focus_window(h).await,
         };
-        if done && fg_is_target(app, target, cache).await {
+        if fg_is_target(app, target, dirs, cache).await {
             return true;
         }
     }

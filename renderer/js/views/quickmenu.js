@@ -2897,6 +2897,8 @@ export class QuickMenu {
       this.fpsState = {
         id: g.id,
         wanted: sanitizeFpsLimit(game.fpsLimit),
+        profile: null,
+        profiles: [],
         installed: null,
         running: null,
         hooked: false,
@@ -3018,6 +3020,8 @@ export class QuickMenu {
       if ('osdApplied' in r) st.osdApplied = r.osdApplied;
       if ('globalVisible' in r) st.globalVisible = r.globalVisible;
       if ('hooked' in r) st.hooked = r.hooked;
+      if ('profile' in r) st.profile = r.profile;
+      if ('profiles' in r) st.profiles = r.profiles;
       if ('profilesWritable' in r) st.profilesWritable = r.profilesWritable;
       if (typeof r.afterburnerRunning === 'boolean') st.afterburnerRunning = r.afterburnerRunning;
       if (r.ok) {
@@ -3088,6 +3092,9 @@ export class QuickMenu {
     }
     if (st.osdReason === 'no-exe') return 'The game program could not be identified, so there is no RTSS profile for the information.';
     if (st.osdReason === 'unavailable') return 'The MSI information is not available in this build.';
+    if (!st.osdOn && st.osdApplied === true) {
+      return 'Off here, but this game profile in RTSS is still on, so the information may still show. Turn it on and off here to apply.';
+    }
     if (!st.osdOn) return 'Off on this game screen. The FPS limit keeps working either way.';
     if (st.osdApplied === false) {
       return 'On here, but this game profile in RTSS is still off, so nothing shows. Turn it off and on here to apply.';
@@ -3121,6 +3128,9 @@ export class QuickMenu {
     }
     if (st.reason === 'no-exe') return 'The game program could not be identified, so there is no RTSS profile to limit.';
     if (st.reason === 'unavailable') return 'The FPS limit is not available in this build.';
+    if (st.pending == null && (st.applied ?? 0) !== st.wanted) {
+      return 'The limit is remembered here, but this game profile in RTSS does not hold it yet. Change the limit here to apply it.';
+    }
     if (st.fps != null && st.fpsAgeMs > 3000) return 'Last measured before the game paused behind this menu.';
     if (st.fps != null) return 'Measured by RivaTuner Statistics Server.';
     if (st.hooked) return 'RTSS is hooked into this game, with no new measurement while this menu is open.';

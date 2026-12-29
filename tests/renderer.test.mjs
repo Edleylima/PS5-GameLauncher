@@ -3019,7 +3019,7 @@ test('V61: FPS limit presets, fine steps and per-game memory', async () => {
   // RTSS route: only the game's own profile, read back after saving.
   const fps = await read('../src-tauri/src/fpslimit.rs');
   assert.match(fps, /FramerateLimit/);
-  assert.match(fps, /saved_limit\(dir, profile\)/);
+  assert.match(fps, /saved_limit\(&dir, p\) == Some\(limit\)/);
   assert.match(fps, /RTSSSharedMemoryV2/);
   assert.doesNotMatch(fps, /LoadProfile\(""\)|load\)\(""\)/);
   const pt = (await import('../renderer/js/locales/pt.js')).default;
@@ -3385,11 +3385,11 @@ test('V65: PUBG return steps aside and activates; MSI information toggle', async
   const games = await read('../src-tauri/src/games.rs');
   const gamePath = games.slice(games.indexOf('resume_now(app).await;'));
   assert.match(gamePath, /allow_foreground_any/);
-  assert.match(gamePath, /if !ok && saw_window/);
+  assert.match(gamePath, /step_aside_and_verify\(app, &target, &dirs/); // V68: no saw_window gate
   assert.match(gamePath, /step_aside_for_app\(app\);[\s\S]*?verify_after_step_aside/);
   assert.doesNotMatch(gamePath, /onLaunch.*minimize[\s\S]*?sleep\(Duration::from_millis\(300\)\)/);
   const main = await read('../main/main.js');
-  assert.match(main, /stepAsideGame/);
+  assert.match(main, /stepAsideAndVerify/);
   // The helper activates properly: no already-foreground shortcut,
   // attaches to the target thread, SetActiveWindow + SetFocus.
   const helper = await read('../main/native/syshelper.cs');
@@ -3560,4 +3560,54 @@ test('V67: MSI information opens both doors; Home answers the pad', async () => 
   assert.doesNotMatch(qm, /Up on the tray's chevron opens the tray/);
   assert.match(qm, /Running Apps tab expanded too easily/);
   assert.match(qm, /else if \(this\.panel\) this\.closePanel\(\);\s+else this\.close\(\);/);
+});
+
+test('V68: back to game, wifi search again, MSI off, starting screen', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Back to the game: his photo, PUBG running, the window notice, while
+  // Xbox switching worked. Step aside runs even without a seen window,
+  // success is the verified foreground (not the focus call's return),
+  // and windows from the game's own folders count as the game.
+  const gamesRs = await read('../src-tauri/src/games.rs');
+  assert.match(gamesRs, /async fn step_aside_and_verify/);
+  assert.match(gamesRs, /StepAsideOutcome::Failed/);
+  const actions = await read('../renderer/js/ui/gameactions.js');
+  assert.match(actions, /Hold PS and switch through Xbox/);
+  // Wi-Fi: disconnect worked, Search Again found nothing, reconnect
+  // meant Xbox mode. The search retries, and saved Windows networks
+  // are listed as a fallback so his saved network reconnects here.
+  const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
+  assert.match(helper, /WlanGetProfileList/);
+  assert.match(helper, /savedOnly/);
+  const sysJs = await read('../renderer/js/system.js');
+  assert.match(sysJs, /savedOnly/);
+  assert.match(sysJs, /Saved networks from Windows/);
+  // MSI off in PUBG: off in the option, still drawn, panel saying not
+  // hooked. The RTSS entry reading rejected current entry sizes and
+  // the choice saved to the followed launcher's profile, not the
+  // drawing child's. Entries fit the real mapping now, and on/off
+  // write every profile that belongs to the game.
+  const fps = await read('../src-tauri/src/fpslimit.rs');
+  assert.match(fps, /fn entries_fit/);
+  assert.match(fps, /12416/);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /Off here, but this game profile in RTSS is still on/);
+  // Starting screen: opening the menu over it left the game's big
+  // logo over the menu panel. The launch layer steps below the menu
+  // while the menu exists.
+  const css = await read('../renderer/css/overlays.css');
+  assert.match(css, /#overlays:has\(> \.qm\) > \.launch-overlay \{\s+z-index: 290;/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Back to the Game Without Xbox'], 'Voltar ao jogo sem o Xbox');
+  assert.equal(pt['Wi-Fi Search Finds It Again'], 'Procurar Wi-Fi acha de novo');
+  assert.equal(pt['MSI Information Turns Off in Every Game'], 'Informações do MSI desligam em qualquer jogo');
+  assert.equal(pt['Menu Clean Over the Starting Screen'], 'Menu limpo sobre a tela de iniciando');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.68.0'), /Novidades da V68/);
+  assert.match(releaseNotes('2.68.0'), /Voltar ao jogo sem o Xbox/);
+  assert.match(releaseNotes('2.68.0'), /Procurar Wi-Fi acha de novo/);
+  assert.match(releaseNotes('2.68.0'), /Informações do MSI desligam em qualquer jogo/);
+  assert.match(releaseNotes('2.68.0'), /Menu limpo sobre a tela de iniciando/);
+  assert.doesNotMatch(releaseNotes('2.68.0'), /Back to the Game Without Xbox|Wi-Fi Search Finds It Again|MSI Information Turns Off|Menu Clean Over/);
 });

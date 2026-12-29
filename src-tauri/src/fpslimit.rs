@@ -22,9 +22,10 @@
 //!   did not stick.
 //! - A game RTSS has not hooked (anti-cheat titles, some store
 //!   launchers) cannot be limited this way; the panel says so.
-//! - Only the game's own profile is ever loaded/saved, never the
-//!   global one (it is read, for the inherited OSD state), and only
-//!   the framerate properties and EnableOSD are touched.
+//! - Only profiles belonging to the game are ever loaded/saved,
+//!   never the global one (it is read, for the inherited OSD
+//!   state), and only the framerate properties and EnableOSD are
+//!   touched.
 //!
 //! The MSI information on the game screen (V65, his request while
 //! playing PUBG) is the same road: RTSS renders MSI Afterburner's
@@ -52,11 +53,33 @@
 //! also be unlocked once, from Settings, with his confirmation:
 //! an elevated icacls grants his own user Modify on that one
 //! folder (reversible), verified by really writing there.
+//!
+//! V68 (his TV test: INSIDE on/off worked, PUBG off in the option
+//! but the information stayed drawn, and the panel said RTSS had
+//! not hooked while it plainly had): two defects compounded.
+//! The shared-memory reader rejected entry sizes over 8192, but
+//! current RTSS entries are far larger (12416 on RTSS 7.3.x, the
+//! stat buffers live in the entry), so the entry list was always
+//! empty — "not hooked", FPS a dash, in every game. And with no
+//! entry to match, the profile written fell back to the process
+//! the monitor follows: for a game started through a launcher
+//! that stays alive (PUBG's ExecPubg.exe) that is the launcher,
+//! not the child that renders (TslGame.exe), so EnableOSD=0 was
+//! saved, verified, and useless — the rendering child's profile
+//! stayed open with the global flag. Now entries are read with
+//! bounds from the mapping itself, the rendering process is
+//! resolved as any hooked process belonging to the game (the
+//! followed process, a descendant of it, a process running from
+//! the game's folder, the library executable), and on/off and
+//! the limit are written to every belonging profile, verified
+//! on each. Off still never touches the global flag: closing
+//! every profile of this game is what makes it disappear here
+//! without hiding another game's information.
 
 use serde_json::{json, Value};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use tauri::AppHandle;
 use winreg::{
@@ -267,42 +290,64 @@ fn with_hooks<T>(dir: &Path, f: impl FnOnce(&Hooks) -> T) -> Option<T> {
     slot.as_ref().map(f)
 }
 
-/// Set (or clear, limit 0) the framerate limit on one executable's
-/// RTSS profile and make hooked processes re-read it. Returns what
-/// the saved profile holds afterwards, so a silent save failure
+/// Set (or clear, limit 0) the framerate limit on every RTSS
+/// profile belonging to the game and make hooked processes re-read
+/// them once, at the end. A game started through a launcher that
+/// stays alive renders in a child process with its own profile;
+/// writing only the followed process's profile limited nothing.
+/// Callers read the saved profiles back, so a silent save failure
 /// (Program Files without administrator rights) is reported, never
 /// dressed up as success.
-fn apply(dir: &Path, profile: &str, limit: u32) -> Option<u32> {
-    let name = CString::new(profile).ok()?;
-    let prop = CString::new("FramerateLimit").ok()?;
-    let denom = CString::new("FramerateLimitDenominator").ok()?;
+fn apply(dir: &Path, profiles: &[String], limit: u32) {
+    let prop = CString::new("FramerateLimit").unwrap();
+    let denom = CString::new("FramerateLimitDenominator").unwrap();
     with_hooks(dir, |h| unsafe {
-        (h.load)(name.as_ptr().cast());
-        let mut value: u32 = limit;
-        (h.set)(prop.as_ptr().cast(), (&mut value as *mut u32).cast(), 4);
-        let mut one: u32 = 1;
-        (h.set)(denom.as_ptr().cast(), (&mut one as *mut u32).cast(), 4);
-        (h.save)(name.as_ptr().cast());
+        for profile in profiles {
+            let Ok(name) = CString::new(profile.as_str()) else { continue };
+            (h.load)(name.as_ptr().cast());
+            let mut value: u32 = limit;
+            (h.set)(prop.as_ptr().cast(), (&mut value as *mut u32).cast(), 4);
+            let mut one: u32 = 1;
+            (h.set)(denom.as_ptr().cast(), (&mut one as *mut u32).cast(), 4);
+            (h.save)(name.as_ptr().cast());
+        }
         (h.update)();
-    })?;
-    saved_limit(dir, profile)
+    });
 }
 
-/// Turn the MSI/RTSS overlay on or off for one executable's profile
-/// (EnableOSD) and make hooked processes re-read it at once, so the
-/// information appears or disappears on the game screen without
-/// leaving the game. Returns what the saved profile holds after.
-fn apply_osd(dir: &Path, profile: &str, on: bool) -> Option<bool> {
-    let name = CString::new(profile).ok()?;
-    let prop = CString::new("EnableOSD").ok()?;
+/// Turn the MSI/RTSS overlay on or off on every profile belonging
+/// to the game (EnableOSD) and make hooked processes re-read them
+/// at once, so the information appears or disappears on the game
+/// screen without leaving the game. Off closes each of this
+/// game's profile doors; the global flag is never touched here,
+/// so another game's information is not hidden with it.
+fn apply_osd(dir: &Path, profiles: &[String], on: bool) {
+    let prop = CString::new("EnableOSD").unwrap();
     with_hooks(dir, |h| unsafe {
-        (h.load)(name.as_ptr().cast());
-        let mut value: u32 = u32::from(on);
-        (h.set)(prop.as_ptr().cast(), (&mut value as *mut u32).cast(), 4);
-        (h.save)(name.as_ptr().cast());
+        for profile in profiles {
+            let Ok(name) = CString::new(profile.as_str()) else { continue };
+            (h.load)(name.as_ptr().cast());
+            let mut value: u32 = u32::from(on);
+            (h.set)(prop.as_ptr().cast(), (&mut value as *mut u32).cast(), 4);
+            (h.save)(name.as_ptr().cast());
+        }
         (h.update)();
-    })?;
-    saved_osd(dir, profile)
+    });
+}
+
+/// What the game's profiles hold for EnableOSD, as the panel must
+/// say it: true when any belonging profile is still on (a door
+/// the information can still be drawn through), false only when
+/// the primary profile is proven off and none is on, None when
+/// the value is inherited and unproven either way.
+fn osd_applied(dir: &Path, profiles: &[String], primary: &str) -> Option<bool> {
+    if profiles.iter().any(|p| saved_osd(dir, p) == Some(true)) {
+        return Some(true);
+    }
+    if !primary.is_empty() && saved_osd(dir, primary) == Some(false) {
+        return Some(false);
+    }
+    None
 }
 
 
@@ -595,11 +640,27 @@ pub fn profiles(action: &str) -> Value {
 }
 
 /// One hooked process in RTSS's shared memory: pid, executable
-/// name, and its last measured FPS period when fresh.
+/// path and name, and its last measured FPS period when fresh.
 struct RtssEntry {
     pid: u32,
     exe: String,
+    path: String,
     fps: Option<(u32, u32)>,
+}
+
+/// Does the header's application array fit inside the mapping?
+/// The entry size is RTSS's to choose — current RTSS uses 12416
+/// (the stat buffers live in the entry), far over the 8192 cap
+/// this reader once imposed, which emptied the list in every
+/// game. The only honest bounds are the fields this reader
+/// touches (pid, name, period: 280 bytes) and the mapping size.
+fn entries_fit(entry_size: usize, array_off: usize, count: usize, region: usize) -> bool {
+    entry_size >= 280
+        && count <= 4096
+        && entry_size
+            .checked_mul(count)
+            .and_then(|bytes| array_off.checked_add(bytes))
+            .is_some_and(|end| end <= region)
 }
 
 /// Every process RTSS has hooked right now, from its shared memory
@@ -622,6 +683,7 @@ fn rtss_entries() -> Vec<RtssEntry> {
         fn UnmapViewOfFile(view: *const u8) -> i32;
         fn CloseHandle(handle: isize) -> i32;
         fn GetTickCount() -> u32;
+        fn VirtualQuery(address: *const u8, buffer: *mut u8, length: usize) -> usize;
     }
     const FILE_MAP_READ: u32 = 0x0004;
     let name: Vec<u16> = "RTSSSharedMemoryV2".encode_utf16().chain([0]).collect();
@@ -636,15 +698,26 @@ fn rtss_entries() -> Vec<RtssEntry> {
             CloseHandle(mapping);
             return entries;
         }
+        // The mapping's real size, for bounds: MEMORY_BASIC_INFORMATION
+        // holds RegionSize after BaseAddress, AllocationBase,
+        // AllocationProtect and PartitionId (offset 24 on 64-bit,
+        // 12 on 32-bit). No size, no read past the header.
+        let mut mbi = [0usize; 8];
+        let queried = VirtualQuery(view, mbi.as_mut_ptr().cast(), std::mem::size_of_val(&mbi));
+        let region = if queried >= 4 * std::mem::size_of::<usize>() {
+            mbi[3]
+        } else {
+            0
+        };
         let u32_at = |off: usize| view.add(off).cast::<u32>().read_unaligned();
         // Header: signature 'RTSS', version, app entry size, app array
         // offset, app array size.
-        if u32_at(0) == 0x5254_5353 && u32_at(4) >= 0x0002_0000 {
+        if region >= 20 && u32_at(0) == 0x5254_5353 && u32_at(4) >= 0x0002_0000 {
             let entry_size = u32_at(8) as usize;
             let array_off = u32_at(12) as usize;
-            let count = (u32_at(16) as usize).min(4096);
+            let count = u32_at(16) as usize;
             let now = GetTickCount();
-            if (284..=8192).contains(&entry_size) {
+            if entries_fit(entry_size, array_off, count, region) {
                 for i in 0..count {
                     let at = array_off + i * entry_size;
                     let pid = u32_at(at);
@@ -679,7 +752,7 @@ fn rtss_entries() -> Vec<RtssEntry> {
                     } else {
                         None
                     };
-                    entries.push(RtssEntry { pid, exe, fps });
+                    entries.push(RtssEntry { pid, exe, path, fps });
                 }
             }
         }
@@ -703,15 +776,164 @@ fn library_exe(g: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Which executable's RTSS profile this game really is, and the
-/// hooked entry for it when RTSS has one. V67: the shared-memory
-/// entry matching the library executable wins, then the entry for
-/// the process the monitor follows — matching by pid alone read
-/// "not measuring" while RTSS was hooked into the game under the
-/// process the monitor was not following (his INSIDE photo). The
-/// profile falls back to the followed process's image name, then
-/// the library exe. Apps-tab tools never get a limit.
-fn game_target(app: &AppHandle, id: &str, entries: &[RtssEntry]) -> Option<(String, u32, Option<usize>)> {
+/// Profiles proven to belong to a game while its panel was open,
+/// kept for this launcher session: on the next start of the same
+/// game they are written before the rendering child even spawns,
+/// so a remembered off/limit is already on its profile when RTSS
+/// hooks it. In memory only — nothing runs or polls for this.
+static LEARNED: Mutex<Option<HashMap<String, Vec<String>>>> = Mutex::new(None);
+
+fn learned_profiles(id: &str) -> Vec<String> {
+    LEARNED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(id).cloned())
+        .unwrap_or_default()
+}
+
+fn learn_profiles(id: &str, profiles: &[String]) {
+    if profiles.is_empty() {
+        return;
+    }
+    let mut slot = LEARNED.lock().unwrap();
+    let map = slot.get_or_insert_with(HashMap::new);
+    let kept = map.entry(id.to_string()).or_default();
+    for profile in profiles {
+        if !kept.iter().any(|p| p.eq_ignore_ascii_case(profile)) && kept.len() < 8 {
+            kept.push(profile.clone());
+        }
+    }
+}
+
+/// A path folded for comparison: lower case, backslashes, no
+/// trailing separator.
+fn fold_path(p: &str) -> String {
+    p.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+/// Is `path` inside folder `dir` (or the folder itself)?
+fn path_inside(path: &str, dir: &str) -> bool {
+    let (path, dir) = (fold_path(path), fold_path(dir));
+    !dir.is_empty() && (path == dir || path.starts_with(&format!("{dir}\\")))
+}
+
+/// Is `pid` a descendant of `ancestor` in the process list?
+/// Bounded and cycle-safe against stale parent ids after reuse.
+fn is_descendant(procs: &[(u32, u32, String)], pid: u32, ancestor: u32) -> bool {
+    if pid == 0 || ancestor == 0 || pid == ancestor {
+        return false;
+    }
+    let mut child = pid;
+    for _ in 0..16 {
+        let Some(parent) = procs.iter().find(|p| p.0 == child).map(|p| p.1) else {
+            return false;
+        };
+        if parent == ancestor {
+            return true;
+        }
+        if parent == 0 || parent == child {
+            return false;
+        }
+        child = parent;
+    }
+    false
+}
+
+/// Executable names found in a game folder, the weakest proof a
+/// hooked process belongs to the game — used only when no
+/// stronger proof matched (the entry name carries no path and
+/// the rendering process is not the followed one's descendant,
+/// as when an anti-cheat service spawns it). Bounded like the
+/// monitor's scan and cached a minute: the panel asks once a
+/// second, the folder must not be walked once a second.
+fn folder_exe_names(dir: &str) -> Vec<String> {
+    static CACHE: Mutex<Option<HashMap<String, (std::time::Instant, Vec<String>)>>> =
+        Mutex::new(None);
+    if let Some((at, names)) = CACHE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(dir).cloned())
+    {
+        if at.elapsed() < std::time::Duration::from_secs(60) {
+            return names;
+        }
+    }
+    const SKIP_DIRS: &[&str] = &[
+        "redist", "_commonredist", "commonredist", "directx", "dotnet", "vcredist",
+        "__installer", "installer", "setup", "support", "tools", "docs", "engine",
+        "crashreport", "crashpad", "cef", "locales", "node_modules", ".git",
+    ];
+    const SKIP_EXE: &[&str] = &[
+        "unins", "uninstall", "setup", "crash", "redist", "vcredist", "dxsetup",
+        "helper", "updater", "battleye", "easyanticheat", "beservice", "eac_",
+    ];
+    let mut names: Vec<String> = Vec::new();
+    let mut budget: i64 = 6000;
+    let mut queue = std::collections::VecDeque::from([(dir.to_string(), 0u32)]);
+    while let Some((d, depth)) = queue.pop_front() {
+        if budget <= 0 {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            budget -= 1;
+            if budget < 0 {
+                break;
+            }
+            let Ok(name) = e.file_name().into_string() else { continue };
+            let Ok(ft) = e.file_type() else { continue };
+            let lower = name.to_lowercase();
+            if ft.is_file() && lower.ends_with(".exe") {
+                if !SKIP_EXE.iter().any(|s| lower.contains(s)) && !names.contains(&lower) {
+                    names.push(lower);
+                }
+            } else if ft.is_dir() && depth < 4 && !SKIP_DIRS.contains(&lower.as_str()) {
+                queue.push_back((format!("{d}\\{name}"), depth + 1));
+            }
+        }
+    }
+    let mut slot = CACHE.lock().unwrap();
+    let map = slot.get_or_insert_with(HashMap::new);
+    if map.len() > 32 {
+        map.clear();
+    }
+    map.insert(dir.to_string(), (std::time::Instant::now(), names.clone()));
+    names
+}
+
+/// Where this game's RTSS doors are: the primary profile (the
+/// rendering process's, for the panel's numbers), its pid, its
+/// hooked entry when RTSS has one, and every profile a change
+/// must be written to so it really lands on the game screen.
+struct Target {
+    profile: String,
+    pid: u32,
+    entry: Option<usize>,
+    profiles: Vec<String>,
+}
+
+/// Which RTSS profiles this game really is. A Steam/Epic entry
+/// often names no executable, and the monitor follows the first
+/// process of the folder — for a launcher that stays alive
+/// (PUBG's ExecPubg.exe) that is not the process that renders
+/// (TslGame.exe), whose profile is the one drawing the MSI
+/// information. So a hooked process belongs to the game when it
+/// is the followed process, a descendant of it, runs from the
+/// game's folder, or is the library executable; failing all
+/// those, when its name is an executable in the game's folder
+/// and no other hooked process shares that name. Stale entries
+/// (pid gone, or reused by another program) never count.
+/// The primary is the library executable's entry, else a
+/// rendering child with a measurement, else the followed
+/// process, else any belonging entry; with none hooked, the
+/// followed process's name, then the library exe, then a profile
+/// learned earlier this session. Apps-tab tools never get one.
+fn game_target(app: &AppHandle, id: &str, entries: &[RtssEntry]) -> Option<Target> {
     let g = crate::library::find(app, id)?;
     if crate::monitor::is_app_entry(&g) {
         return None;
@@ -722,47 +944,133 @@ fn game_target(app: &AppHandle, id: &str, entries: &[RtssEntry]) -> Option<(Stri
         .get(id)
         .map(|r| r.pid)
         .unwrap_or(0);
-    let library = profile_name(&library_exe(&g));
-    let entry = library
-        .as_ref()
-        .and_then(|name| {
-            entries
+    let library_path = library_exe(&g);
+    let library = profile_name(&library_path);
+    let mut folders: Vec<String> = Vec::new();
+    if let Some(d) = g["installDir"].as_str().filter(|d| !d.is_empty()) {
+        folders.push(d.to_string());
+    }
+    if let Some(alts) = g["altDirs"].as_array() {
+        folders.extend(
+            alts.iter()
+                .filter_map(|d| d.as_str())
+                .filter(|d| !d.is_empty())
+                .map(str::to_string),
+        );
+    }
+    if library_path.contains(['\\', '/']) {
+        folders.push(crate::util::dirname(&library_path));
+    }
+    let procs = crate::winapi::processes();
+    // An entry is live only while its pid still runs that program.
+    let live = |e: &RtssEntry| {
+        procs.is_empty()
+            || procs
                 .iter()
-                .position(|e| e.exe.eq_ignore_ascii_case(name))
+                .any(|(p, _, name)| *p == e.pid && name.eq_ignore_ascii_case(&e.exe))
+    };
+    let strong = |e: &RtssEntry| {
+        (monitor_pid != 0 && e.pid == monitor_pid)
+            || library
+                .as_ref()
+                .is_some_and(|name| e.exe.eq_ignore_ascii_case(name))
+            || is_descendant(&procs, e.pid, monitor_pid)
+            || folders.iter().any(|d| path_inside(&e.path, d))
+    };
+    let mut belonging: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| live(e) && strong(e) && profile_name(&e.exe).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    if belonging.is_empty() && monitor_pid != 0 && !folders.is_empty() {
+        // Weakest proof, only with nothing stronger: the hooked
+        // program's name is an executable in the game's folder,
+        // uniquely among hooked processes.
+        let names: Vec<String> = folders.iter().flat_map(|d| folder_exe_names(d)).collect();
+        belonging = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                live(e)
+                    && names.iter().any(|n| n.eq_ignore_ascii_case(&e.exe))
+                    && entries
+                        .iter()
+                        .filter(|o| o.exe.eq_ignore_ascii_case(&e.exe))
+                        .count()
+                        == 1
+            })
+            .map(|(i, _)| i)
+            .collect();
+    }
+    let primary = belonging
+        .iter()
+        .copied()
+        .find(|&i| {
+            library
+                .as_ref()
+                .is_some_and(|name| entries[i].exe.eq_ignore_ascii_case(name))
         })
         .or_else(|| {
-            (monitor_pid != 0)
-                .then(|| entries.iter().position(|e| e.pid == monitor_pid))
-                .flatten()
-        });
-    if let Some(i) = entry {
-        if let Some(name) = profile_name(&entries[i].exe) {
-            return Some((name, entries[i].pid, Some(i)));
+            // A rendering child (not the followed launcher) with a
+            // measurement: the freshest period is the game screen.
+            belonging
+                .iter()
+                .copied()
+                .filter(|&i| entries[i].pid != monitor_pid && entries[i].fps.is_some())
+                .min_by_key(|&i| entries[i].fps.map(|(_, age)| age).unwrap_or(u32::MAX))
+        })
+        .or_else(|| belonging.iter().copied().find(|&i| entries[i].pid == monitor_pid))
+        .or_else(|| belonging.first().copied());
+    let learned = learned_profiles(id);
+    let mut profiles: Vec<String> = Vec::new();
+    let mut push = |name: Option<String>, profiles: &mut Vec<String>| {
+        if let Some(name) = name {
+            if !profiles.iter().any(|p| p.eq_ignore_ascii_case(&name)) {
+                profiles.push(name);
+            }
         }
+    };
+    if let Some(i) = primary {
+        push(profile_name(&entries[i].exe), &mut profiles);
     }
-    let mut exe = String::new();
+    for &i in &belonging {
+        push(profile_name(&entries[i].exe), &mut profiles);
+    }
+    if !belonging.is_empty() {
+        learn_profiles(id, &profiles);
+    }
+    // The followed process and the library exe stay in the write
+    // set: their profiles are this game's too, and a child that
+    // has not spawned yet must not be the only door left open.
     if monitor_pid != 0 {
-        if let Some(name) = crate::winapi::processes()
-            .into_iter()
+        let name = procs
+            .iter()
             .find(|(p, _, _)| *p == monitor_pid)
-            .map(|(_, _, name)| name)
-        {
-            exe = name;
-        }
+            .map(|(_, _, name)| name.clone());
+        push(name.as_deref().and_then(profile_name), &mut profiles);
     }
-    if exe.is_empty() {
-        exe = library_exe(&g);
+    push(library.clone(), &mut profiles);
+    for name in &learned {
+        push(Some(name.clone()), &mut profiles);
     }
-    profile_name(&exe).map(|name| (name, monitor_pid, entry))
+    let profile = profiles.first()?.clone();
+    let pid = primary.map(|i| entries[i].pid).unwrap_or(monitor_pid);
+    Some(Target {
+        profile,
+        pid,
+        entry: primary,
+        profiles,
+    })
 }
 
-fn game_exe(app: &AppHandle, id: &str) -> Option<(String, u32)> {
+fn game_target_now(app: &AppHandle, id: &str) -> Option<Target> {
     let entries = if rtss_running() {
         rtss_entries()
     } else {
         Vec::new()
     };
-    game_target(app, id, &entries).map(|(profile, pid, _)| (profile, pid))
+    game_target(app, id, &entries)
 }
 
 /// What the quick menu shows for one game: whether RTSS can limit it
@@ -777,28 +1085,33 @@ pub fn state(app: &AppHandle, id: &str) -> Value {
     let dir = install_dir();
     let running = dir.is_some() && rtss_running();
     let entries = if running { rtss_entries() } else { Vec::new() };
-    let (profile, pid, entry) = game_target(app, id, &entries).unwrap_or_default();
+    let target = game_target(app, id, &entries);
+    let (profile, pid, entry, profiles) = match &target {
+        Some(t) => (t.profile.clone(), t.pid, t.entry, t.profiles.clone()),
+        None => (String::new(), 0, None, Vec::new()),
+    };
     let applied = match (&dir, profile.is_empty()) {
         (Some(d), false) => saved_limit(d, &profile),
         _ => None,
     };
     let measured = entry.and_then(|i| entries[i].fps);
-    // MSI information: the remembered choice wins, else the game's
-    // own profile, else the global profile it inherits.
+    // MSI information: the remembered choice wins, else what the
+    // game's profiles hold (any still on counts — that is a door
+    // it can still be drawn through), else the global profile it
+    // inherits.
     let osd_remembered = g["msiOsd"].as_bool();
-    let osd_profile = match (&dir, profile.is_empty()) {
-        (Some(d), false) => saved_osd(d, &profile),
-        _ => None,
-    };
+    let osd_profile = dir.as_ref().and_then(|d| osd_applied(d, &profiles, &profile));
     let osd_global_profile = dir.as_ref().and_then(|d| saved_osd(d, "Global"));
     let osd_on = osd_remembered
         .or(osd_profile)
         .or(osd_global_profile)
         .unwrap_or(true);
     // The global door, read in the context this game lives in (both
-    // when its bitness is unknown). Only read while the choice is on:
-    // off needs no door check, and the 32-bit read is cached.
-    let (global64, global32) = if running && osd_on {
+    // when its bitness is unknown). Read while the choice is on, and
+    // while a profile is still on under an off choice — the panel
+    // names that door instead of claiming the screen is clear. The
+    // 32-bit read is cached either way.
+    let (global64, global32) = if running && (osd_on || osd_profile == Some(true)) {
         let d = dir.as_ref().unwrap();
         (global_visible_64(d), global_visible_32(d, false))
     } else {
@@ -818,6 +1131,7 @@ pub fn state(app: &AppHandle, id: &str) -> Value {
         "installed": dir.is_some(),
         "running": running,
         "profile": if profile.is_empty() { Value::Null } else { json!(profile) },
+        "profiles": profiles,
         "wanted": wanted,
         "applied": applied,
         "fps": fps,
@@ -834,9 +1148,9 @@ pub fn state(app: &AppHandle, id: &str) -> Value {
 }
 
 /// Change one game's limit: remember it on the library entry (so it
-/// survives restarts and rescans) and apply it to RTSS's profile for
-/// the game's executable right away. The reply carries the read-back
-/// proof; `ok` is only true when the saved profile holds the limit.
+/// survives restarts and rescans) and apply it to every RTSS profile
+/// belonging to the game right away. The reply carries the read-back
+/// proof; `ok` is only true when every saved profile holds it.
 pub fn set(app: &AppHandle, id: &str, limit: u32) -> Value {
     // Remember first: even when RTSS is closed right now, the choice
     // is the game's from now on (applied on the next change/open).
@@ -847,31 +1161,39 @@ pub fn set(app: &AppHandle, id: &str, limit: u32) -> Value {
     if !rtss_running() {
         return json!({ "ok": false, "reason": "not-running", "wanted": limit });
     }
-    let Some((profile, _pid)) = game_exe(app, id) else {
+    let Some(target) = game_target_now(app, id) else {
         return json!({ "ok": false, "reason": "no-exe", "wanted": limit });
     };
-    match apply(&dir, &profile, limit) {
-        Some(held) if held == limit => {
-            json!({ "ok": true, "wanted": limit, "applied": held, "profile": profile })
-        }
-        other => json!({
+    apply(&dir, &target.profiles, limit);
+    let held = saved_limit(&dir, &target.profile);
+    let all_held = target
+        .profiles
+        .iter()
+        .all(|p| saved_limit(&dir, p) == Some(limit));
+    if all_held {
+        json!({ "ok": true, "wanted": limit, "applied": held, "profile": target.profile, "profiles": target.profiles })
+    } else {
+        json!({
             "ok": false,
             "reason": "save-failed",
             "wanted": limit,
-            "applied": other,
-            "profile": profile,
-        }),
+            "applied": held,
+            "profile": target.profile,
+            "profiles": target.profiles,
+        })
     }
 }
 
 /// Turn the MSI information on or off for one game: remembered on
 /// the library entry and applied right away. On opens both doors —
-/// this game's profile (EnableOSD) and RTSS's global visibility
-/// flag, the one his Afterburner hotkey flips, in both hooking
-/// contexts, verified from the returned flags. Off closes only
-/// this game's profile door; the global flag and every other game
-/// stay as they are. `ok` is only true when every door this game
-/// needs is proven open (or, off, proven closed).
+/// every profile belonging to this game (EnableOSD) and RTSS's
+/// global visibility flag, the one his Afterburner hotkey flips,
+/// in both hooking contexts, verified from the returned flags.
+/// Off closes every one of this game's profile doors — the
+/// rendering child's included, which is the one that draws — and
+/// never the global flag, so every other game stays as it was.
+/// `ok` is only true when every door this game needs is proven
+/// open (or, off, proven closed on each of its profiles).
 pub fn set_osd(app: &AppHandle, id: &str, on: bool) -> Value {
     crate::library::update(app, id, &json!({ "msiOsd": on }));
     let Some(dir) = install_dir() else {
@@ -881,25 +1203,31 @@ pub fn set_osd(app: &AppHandle, id: &str, on: bool) -> Value {
         return json!({ "ok": false, "reason": "not-running", "osdOn": on });
     }
     let entries = rtss_entries();
-    let Some((profile, pid, entry)) = game_target(app, id, &entries) else {
+    let Some(target) = game_target(app, id, &entries) else {
         return json!({ "ok": false, "reason": "no-exe", "osdOn": on });
     };
-    let held = apply_osd(&dir, &profile, on);
+    apply_osd(&dir, &target.profiles, on);
+    let held = osd_applied(&dir, &target.profiles, &target.profile);
     let (global64, global32) = if on {
         (
             force_global_visible_64(&dir),
             global_visible_32(&dir, true),
         )
     } else {
-        (None, None)
+        // Read, never flipped: the reply names the global door as
+        // it really is (still open for other games, by design).
+        (global_visible_64(&dir), global_visible_32(&dir, false))
     };
-    let global_visible = match (process_is_32(pid), global64, global32) {
+    let global_visible = match (process_is_32(target.pid), global64, global32) {
         (Some(true), _, g32) => g32,
         (Some(false), g64, _) => g64,
         (None, Some(a), Some(b)) => Some(a && b),
         (None, a, b) => a.or(b),
     };
-    let profile_ok = held == Some(on);
+    let profile_ok = target
+        .profiles
+        .iter()
+        .all(|p| saved_osd(&dir, p) == Some(on));
     let global_ok = !on || global_visible == Some(true);
     json!({
         "ok": profile_ok && global_ok,
@@ -915,8 +1243,9 @@ pub fn set_osd(app: &AppHandle, id: &str, on: bool) -> Value {
         "globalVisible": global_visible,
         "global64": global64,
         "global32": global32,
-        "hooked": entry.is_some(),
-        "profile": profile,
+        "hooked": target.entry.is_some(),
+        "profile": target.profile,
+        "profiles": target.profiles,
         "profilesWritable": profiles_writable(&dir, false),
         "afterburnerRunning": afterburner_running(),
     })
@@ -957,17 +1286,23 @@ pub fn on_running(app: &AppHandle, list: &Value) {
             if !rtss_running() {
                 return;
             }
-            let Some((profile, _)) = game_exe(&app, &id) else { return };
-            if crate::setting(&app, "fpsLimiter") != false && saved_limit(&dir, &profile) != Some(wanted) {
-                let _ = apply(&dir, &profile, wanted);
+            // Every profile belonging to the game, learned ones
+            // included: the rendering child may not have spawned
+            // yet, and its profile must already hold the choice
+            // when RTSS hooks it.
+            let Some(target) = game_target_now(&app, &id) else { return };
+            if crate::setting(&app, "fpsLimiter") != false
+                && target.profiles.iter().any(|p| saved_limit(&dir, p) != Some(wanted))
+            {
+                apply(&dir, &target.profiles, wanted);
             }
             // A remembered MSI-information choice goes back on the
-            // profile too (chosen while RTSS was closed, say). Only
+            // profiles too (chosen while RTSS was closed, say). Only
             // when he actually chose: no choice, RTSS keeps its own.
             if crate::setting(&app, "msiOsd") != false {
                 if let Some(on) = crate::library::find(&app, &id).and_then(|g| g["msiOsd"].as_bool()) {
-                    if saved_osd(&dir, &profile) != Some(on) {
-                        let _ = apply_osd(&dir, &profile, on);
+                    if target.profiles.iter().any(|p| saved_osd(&dir, p) != Some(on)) {
+                        apply_osd(&dir, &target.profiles, on);
                     }
                     // A remembered ON reopens the global door too:
                     // his hotkey may have closed it since. Off never
@@ -1020,5 +1355,41 @@ mod tests {
         assert_eq!(parse_saved_osd("[OSD]\nEnableOSD = 0\n"), Some(false));
         assert_eq!(parse_saved_osd("[Framerate]\nEnableOSD=1\n"), None);
         assert_eq!(parse_saved_osd(""), None);
+    }
+
+    #[test]
+    fn rtss_entries_fit_current_entry_sizes() {
+        // Current RTSS: 256 entries of 12416 bytes in a ~5.5 MB
+        // mapping — over the old 8192 cap that emptied the list.
+        assert!(entries_fit(12416, 0x1_0000, 256, 5_578_752));
+        assert!(entries_fit(284, 1024, 256, 1_000_000));
+        // Truncated or absurd headers never read past the mapping.
+        assert!(!entries_fit(12416, 0x1_0000, 256, 1_000_000));
+        assert!(!entries_fit(100, 0, 256, 5_578_752));
+        assert!(!entries_fit(12416, 0, 100_000, 5_578_752));
+        assert!(!entries_fit(usize::MAX, 0, 2, usize::MAX));
+    }
+
+    #[test]
+    fn rendering_child_belongs_to_the_game() {
+        // PUBG's shape: the monitor follows the launcher, RTSS
+        // hooks the child that renders, from the game's folder.
+        let procs = vec![
+            (10, 1, "ExecPubg.exe".to_string()),
+            (11, 10, "TslGame.exe".to_string()),
+            (12, 1, "steam.exe".to_string()),
+        ];
+        assert!(is_descendant(&procs, 11, 10));
+        assert!(!is_descendant(&procs, 10, 10));
+        assert!(!is_descendant(&procs, 12, 10));
+        assert!(path_inside(
+            r"D:\Steam\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame.exe",
+            r"d:\steam\steamapps\common\pubg"
+        ));
+        assert!(!path_inside(
+            r"D:\Steam\steamapps\common\PUBG2\game.exe",
+            r"D:\Steam\steamapps\common\PUBG"
+        ));
+        assert!(!path_inside(r"C:\Windows\explorer.exe", ""));
     }
 }

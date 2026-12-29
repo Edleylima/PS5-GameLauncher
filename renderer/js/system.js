@@ -682,13 +682,16 @@ export function loadWifi() {
         adapter: (result && result.adapter) || null,
         connected: (result && result.connected) || null,
         networks: result && Array.isArray(result.networks) ? result.networks : [],
+        // The list is the profiles Windows has saved, not a nearby scan:
+        // no signal on those rows, reconnecting needs no password.
+        savedOnly: !!(result && result.savedOnly),
         hiddenCount: (result && result.hiddenCount) || 0,
         checks: (result && result.checks) || null,
         scanCompleted: !result || result.scanCompleted !== false,
       };
     } catch {
       if (token !== wifiToken) return sys.wifi.result;
-      sys.wifi.result = { ok: false, reason: 'error', adapter: null, connected: null, networks: [], hiddenCount: 0, scanCompleted: false };
+      sys.wifi.result = { ok: false, reason: 'error', adapter: null, connected: null, networks: [], savedOnly: false, hiddenCount: 0, scanCompleted: false };
     } finally {
       if (token === wifiToken) {
         wifiLoading = null;
@@ -760,7 +763,8 @@ export function wifiNetworkSub(net) {
  */
 export function wifiReasonText(result) {
   if (!result) return null;
-  const found = (result.networks || []).length;
+  // Saved-profile rows are not networks the search found nearby.
+  const found = result.savedOnly ? 0 : (result.networks || []).length;
   switch (result.reason) {
     case 'location-denied': {
       // Name the exact switch that is off when Windows tells us; the
@@ -805,6 +809,11 @@ export function wifiNotes() {
   if (reason) notes.push(reason);
   else if (w.result && w.result.scanCompleted === false && (w.result.networks || []).length)
     notes.push(t('The search did not finish, so this list may be incomplete. Search again to refresh it.'));
+  // The cause above stays; this only names what the list itself is.
+  // With the radio off a saved row cannot reconnect yet, so the
+  // reconnect wording waits until Wi-Fi is back on.
+  if (w.result && w.result.savedOnly && w.result.reason !== 'radio-off' && (w.result.networks || []).length)
+    notes.push(t('Saved networks from Windows: you can reconnect to one even while the nearby list is hidden.'));
   const hidden = (w.result && w.result.hiddenCount) || 0;
   if (hidden > 0)
     notes.push(

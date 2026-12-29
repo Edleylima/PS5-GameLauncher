@@ -4,6 +4,20 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.68.0': {
+    from: '2.67.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["Back to the Game Without Xbox", "Going back to a running game from the launcher could fail with the window notice, while switching through Xbox worked. The launcher could give up before stepping aside, count a focus call that returned false as failure even when the game was already in front, stop checking too soon while the game was still restoring, and not recognize the game's own child process window as the game. Now it steps aside first and asks again, success is the game really being in front with focus, the check waits while the game restores, and windows running from the game's own folders count as the game — any game or app. If it still fails, the launcher comes back and the notice names the controller-only way out: hold PS and switch through Xbox, or try Continue again. Holding PS stays Xbox, and nothing runs behind the game."],
+          ["Wi-Fi Search Finds It Again", "Disconnecting from Wi-Fi worked, but searching again could find nothing, and reconnecting meant going through Xbox mode. One search right after disconnecting could come back empty while the adapter was still settling, and the launcher gave up. Now the search tries again on its own, and when the nearby list still cannot be shown, the networks saved in Windows are listed so you can reconnect to yours with the controller alone, without typing the password again. The warning still names the real cause when Windows hides the nearby list. It searches only when you open the tab or ask to search again, never while you play."],
+          ["MSI Information Turns Off in Every Game", "Turning MSI Information off could leave it drawn on screen in a game whose drawing process is a child of the one the launcher follows — off in the option, still on the game — while another game turned on and off fine. The choice was being saved to the wrong RTSS profile, and the panel said RTSS had not hooked into the game even with the information drawn, because its reading of RTSS came back empty. Now on and off are written to every RTSS profile that belongs to the game, the FPS limit with them, and the panel reads the game's real entry: hooked, current FPS, and which switch is closed, in plain words. Nothing new runs behind the game."],
+          ["Menu Clean Over the Starting Screen", "Opening the quick menu while a game was still on its Starting screen could leave the game's big logo drawn over the menu, crossing the game panel. The Starting screen sat in a layer above the menu inside the launcher page. While the menu is open it now steps below it, so the menu shows clean; closing the menu brings the Starting screen back as it was, and the game keeps starting behind it."],
+        ],
+      },
+    ],
+  },
   '2.67.0': {
     from: '2.66.0',
     sections: [

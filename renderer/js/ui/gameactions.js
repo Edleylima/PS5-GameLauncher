@@ -326,7 +326,10 @@ export async function continueGame(game, { from = null } = {}) {
       const r = await api.continueGame(game.id);
       ok = !!(r && r.continued);
     } catch {}
-    if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
+    // Plain failure with the controller-only way out: hold PS and
+    // switch through Xbox (that path always works), or try Continue
+    // again. Title stays the game's name.
+    if (!ok) pushNotification({ error: true, title: game.name, body: "Couldn't switch to the game window. Hold PS and switch through Xbox, or try Continue again.", icon: 'info', kind: 'game', gameId: game.id });
     if (wave) {
       // Gone once the game is in front (the launcher minimizes 0.3 s after).
       await sleep(ok ? 900 : 0);
