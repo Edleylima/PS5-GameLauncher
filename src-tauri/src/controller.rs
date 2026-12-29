@@ -448,7 +448,8 @@ pub fn update_passthrough_mute(app: &AppHandle) {
         // in the game under the menu, or dead in the game after it:
         // forget the cache so the next update really retries.
         if sys.request("passthroughMute", json!({ "value": muted }), 8000).await.is_err() {
-            let mut last = launcher(&app).controller.last_mute.lock().unwrap();
+            let l = launcher(&app);
+            let mut last = l.controller.last_mute.lock().unwrap();
             if *last == Some(muted) {
                 *last = None;
             }
