@@ -60,6 +60,10 @@ pub struct SystemBridge {
     pub keep_forward: AtomicBool,
     pub passthrough_args: Mutex<Option<Value>>,
     pub capture_button: AtomicBool,
+    /// Desired virtual-controller mute, re-sent when the helper
+    /// (re)starts: a restarted helper forgot it, and the controller
+    /// cache believed it was still applied.
+    pub passthrough_mute: Mutex<Option<bool>>,
     queues: Mutex<HashMap<String, Arc<Mutex<Queue>>>>,
     art: Mutex<(Option<String>, Option<Value>)>,
 }
@@ -96,6 +100,7 @@ impl SystemBridge {
             keep_forward: AtomicBool::new(false),
             passthrough_args: Mutex::new(None),
             capture_button: AtomicBool::new(false),
+            passthrough_mute: Mutex::new(None),
             queues: Mutex::new(HashMap::new()),
             art: Mutex::new((None, None)),
         }
@@ -207,6 +212,10 @@ impl SystemBridge {
             let pt = me.passthrough_args.lock().unwrap().clone();
             if let Some(args) = pt {
                 let _ = me.request("passthrough", args, 8000).await;
+            }
+            let mute = *me.passthrough_mute.lock().unwrap();
+            if let Some(muted) = mute {
+                let _ = me.request("passthroughMute", json!({ "value": muted }), 8000).await;
             }
         });
     }

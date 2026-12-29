@@ -125,12 +125,24 @@ fn stuck_decision(visible: bool, opened: bool, shown_age_ms: i64, leaving: bool,
             || (!window_visible && shown_age_ms > 1500))
 }
 
-/// The guard's "somewhere else" grace, pure: never close for a foreign
-/// foreground before the page answered overlay:open and ~2 s passed
-/// since (multi-process apps swap foreground pids while opening; the
-/// page watchdog remains the fail-safe when it never answers).
-fn elsewhere_grace(opened: bool, opened_age_ms: i64) -> bool {
-    !opened || opened_age_ms < 2000
+/// The guard's opening grace, pure: never close for a foreign or
+/// launcher foreground before the page answered overlay:open and ~2 s
+/// passed since (multi-process apps swap foreground pids while
+/// opening; the page watchdog remains the fail-safe when it never
+/// answers). The focus dance before the guard starts can eat those
+/// 2 s, so the grace also lasts until the menu has actually held the
+/// foreground once — until then whoever is in front is the opening
+/// still settling, not the user switching away. Capped from show()
+/// so a menu that never lands still hands the screen back.
+fn elsewhere_grace(opened: bool, opened_age_ms: i64, shown_age_ms: i64, held_foreground: bool) -> bool {
+    !opened || opened_age_ms < 2000 || (!held_foreground && shown_age_ms < 6000)
+}
+
+/// Age of the page's answer; opened with no stamp yet (the stamp lands
+/// a breath after the flag) counts as just opened, never as ancient.
+fn opened_age(o: &OverlayState) -> i64 {
+    let at = o.opened_at.load(Ordering::SeqCst);
+    if at == 0 { 0 } else { now_ms() - at }
 }
 
 #[derive(Default)]
@@ -741,7 +753,16 @@ pub async fn show(app: &AppHandle, info: Value) {
         if !current() {
             return;
         }
-        if family.is_none() {
+        // The launcher itself in front here is the same opening dance
+        // the guard now gives grace to: the game/app lost the
+        // foreground and Windows handed it to the home screen behind.
+        // Closing here threw the user onto Home without Home ever
+        // being pressed, through the door before the guard. The guard
+        // below reclaims during the grace and only treats a settled
+        // launcher-in-front as the user's switch.
+        let launcher_front = fg == games::main_hwnd(app) as i64;
+        let in_grace = elsewhere_grace(o.opened.load(Ordering::SeqCst), opened_age(o), now_ms() - o.shown_at.load(Ordering::SeqCst), false);
+        if family.is_none() && !launcher_front && !in_grace {
             hide_now_reason(app, !state(app).over_launcher.load(Ordering::SeqCst), "focus-failed").await;
             return;
         }
@@ -751,6 +772,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     let info_loop = info_again.clone();
     tauri::async_runtime::spawn(async move {
         let mut elsewhere = 0;
+        let mut held_foreground = false;
         let mut beat = 0u64;
         let mut healed_at = 0i64;
         // (prev pid, fg pid, same family): a foreign foreground that
@@ -802,11 +824,35 @@ pub async fn show(app: &AppHandle, info: Value) {
             let fg_name = fg_info.as_ref().and_then(|f| f["name"].as_str()).unwrap_or("");
             if fg == hwnd as i64 {
                 elsewhere = 0;
+                held_foreground = true;
                 continue;
             }
             if fg == games::main_hwnd(&app) as i64 {
-                // The user switched to the launcher (Xbox switcher): the
-                // menu goes quietly and focus stays in the launcher.
+                // The launcher itself in front. Only once the menu has
+                // settled is that the user switching to it (Xbox
+                // switcher): the menu goes quietly and focus stays in
+                // the launcher. During the opening dance it is just as
+                // likely the game/app under the menu losing the
+                // foreground and Windows handing it to the next window,
+                // the launcher full-screen behind — closing then threw
+                // the user out of the game onto the home screen without
+                // Home ever being pressed, in any game or app, fullscreen
+                // or borderless. Same opening grace foreign windows get:
+                // reclaim the menu's focus instead, and judge only
+                // after the page answered and ~2 s passed.
+                let o = state(&app);
+                if elsewhere_grace(o.opened.load(Ordering::SeqCst), opened_age(o), now_ms() - o.shown_at.load(Ordering::SeqCst), held_foreground) {
+                    elsewhere = 0;
+                    l.system.focus_window(hwnd).await;
+                    if state(&app).focus_gen.load(Ordering::SeqCst) != token {
+                        return;
+                    }
+                    winapi::move_top(hwnd);
+                    if let Some(w) = app.get_webview_window(LABEL) {
+                        crate::webview2::focus_page(&w);
+                    }
+                    continue;
+                }
                 state(&app).over_launcher.store(true, Ordering::SeqCst);
                 hide_now_reason(&app, false, "switched-to-launcher").await;
                 return;
@@ -863,8 +909,7 @@ pub async fn show(app: &AppHandle, info: Value) {
                 // around — closing then was the menu never appearing.
                 // The page watchdog is the fail-safe if it never answers.
                 let o = state(&app);
-                let opened_age = now_ms() - o.opened_at.load(Ordering::SeqCst);
-                if elsewhere_grace(o.opened.load(Ordering::SeqCst), opened_age) {
+                if elsewhere_grace(o.opened.load(Ordering::SeqCst), opened_age(o), now_ms() - o.shown_at.load(Ordering::SeqCst), held_foreground) {
                     elsewhere = 0;
                     continue;
                 }
@@ -903,6 +948,12 @@ async fn keep_game_down(app: &AppHandle, token: u64) {
             winapi::minimize_quietly(g);
         }
     }
+}
+
+/// Who the menu opened over (pid), so a game ending in the
+/// background does not close a menu that is over something else.
+pub fn prev_pid(app: &AppHandle) -> u32 {
+    state(app).prev_identity.lock().unwrap().as_ref().map(|i| i.pid).unwrap_or(0)
 }
 
 /// The window that was in front when the menu opened: the game's.
@@ -1099,7 +1150,19 @@ pub async fn hide_now_reason(app: &AppHandle, restore_focus: bool, reason: &str)
     let over_launcher = state(app).over_launcher.load(Ordering::SeqCst)
         || games::launcher_in_front(app)
         || *state(app).prev_foreground.lock().unwrap() == Some(games::main_hwnd(app) as i64);
-    let restore_focus = restore_focus && !over_launcher;
+    // A real foreign window in front (another app the user switched
+    // to through Xbox, the switcher itself) keeps the focus: closing
+    // routes that restore blindly — close timeout, page dead, the
+    // page's own closed — must not yank it back into the game. The
+    // menu window itself, the launcher and the window under the menu
+    // are not foreign.
+    let fg_now = winapi::foreground_hwnd() as i64;
+    let prev_now = *state(app).prev_foreground.lock().unwrap();
+    let foreign_front = fg_now != 0
+        && fg_now != hwnd(app) as i64
+        && fg_now != games::main_hwnd(app) as i64
+        && Some(fg_now) != prev_now;
+    let restore_focus = restore_focus && !over_launcher && !foreign_front;
     let l = launcher(app);
     let o = state(app);
     // A late second "closed" must not invalidate an exclusive return already in progress.
@@ -1292,10 +1355,13 @@ mod tests {
         assert!(!stuck_decision(false, false, 99999, true, 99999, false));
         // Healthy open menu.
         assert!(!stuck_decision(true, true, 60000, false, 0, true));
-        // Elsewhere grace: before the ack, and ~2 s after it.
-        assert!(elsewhere_grace(false, 99999));
-        assert!(elsewhere_grace(true, 1999));
-        assert!(!elsewhere_grace(true, 2000));
+        // Opening grace: before the ack, ~2 s after it, and until the
+        // menu has held the foreground once (capped from show()).
+        assert!(elsewhere_grace(false, 99999, 99999, true));
+        assert!(elsewhere_grace(true, 1999, 99999, true));
+        assert!(!elsewhere_grace(true, 2000, 99999, true));
+        assert!(elsewhere_grace(true, 5000, 5999, false));
+        assert!(!elsewhere_grace(true, 5000, 6000, false));
     }
 }
 

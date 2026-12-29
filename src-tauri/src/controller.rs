@@ -440,9 +440,19 @@ pub fn update_passthrough_mute(app: &AppHandle) {
         }
         *last = Some(muted);
     }
+    *l.system.passthrough_mute.lock().unwrap() = Some(muted);
     let sys = l.system.clone();
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = sys.request("passthroughMute", json!({ "value": muted }), 8000).await;
+        // A failed mute cached as applied left the virtual pad live
+        // in the game under the menu, or dead in the game after it:
+        // forget the cache so the next update really retries.
+        if sys.request("passthroughMute", json!({ "value": muted }), 8000).await.is_err() {
+            let mut last = launcher(&app).controller.last_mute.lock().unwrap();
+            if *last == Some(muted) {
+                *last = None;
+            }
+        }
     });
 }
 

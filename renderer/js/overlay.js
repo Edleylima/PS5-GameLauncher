@@ -6,7 +6,7 @@ import { state, on, emit, loadState, api } from './state.js';
 import { initDualsense } from './dualsense.js';
 import { setHandler, setGamepadPolling, useGamepadApi, externalAction, overlayPadRoad } from './input.js';
 import { configureSound, unlockAudio, setSoundPacks, resetAudio, withBuiltinPacks } from './sound.js';
-import { topOverlay } from './ui/overlay.js';
+import { topOverlay, overlayCount } from './ui/overlay.js';
 import { watchFocusRings } from './ui/focusfx.js';
 import { QuickMenu } from './views/quickmenu.js';
 import { loadDiscord } from './discord.js';
@@ -107,10 +107,25 @@ async function main() {
   };
 
   const quick = new QuickMenu(router, { overlay: true });
+  let menuClosedAt = 0;
   quick.onClosed = () => {
     stopClock();
-    if (!quick.ctl) api.overlayClosed();
+    menuClosedAt = Date.now();
+    // YouTube / YouTube Music / Browser open from the menu live in
+    // this same window, above where the menu was: telling the host
+    // "closed" while one of them is up hid the window and killed the
+    // page 340 ms after it opened. Only an empty stack is closed.
+    if (!quick.ctl && overlayCount() === 0) api.overlayClosed();
   };
+  // Whatever else this window shows (a web page above all) closing
+  // last is what tells the host the window is done, after its way
+  // out, and only if nothing reopened meanwhile.
+  on('overlay', (n) => {
+    if (n !== 0 || quick.ctl || capture) return;
+    setTimeout(() => {
+      if (!quick.ctl && !capture && overlayCount() === 0) api.overlayClosed();
+    }, 340);
+  });
 
   // The capture menu (Create button) is the other thing this window shows.
   let capture = null;
@@ -128,6 +143,7 @@ async function main() {
     if (action === 'guide' && meta && meta.source === 'gamepad') return;
     if (action === 'guide' && !capture) {
       if (quick.ctl) quick.close();
+      else if (topOverlay()) topOverlay().close();
       else api.overlayClosed();
       return;
     }
@@ -215,7 +231,14 @@ async function main() {
     state.asleep = false;
     document.body.classList.remove('asleep');
     applyPadRoad();
-    if (!quick.ctl && !capture) quick.open();
+    // Heal a menu that never opened, never resurrect one the user
+    // just closed (its closed notice is still on its way to the
+    // host) or one under a web page this window is showing.
+    const justClosed = quick.closedTimer || Date.now() - menuClosedAt < 2500;
+    if (!quick.ctl && !capture && !justClosed && overlayCount() === 0) {
+      quick.open();
+      startClock();
+    }
     if (api.overlayOpened) api.overlayOpened().catch(() => {});
   });
   api.on('overlay:toast', (n) => toast({ ...n, sound: true }));
@@ -350,6 +373,9 @@ async function main() {
     dropBackdrop();
     if (capture) capture.close();
     if (quick.ctl) quick.close({ quiet: true });
+    // Nothing from this showing survives into the next: web pages and
+    // dialogs left in the stack reappeared under the next menu.
+    while (topOverlay()) topOverlay().close();
     // Already hidden by the host. A delayed close would dismiss a newly opened menu.
     clearTimeout(captureTimer);
     clearTimeout(quick.closedTimer);

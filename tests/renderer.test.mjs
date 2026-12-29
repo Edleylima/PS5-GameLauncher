@@ -930,7 +930,7 @@ test('V34: quick menu cannot trap the pad invisible', async () => {
   const sent = overlayRs.indexOf('send_to(app, LABEL, "overlay:open", info);');
   assert.ok(shown > 0 && sent > shown);
   assert.match(overlayRs, /pub fn stuck/);
-  assert.match(overlayRs, /let restore_focus = restore_focus && !over_launcher;/);
+  assert.match(overlayRs, /let restore_focus = restore_focus && !over_launcher && !foreign_front;/);
   const controllerRs = await readFile(new URL('../src-tauri/src/controller.rs', import.meta.url), 'utf8');
   assert.match(controllerRs, /overlay::stuck\(app\)/);
   assert.match(controllerRs, /on_guide_fresh/);
@@ -3435,4 +3435,48 @@ test('V65: PUBG return steps aside and activates; MSI information toggle', async
   assert.match(main, /ms-settings:privacy-location\$/);
   assert.equal(pt['Open Windows Location Settings'], 'Abrir a Localização do Windows');
   assert.match(releaseNotes('2.65.0'), /Nome do Wi-Fi lido direito/);
+});
+
+test('V66: launcher window gets the opening grace in the menu guard', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // His V65 report: opening the quick menu inside a game (which game
+  // or mode he did not remember) brought up the launcher home screen,
+  // then the menu closed by itself when it recognized the launcher
+  // in front — out of the game without pressing Home. The guard's
+  // switched-to-launcher branch had no opening grace, unlike foreign
+  // windows since V64. Now the launcher window gets the same grace
+  // and the guard reclaims the menu focus during it, in both
+  // backends, for any game or app, fullscreen or borderless.
+  const overlay = await read('../src-tauri/src/overlay.rs');
+  const branch = overlay.slice(overlay.indexOf('if fg == games::main_hwnd(&app) as i64'));
+  assert.match(branch, /elsewhere_grace\(o\.opened\.load\(Ordering::SeqCst\), opened_age\(o\), now_ms\(\) - o\.shown_at\.load\(Ordering::SeqCst\), held_foreground\)/);
+  assert.match(branch, /l\.system\.focus_window\(hwnd\)\.await;/);
+  // Settled menu: switching to the launcher still closes quietly.
+  assert.match(branch, /over_launcher\.store\(true, Ordering::SeqCst\);\s+hide_now_reason\(&app, false, "switched-to-launcher"\)/);
+  const electron = await read('../main/overlay.js');
+  const ebranch = electron.slice(electron.indexOf('if (mainHwnd && fgHwnd === mainHwnd)'));
+  assert.match(ebranch, /if \(inGrace\(\)\)/);
+  assert.match(electron, /!heldForeground && Date\.now\(\) - this\.shownAt < 6000/);
+  assert.match(ebranch, /await this\.system\.focusWindow\(hwnd\);/);
+  assert.match(ebranch, /this\.overLauncher = true;\s+await this\.hideNow\(\{ restoreFocus: false \}\);/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Quick Menu Stays Over the Game'], 'Menu rápido fica sobre o jogo');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.66.0'), /Novidades da V66/);
+  assert.match(releaseNotes('2.66.0'), /Menu rápido fica sobre o jogo/);
+  assert.match(releaseNotes('2.66.0'), /Menu rápido conferido de ponta a ponta/);
+  // Audit routes fixed in the same version: focus-failed gate before
+  // the guard, foreign-front restore, game ending under another app,
+  // web screens killed by the menu close, Personalizar leak.
+  assert.match(overlay, /if family\.is_none\(\) && !launcher_front && !in_grace/);
+  assert.match(overlay, /let restore_focus = restore_focus && !over_launcher && !foreign_front;/);
+  const games = await read('../src-tauri/src/games.rs');
+  assert.match(games, /let menu_over_other = overlay_open && overlay::prev_pid\(app\) != 0 && overlay::prev_pid\(app\) != pid;/);
+  const overlayPage = await read('../renderer/js/overlay.js');
+  assert.match(overlayPage, /if \(!quick\.ctl && overlayCount\(\) === 0\) api\.overlayClosed\(\);/);
+  const quickmenu = await read('../renderer/js/views/quickmenu.js');
+  assert.doesNotMatch(quickmenu, /qmOrder: order,\s+qmHidden: hidden,/);
+  assert.match(quickmenu, /meta\.repeat && \(action === 'confirm' \|\| action === 'back' \|\| action === 'options'\)/);
+  assert.doesNotMatch(releaseNotes('2.66.0'), /Quick Menu Stays Over the Game/);
 });

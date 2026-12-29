@@ -502,8 +502,13 @@ pub async fn update_pause(app: &AppHandle) {
     // so the game never wakes up with a button stuck down.
     let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(p) = paused.filter(|p| Some(*p) != want) {
-        let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
-        *l.games.paused_pid.lock().unwrap() = None;
+        // Only forget the pause once the resume really landed: a
+        // failed resume cached as done left the game suspended for
+        // good, with the host believing it had resumed.
+        let ok = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await.is_ok_and(|v| truthy(&v));
+        if ok {
+            *l.games.paused_pid.lock().unwrap() = None;
+        }
     }
     let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(w) = want.filter(|w| Some(*w) != paused) {
@@ -542,9 +547,12 @@ pub async fn resume_now(app: &AppHandle) {
     let _one_at_a_time = l.games.pause_lock.lock().await;
     // The game comes back at full speed.
     set_game_eco(app, None).await;
-    let paused = l.games.paused_pid.lock().unwrap().take();
+    let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(p) = paused {
-        let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
+        let ok = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await.is_ok_and(|v| truthy(&v));
+        if ok {
+            *l.games.paused_pid.lock().unwrap() = None;
+        }
     }
 }
 
@@ -699,7 +707,7 @@ pub fn on_change(app: &AppHandle, list: Value) {
 }
 
 /// Monitor hook: a game (or Apps-tab tool) ended after `minutes`.
-pub fn on_ended(app: &AppHandle, id: &str, minutes: i64, is_app: bool) {
+pub fn on_ended(app: &AppHandle, id: &str, minutes: i64, is_app: bool, pid: u32) {
     crate::debug::note("gameEnded", serde_json::json!({ "game": id, "minutes": minutes, "app": is_app }));
     if is_app {
         // A background tool closing changes nothing for the game in front:
@@ -723,9 +731,15 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64, is_app: bool) {
         overlay::clear_picture(app);
     }
     send(app, "game:exited", json!({ "id": id, "minutes": minutes, "shortLived": minutes < 1 }));
+    // A game ending in the background must not close a menu that is
+    // over something else (Epic, Discord, Home itself) nor drag the
+    // user Home: only the game the menu opened over, or no menu and
+    // nothing else running, takes the screen back.
     let overlay_open = overlay::visible(app);
+    let menu_over_other = overlay_open && overlay::prev_pid(app) != 0 && overlay::prev_pid(app) != pid;
+    let overlay_open = overlay_open && !menu_over_other;
     let was_in_launcher = launcher_in_front(app) && !overlay_open;
-    let restore = truthy(&setting(app, "restoreOnExit")) && !was_in_launcher;
+    let restore = truthy(&setting(app, "restoreOnExit")) && !was_in_launcher && !menu_over_other && l.monitor.is_empty();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if overlay_open {

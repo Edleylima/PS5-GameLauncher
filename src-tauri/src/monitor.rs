@@ -113,7 +113,7 @@ impl Default for State {
 }
 
 type OnChange = Box<dyn Fn(&AppHandle, Value) + Send + Sync>;
-type OnEnded = Box<dyn Fn(&AppHandle, &str, i64, bool) + Send + Sync>;
+type OnEnded = Box<dyn Fn(&AppHandle, &str, i64, bool, u32) + Send + Sync>;
 
 /// Callbacks into main: running list changed / a game ended (id, minutes).
 pub struct Hooks {
@@ -482,7 +482,7 @@ mod tests {
         assert!(is_app_entry(&json!({ "source": "folder", "launch": { "target": "C:\\Atalhos\\Fechar Lojas.bat" } })));
         assert!(!is_app_entry(&json!({ "appTab": false, "source": "folder", "launch": { "target": "C:\\Atalhos\\Jogo.bat" } })));
         assert!(!is_app_entry(&json!({ "source": "steam", "launch": { "target": "steam://run/1" } })));
-        let m = GameMonitor::new(Hooks { on_change: Box::new(|_, _| {}), on_ended: Box::new(|_, _, _, _| {}) });
+        let m = GameMonitor::new(Hooks { on_change: Box::new(|_, _| {}), on_ended: Box::new(|_, _, _, _, _| {}) });
         {
             let mut st = m.state.lock().unwrap();
             let entry = |app| Entry { names: vec![], dir: None, alt: vec![], exe: None, exes: vec![], sig: String::new(), anti_cheat: false, app };
@@ -792,18 +792,18 @@ async fn tick_locked(app: &AppHandle) {
 
     let (ended, changed) = {
         let mut st = m.state.lock().unwrap();
-        let ended: Vec<(String, i64, bool)> = st
+        let ended: Vec<(String, i64, bool, u32)> = st
             .running
             .iter()
             .filter(|(id, _)| !found.iter().any(|(f, _)| f == id))
-            .map(|(id, r)| (id.clone(), ((now_ms() - r.since) as f64 / 60000.0).round() as i64, st.index.get(id).is_some_and(|e| e.app)))
+            .map(|(id, r)| (id.clone(), ((now_ms() - r.since) as f64 / 60000.0).round() as i64, st.index.get(id).is_some_and(|e| e.app), r.pid))
             .collect();
         let added = found.iter().any(|(id, _)| !st.running.iter().any(|(r, _)| r == id));
         st.running = found;
         (ended.clone(), !ended.is_empty() || added)
     };
-    for (id, minutes, is_app) in ended {
-        (m.hooks.on_ended)(app, &id, minutes, is_app);
+    for (id, minutes, is_app, pid) in ended {
+        (m.hooks.on_ended)(app, &id, minutes, is_app, pid);
     }
     if changed {
         (m.hooks.on_change)(app, m.list());

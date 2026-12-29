@@ -45,6 +45,9 @@ class OverlayManager {
     this.openedAt = 0;
     this.overLauncher = false;
     this.hideTimer = null;
+    // Show/hide generation: an old show's late steps (focus dance,
+    // guard tick, watchdog) must never close or resurrect a newer menu.
+    this.gen = 0;
   }
 
   create() {
@@ -162,14 +165,18 @@ class OverlayManager {
     clearTimeout(this.toastTimer);
     this.toastShown = false;
     this.win.setIgnoreMouseEvents(false);
+    const gen = ++this.gen;
     this.visible = true;
     this.opened = false;
     this.openedAt = 0;
     this.overLauncher = false;
     this.shownAt = Date.now();
     const fg = await this.system.foreground();
-    this.prevForeground = fg && fg.hwnd ? fg.hwnd : null;
-    this.prevIdentity = fg && fg.pid ? { pid: fg.pid, name: fg.name || '' } : null;
+    if (gen !== this.gen) return;
+    const ownHwnd = this.hwndOf(this.win);
+    // Never remember our own window as what is under the menu.
+    this.prevForeground = fg && fg.hwnd && Number(fg.hwnd) !== Number(ownHwnd) ? fg.hwnd : null;
+    this.prevIdentity = fg && fg.pid && Number(fg.hwnd) !== Number(ownHwnd) ? { pid: fg.pid, name: fg.name || '' } : null;
     const display = fg && fg.w > 0 ? screen.getDisplayMatching({ x: fg.x, y: fg.y, width: fg.w, height: fg.h }) : screen.getPrimaryDisplay();
     this.win.setBounds(display.bounds);
     this.win.showInactive();
@@ -183,13 +190,13 @@ class OverlayManager {
     // throttled page it could be lost, leaving a transparent focused
     // window over the game with the pad trapped and no menu on screen.
     await Promise.race([Promise.resolve(this.system.setPadForward(true)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
-    if (!this.visible) return;
+    if (!this.visible || gen !== this.gen) return;
     this.send('overlay:open', info);
     // Watchdog from the ask, not after the focus dance.
     clearTimeout(this.openTimer);
     const watchdog = (attempt) => {
       this.openTimer = setTimeout(async () => {
-        if (!this.visible || this.opened) return;
+        if (!this.visible || this.opened || gen !== this.gen) return;
         if (attempt < 2) {
           this.awake(true);
           this.system.setPadForward(true).catch(() => {});
@@ -207,7 +214,7 @@ class OverlayManager {
     // Fullscreen games sometimes take it straight back, so keep claiming it.
     const hwnd = this.hwndOf(this.win);
     let focused = false;
-    for (let i = 0; i < 7 && this.visible; i++) {
+    for (let i = 0; i < 7 && this.visible && gen === this.gen; i++) {
       if (await this.system.focusWindow(hwnd)) { focused = true; break; }
       this.win.focus();
       this.win.moveTop();
@@ -215,10 +222,16 @@ class OverlayManager {
       const now = await this.system.foreground().catch(() => null);
       if (now && Number(now.hwnd) === Number(hwnd)) { focused = true; break; }
     }
-    if (!this.visible) return;
+    if (!this.visible || gen !== this.gen) return;
     if (!focused) {
       const now = await this.system.foreground().catch(() => null);
-      if (!now || Number(now.hwnd) !== Number(hwnd)) {
+      if (gen !== this.gen) return;
+      const mainHwnd = this.mainHwnd ? Number(this.mainHwnd()) : 0;
+      const inGrace = !this.opened || Date.now() - (this.openedAt || Date.now()) < 2000 || Date.now() - this.shownAt < 6000;
+      // The launcher in front during the opening is the dance, not a
+      // switch: the guard below reclaims and decides once settled.
+      // Closing here threw the user onto Home, same as the guard did.
+      if ((!now || Number(now.hwnd) !== Number(hwnd)) && !(now && Number(now.hwnd) === mainHwnd) && !inGrace) {
         // Never leave a menu up that can't be navigated.
         await this.hideNow({ restoreFocus: !this.overLauncher });
         return;
@@ -226,22 +239,43 @@ class OverlayManager {
     }
     clearInterval(this.focusTimer);
     let elsewhere = 0;
+    let heldForeground = focused;
+    let ticking = false;
+    const inGrace = () => !this.opened
+      || Date.now() - (this.openedAt || Date.now()) < 2000
+      || (!heldForeground && Date.now() - this.shownAt < 6000);
     this.focusTimer = setInterval(async () => {
-      if (!this.visible || !this.win) return clearInterval(this.focusTimer);
+      if (ticking) return;
+      ticking = true;
+      try {
+      if (!this.visible || !this.win || gen !== this.gen) return clearInterval(this.focusTimer);
       // Keep the pad forwarded while the menu is up (heals a lost flip).
       this.system.setPadForward(true).catch(() => {});
       const fg = await this.system.foreground().catch(() => null);
-      if (!this.visible || !fg) return;
+      if (!this.visible || !fg || gen !== this.gen) return;
       const fgHwnd = Number(fg.hwnd);
-      if (fgHwnd === Number(hwnd)) { elsewhere = 0; return; }
+      if (fgHwnd === Number(hwnd)) { elsewhere = 0; heldForeground = true; return; }
+      if (this.opened && !this.openedAt) this.openedAt = Date.now();
       const mainHwnd = this.mainHwnd ? Number(this.mainHwnd()) : 0;
       if (mainHwnd && fgHwnd === mainHwnd) {
-        // Switched to the launcher: menu goes quietly, focus stays there.
+        // The launcher itself in front. Only once the menu has settled
+        // is that the user switching to it (Xbox switcher): menu goes
+        // quietly, focus stays there. During the opening dance it is
+        // just as likely the game/app under the menu losing the
+        // foreground and Windows handing it to the launcher behind —
+        // closing then threw the user onto the home screen without
+        // Home ever being pressed, in any game or app. Same opening
+        // grace foreign windows get: reclaim the menu's focus.
+        if (inGrace()) {
+          elsewhere = 0;
+          await this.system.focusWindow(hwnd);
+          if (this.win && gen === this.gen) { this.win.focus(); this.win.moveTop(); }
+          return;
+        }
         this.overLauncher = true;
         await this.hideNow({ restoreFocus: false });
         return;
       }
-      if (this.opened && !this.openedAt) this.openedAt = Date.now();
       const fgIdent = { pid: fg.pid, name: fg.name || '' };
       const sameApp = !SHELL_NAMES.has(stem(fg.name))
         && ((this.prevForeground && fgHwnd === Number(this.prevForeground)) || sameAppFamily(this.prevIdentity, fgIdent));
@@ -253,7 +287,7 @@ class OverlayManager {
         this.prevIdentity = fgIdent;
         await this.system.focusWindow(hwnd);
         this.win.moveTop();
-      } else if (!this.opened || Date.now() - (this.openedAt || Date.now()) < 2000) {
+      } else if (inGrace()) {
         // Grace: not before the page answered overlay:open + ~2 s —
         // a foreign foreground while opening is often the app under
         // the menu still swapping processes. The watchdog in show()
@@ -263,6 +297,7 @@ class OverlayManager {
         // Game Bar / Xbox switcher / another app: don't fight it.
         await this.hideNow({ restoreFocus: false });
       }
+      } finally { ticking = false; }
     }, 400);
   }
 
@@ -281,16 +316,30 @@ class OverlayManager {
     if (this.stuck()) { this.hideNow({ restoreFocus: true }); return; }
     this.send('overlay:close');
     clearTimeout(this.hideTimer);
-    this.hideTimer = setTimeout(() => this.hideNow(), 900);
+    const gen = this.gen;
+    this.hideTimer = setTimeout(() => { if (gen === this.gen) this.hideNow(); }, 900);
   }
 
   async hideNow({ restoreFocus = true } = {}) {
-    if (this.overLauncher) restoreFocus = false;
-    clearTimeout(this.hideTimer);
-    clearTimeout(this.openTimer);
     if (!this.win || !this.visible) return;
     this.visible = false;
+    this.gen++;
+    clearTimeout(this.hideTimer);
+    clearTimeout(this.openTimer);
     clearInterval(this.focusTimer);
+    if (this.overLauncher) restoreFocus = false;
+    if (restoreFocus) {
+      // A foreign window in front (the app switched to through Xbox)
+      // keeps the focus; never yank it back into the game.
+      const fg = await this.system.foreground().catch(() => null);
+      if (fg && fg.hwnd) {
+        const fgHwnd = Number(fg.hwnd);
+        const mainHwnd = this.mainHwnd ? Number(this.mainHwnd()) : 0;
+        if (fgHwnd !== Number(this.hwndOf(this.win)) && fgHwnd !== mainHwnd && fgHwnd !== Number(this.prevForeground)) {
+          restoreFocus = false;
+        }
+      }
+    }
     await Promise.race([Promise.resolve(this.system.setPadForward(false)).catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
     // Whatever is still open in the page goes too (it opened the launcher, or
     // the game ended), so it never shows up again with the next menu or toast.

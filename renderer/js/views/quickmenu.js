@@ -724,8 +724,9 @@ export class QuickMenu {
           id = list[i].id;
           break;
         }
-    // Save only this style's slice, plus the legacy mirror a downgrade
-    // would read, in one patch. Other styles keep exactly what they had.
+    // Save only this style's slice. The legacy mirror is read once,
+    // to seed a style never customized; rewriting it here leaked
+    // this style's order/hidden into every uncustomized style.
     const order = quickOrderIds(this.barList());
     const slices = (key, value) => {
       const out = {};
@@ -736,8 +737,6 @@ export class QuickMenu {
     setSettings({
       qmOrderByStyle: slices('qmOrderByStyle', order),
       qmHiddenByStyle: slices('qmHiddenByStyle', hidden),
-      qmOrder: order,
-      qmHidden: hidden,
     });
     this.customizing = false;
     this.customHidden = null;
@@ -1525,7 +1524,7 @@ export class QuickMenu {
       if (this.baseTab('friends')) loadFriends();
       if (this.baseTab('discord')) this.loadDiscordView(true);
     }, 30000);
-    this.ctl = mountOverlay(this.el, (a) => this.handle(a), {
+    this.ctl = mountOverlay(this.el, (a, meta) => this.handle(a, meta), {
       dimApp: true,
       closeDelay: 340,
       onClose: () => {
@@ -3062,14 +3061,9 @@ export class QuickMenu {
     const osdOn = state.settings.msiOsd !== false;
     if (!fpsOn && !osdOn) return [];
     const st = this.fpsFor(g);
-    // Load once, then keep the current FPS fresh while the panel is
-    // open (and only then).
-    if (!this.fpsTimer) {
-      this.loadFps(g);
-      this.fpsTimer = setInterval(() => {
-        if (this.panelIs('game')) this.loadFps(g);
-      }, 1000);
-    }
+    // No loading here: building these rows also happens for the
+    // Panel style preview as focus passes. gamePanel's onOpen loads
+    // and starts the refresh, only once the panel is entered.
     return [
       { type: 'section', label: fpsOn ? 'FPS Limit' : 'MSI Information' },
       ...(fpsOn
@@ -3142,6 +3136,14 @@ export class QuickMenu {
     return {
       title: g.name,
       subtitle: sessionText(g),
+      onOpen: () => {
+        if (!this.fpsTimer) {
+          this.loadFps(g);
+          this.fpsTimer = setInterval(() => {
+            if (this.panelIs('game')) this.loadFps(g);
+          }, 1000);
+        }
+      },
       rows: [
         {
           icon: 'play',
@@ -3718,7 +3720,11 @@ export class QuickMenu {
 
   /* ---------------------------------------------------------------- */
 
-  handle(action) {
+  handle(action, meta) {
+    // Held Enter/Esc/Options repeats from the keyboard must not walk
+    // through panels, close the menu and keep going; the pad roads
+    // already never repeat these.
+    if (meta && meta.repeat && (action === 'confirm' || action === 'back' || action === 'options')) return true;
     if (this.customizing) {
       const frequent = this.style !== 'classic' && this.zone === 'frequent';
       const nav = frequent ? this.frequentNav : this.barNav;

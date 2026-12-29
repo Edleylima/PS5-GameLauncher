@@ -92,6 +92,7 @@ const DEFAULT_SETTINGS = {
   overlay: true,
   overlayHotkey: true,
   pauseGames: true,
+  freezeGameOnQuickMenu: true,
   performanceMode: false,
   fpsLimiter: true,
   msiOsd: true,
@@ -466,12 +467,19 @@ function start() {
      The helper resumes everything if the launcher ever goes away. */
   let pausedPid = null;
   let pauseTimer = null;
+  let pauseChain = Promise.resolve();
   let closingPid = null; // a game being closed is never paused again
   function schedulePause() {
     clearTimeout(pauseTimer);
     pauseTimer = setTimeout(updatePause, 120);
   }
-  async function updatePause() {
+  function updatePause() {
+    // Serialized: overlapping passes could suspend after the menu
+    // closed, leaving the game frozen in front with no menu.
+    pauseChain = pauseChain.then(updatePauseNow, updatePauseNow);
+    return pauseChain;
+  }
+  async function updatePauseNow() {
     const cur = monitor.current();
     const launcherFront = !!(win && win.isVisible() && !win.isMinimized() && win.isFocused());
     const age = cur ? Date.now() - cur.since : 0;
@@ -482,9 +490,11 @@ function start() {
     const realPad = !!(curGame && curGame.controllerMode === 'real' && settings.data.controllerPassthrough);
     // The capture menu never pauses the game (clips must keep recording).
     const menuOpen = overlay.visible && overlay.mode !== 'capture';
-    if ((settings.data.pauseGames !== false || realPad) && cur && settled && cur.pid !== closingPid && !monitor.hasAntiCheat(cur.id) && (menuOpen || launcherFront)) {
-      const g = curGame;
-      const mode = realPad ? 'always' : (g && g.pauseMode) || 'auto';
+    const pauseMode = (curGame && curGame.pauseMode) || 'auto';
+    const freezeMenu = menuOpen && settings.data.freezeGameOnQuickMenu !== false && pauseMode !== 'never';
+    if (cur && settled && cur.pid !== closingPid && !monitor.hasAntiCheat(cur.id)
+      && (freezeMenu || ((settings.data.pauseGames !== false || realPad) && (menuOpen || launcherFront)))) {
+      const mode = realPad || freezeMenu ? 'always' : pauseMode;
       if (mode === 'always') want = cur.pid;
       else if (mode === 'auto') {
         // Connected to a server? Pausing would disconnect it, so let it run.
@@ -495,8 +505,8 @@ function start() {
     // wait: the helper first waits for all controller buttons to be released,
     // so the game never wakes up with a button stuck down.
     if (pausedPid && pausedPid !== want) {
-      await system.request('resume', { pid: pausedPid, wait: true }, 5000).catch(() => {});
-      pausedPid = null;
+      const ok = await system.request('resume', { pid: pausedPid, wait: true }, 5000).catch(() => false);
+      if (ok) pausedPid = null;
     }
     if (want && want !== pausedPid) {
       const ok = await system.request('suspend', { pid: want, wait: true }, 5000).catch(() => false);
@@ -1167,7 +1177,7 @@ function start() {
       if (w.webContents !== e.sender && !w.isDestroyed()) w.webContents.send('settings:changed', s);
     }
     if ('overlayHotkey' in patch) applyHotkey();
-    if ('pauseGames' in patch) schedulePause();
+    if ('pauseGames' in patch || 'freezeGameOnQuickMenu' in patch) schedulePause();
     if (Object.keys(patch).some((k) => k.startsWith('performance'))) performance?.reconcile();
     if (Object.keys(patch).some((k) => k.startsWith('capture'))) {
       obs.onSettings().catch(() => {});

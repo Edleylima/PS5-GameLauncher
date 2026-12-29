@@ -4,6 +4,18 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.66.0': {
+    from: '2.65.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["Quick Menu Stays Over the Game", "Opening the quick menu inside a game could throw you onto the launcher home screen, and then the menu closed by itself — out of the game without Home ever being pressed, in any game or app, fullscreen or borderless. The menu guard treated the launcher window in front as you switching to it through Xbox, with none of the opening grace every other window already had: while the menu was still claiming focus, Windows could hand the foreground to the launcher behind for an instant, and that was enough to close the menu. The launcher window now gets the same grace — during the opening and the first moments after the menu answers, the guard claims the menu focus back instead of closing. Only once the menu has settled does switching to the launcher through Xbox close it quietly, as before. Holding PS stays Xbox, closing returns control to the game or app, and nothing runs behind the game."],
+          ["Quick Menu Checked End to End", "The whole quick menu code was checked before this update, and the other routes that could close it by itself, throw you Home or leave a dead controller are fixed too. A game ending in the background no longer closes a menu that is over another app or drags you Home. Closing the menu never yanks focus away from an app you switched to through Xbox. YouTube, YouTube Music and Browser opened from the menu inside a game no longer close themselves a moment after opening. Customizing one menu style no longer leaks its order and hidden items into styles you never customized. If muting the virtual controller or resuming the frozen game fails once, it is retried instead of being remembered as done. Holding Enter, Esc or Options on a keyboard no longer walks through the menu. Nothing new runs behind the game."],
+        ],
+      },
+    ],
+  },
   '2.65.0': {
     from: '2.64.0',
     sections: [
