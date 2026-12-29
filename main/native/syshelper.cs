@@ -35,6 +35,7 @@ using Windows.Devices.Enumeration;
 using Windows.Devices.Radios;
 using Windows.Foundation;
 using Windows.Media.Control;
+using Windows.Networking.Connectivity;
 
 // Version details shown in the file's Properties › Details.
 [assembly: System.Reflection.AssemblyTitle("PS5 Game Launcher system helper")]
@@ -2088,6 +2089,37 @@ namespace PS5GameLauncher
         /// only: the deciding evidence is ERROR_ACCESS_DENIED from wlanapi.
         /// Any Deny (machine, user, or desktop-apps) means off.
         /// </summary>
+        /// <summary>
+        /// Which Location switch is off, read from the ConsentStore values:
+        /// "master-off" (Location services), "apps-off" (let apps access),
+        /// "desktop-off" (let desktop apps access), "on", or "unknown".
+        /// A hint for naming the exact switch in the UI; the deciding
+        /// evidence stays ERROR_ACCESS_DENIED from wlanapi.
+        /// </summary>
+        static string LocationDetail()
+        {
+            const string store = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location";
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors"))
+                {
+                    if (k != null && k.GetValue("DisableLocation") is int && (int)k.GetValue("DisableLocation") == 1) return "master-off";
+                }
+            }
+            catch { }
+            if (string.Equals(RegString(Registry.LocalMachine, store, "Value"), "Deny", StringComparison.OrdinalIgnoreCase)) return "master-off";
+            if (string.Equals(RegString(Registry.CurrentUser, store, "Value"), "Deny", StringComparison.OrdinalIgnoreCase)) return "apps-off";
+            if (string.Equals(RegString(Registry.CurrentUser, store + @"\NonPackaged", "Value"), "Deny", StringComparison.OrdinalIgnoreCase)) return "desktop-off";
+            if (string.Equals(RegString(Registry.LocalMachine, store + @"\NonPackaged", "Value"), "Deny", StringComparison.OrdinalIgnoreCase)) return "desktop-off";
+            bool sawAllow = false;
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                if (string.Equals(RegString(hive, store, "Value"), "Allow", StringComparison.OrdinalIgnoreCase)) sawAllow = true;
+                if (string.Equals(RegString(hive, store + @"\NonPackaged", "Value"), "Allow", StringComparison.OrdinalIgnoreCase)) sawAllow = true;
+            }
+            return sawAllow ? "on" : "unknown";
+        }
+
         static string LocationCheck()
         {
             bool sawAllow = false;
@@ -2333,6 +2365,66 @@ namespace PS5GameLauncher
             finally { WlanFreeMemory(data); }
         }
 
+        /// <summary>
+        /// The connected Wi-Fi network through WinRT, which does not need
+        /// the Location consent: GetConnectedSsid returns only the name,
+        /// no BSSID (the route Chromium took on Windows 11 24H2). This is
+        /// what keeps the connected network on screen — name, signal bars
+        /// and security — even while Windows hides the nearby list behind
+        /// Location, exactly as his Xbox-mode photo showed it connected.
+        /// Signal is bars (0-5), never converted to an invented percent.
+        /// </summary>
+        static Dictionary<string, object> ConnectedViaWinRt()
+        {
+            try
+            {
+                ConnectionProfile best = null;
+                int bestLevel = -1;
+                foreach (var profile in NetworkInformation.GetConnectionProfiles())
+                {
+                    if (profile == null || !profile.IsWlanConnectionProfile) continue;
+                    var details = profile.WlanConnectionProfileDetails;
+                    if (details == null || string.IsNullOrEmpty(details.GetConnectedSsid())) continue;
+                    int level = (int)profile.GetNetworkConnectivityLevel();
+                    if (level > bestLevel) { bestLevel = level; best = profile; }
+                }
+                if (best == null) return null;
+                string ssid = best.WlanConnectionProfileDetails.GetConnectedSsid();
+                var sec = best.NetworkSecuritySettings;
+                string security = "unknown";
+                if (sec != null)
+                {
+                    switch (sec.NetworkAuthenticationType)
+                    {
+                        case NetworkAuthenticationType.None:
+                        case NetworkAuthenticationType.Open80211:
+                            security = sec.NetworkEncryptionType == NetworkEncryptionType.None ? "open" : "wep";
+                            break;
+                        case NetworkAuthenticationType.SharedKey80211: security = "wep"; break;
+                        case NetworkAuthenticationType.WpaPsk: security = "wpa"; break;
+                        case NetworkAuthenticationType.RsnaPsk: security = "wpa2"; break;
+                        case NetworkAuthenticationType.Wpa3Sae: security = "wpa3"; break;
+                        case NetworkAuthenticationType.Owe: security = "open"; break;
+                        case NetworkAuthenticationType.Wpa:
+                        case NetworkAuthenticationType.Rsna:
+                        case NetworkAuthenticationType.Wpa3:
+                        case NetworkAuthenticationType.Wpa3Enterprise:
+                            security = "enterprise"; break;
+                    }
+                }
+                byte? bars = best.GetSignalBars();
+                return new Dictionary<string, object>
+                {
+                    { "ssid", ssid },
+                    { "signal", null },
+                    { "signalBars", bars.HasValue ? (object)(int)bars.Value : null },
+                    { "security", security },
+                    { "profileName", best.ProfileName },
+                };
+            }
+            catch { return null; }
+        }
+
         /* -------------------------------------------------------------- */
         /* BSS list: WPA2/WPA3 transition-mode detection                   */
         /* -------------------------------------------------------------- */
@@ -2455,7 +2547,7 @@ namespace PS5GameLauncher
                 { "rawCount", 0 },
                 { "scanCompleted", false },
                 { "waitedMs", 0 },
-                { "checks", new Dictionary<string, object> { { "location", location }, { "wlanService", service } } },
+                { "checks", new Dictionary<string, object> { { "location", location }, { "locationDetail", LocationDetail() }, { "wlanService", service } } },
             };
         }
 
@@ -2473,6 +2565,7 @@ namespace PS5GameLauncher
             // hint — a stale Deny must not hide networks that do show up.
             if (service == "stopped" || service == "disabled")
             {
+                res["connected"] = ConnectedViaWinRt();
                 res["reason"] = location == "off" ? "location-denied" : "service-stopped";
                 return res;
             }
@@ -2481,6 +2574,7 @@ namespace PS5GameLauncher
             uint err = Open(out handle);
             if (err != 0)
             {
+                res["connected"] = ConnectedViaWinRt();
                 if (err == ERROR_ACCESS_DENIED) res["reason"] = "location-denied";
                 else if (err == ERROR_SERVICE_NOT_ACTIVE || err == RPC_S_SERVER_UNAVAILABLE)
                 {
@@ -2495,27 +2589,33 @@ namespace PS5GameLauncher
                 var ifaces = EnumIfaces(handle, out enumErr);
                 if (ifaces == null)
                 {
+                    res["connected"] = ConnectedViaWinRt();
                     res["reason"] = enumErr == ERROR_ACCESS_DENIED ? "location-denied" : "error";
                     return res;
                 }
                 var iface = PickIface(ifaces);
                 if (iface == null)
                 {
-                    res["reason"] = "no-adapter";
+                    res["connected"] = ConnectedViaWinRt();
+                    res["reason"] = res["connected"] != null ? "location-denied" : "no-adapter";
                     return res;
                 }
                 res["adapter"] = iface.Description ?? "";
                 var guid = iface.Guid;
 
+                // V67: a denied radio/current-connection query used to
+                // abort the whole search and throw the connected network
+                // away with it — his photo: connected in Xbox mode, only
+                // the Location warning in the launcher. Now each gated
+                // call is tried on its own: the scan and the list still
+                // get their chance, and the connected network falls back
+                // to WinRT, which needs no Location consent.
                 uint radioErr;
                 bool radioOff = RadioOff(handle, guid, out radioErr);
-                if (radioErr == ERROR_ACCESS_DENIED)
-                {
-                    res["reason"] = "location-denied";
-                    return res;
-                }
+                bool denied = radioErr == ERROR_ACCESS_DENIED;
                 if (radioOff && iface.State != IFACE_CONNECTED)
                 {
+                    res["connected"] = ConnectedViaWinRt();
                     res["reason"] = "radio-off";
                     return res;
                 }
@@ -2523,11 +2623,8 @@ namespace PS5GameLauncher
                 string connectedHex;
                 uint connErr;
                 var connected = CurrentConnection(handle, guid, out connectedHex, out connErr);
-                if (connErr == ERROR_ACCESS_DENIED)
-                {
-                    res["reason"] = "location-denied";
-                    return res;
-                }
+                if (connErr == ERROR_ACCESS_DENIED) denied = true;
+                if (connected == null && iface.State == IFACE_CONNECTED) connected = ConnectedViaWinRt();
                 res["connected"] = connected;
 
                 // Register for ACM notifications BEFORE scanning, then wait
@@ -2575,6 +2672,8 @@ namespace PS5GameLauncher
 
                 if (scanErr == ERROR_ACCESS_DENIED)
                 {
+                    // The nearby list is the part Windows gates; the
+                    // connected network above stays on screen.
                     res["reason"] = "location-denied";
                     return res;
                 }
@@ -2699,7 +2798,7 @@ namespace PS5GameLauncher
                 else if (scanErr != 0) reason = iface.State == IFACE_NOT_READY ? "radio-off" : "error";
                 else if (awaited && scanEvent == 0) reason = "scan-timeout";
                 else if (scanEvent == ACM_SCAN_FAIL) reason = "error";
-                else if (location == "off") reason = "location-denied";
+                else if (denied || location == "off") reason = "location-denied";
                 else if (iface.State == IFACE_NOT_READY) reason = "radio-off";
                 else reason = "no-networks";
                 res["reason"] = reason;

@@ -683,6 +683,7 @@ export function loadWifi() {
         connected: (result && result.connected) || null,
         networks: result && Array.isArray(result.networks) ? result.networks : [],
         hiddenCount: (result && result.hiddenCount) || 0,
+        checks: (result && result.checks) || null,
         scanCompleted: !result || result.scanCompleted !== false,
       };
     } catch {
@@ -710,6 +711,7 @@ export function wifiSecurityLabel(security) {
   return t(
     {
       open: 'Open network',
+      wpa: 'WPA',
       wpa2: 'WPA2',
       wpa3: 'WPA3',
       wpa2wpa3: 'WPA2/WPA3',
@@ -730,10 +732,14 @@ export function openWindowsLocation() {
   if (api.openExternal) api.openExternal('ms-settings:privacy-location');
 }
 
-export function wifiSignalLabel(signal) {
-  return typeof signal === 'number' && Number.isFinite(signal)
-    ? t('Signal {n}%', { n: Math.max(0, Math.min(100, Math.round(signal))) })
-    : t('Signal unknown');
+export function wifiSignalLabel(signal, signalBars = null) {
+  if (typeof signal === 'number' && Number.isFinite(signal))
+    return t('Signal {n}%', { n: Math.max(0, Math.min(100, Math.round(signal))) });
+  // The connected network read through WinRT reports bars, not percent;
+  // bars are shown as bars, never converted to an invented percent.
+  if (typeof signalBars === 'number' && Number.isFinite(signalBars))
+    return t('Signal {n} of 5 bars', { n: Math.max(0, Math.min(5, Math.round(signalBars))) });
+  return t('Signal unknown');
 }
 
 /** One network's second line: state, signal and security, all real. */
@@ -756,8 +762,19 @@ export function wifiReasonText(result) {
   if (!result) return null;
   const found = (result.networks || []).length;
   switch (result.reason) {
-    case 'location-denied':
-      return t('Windows is not letting the launcher see Wi-Fi networks. Turn Location on in Windows Settings › Privacy & security › Location, and allow desktop apps to access your location, then search again.');
+    case 'location-denied': {
+      // Name the exact switch that is off when Windows tells us; the
+      // connected network above is real either way, only the nearby
+      // list is what Windows hides behind Location.
+      const detail = result.checks && result.checks.locationDetail;
+      if (detail === 'master-off')
+        return t('Windows hides the nearby Wi-Fi list while Location services are off. Turn Location services on in Windows Settings › Privacy & security › Location, then search again.');
+      if (detail === 'apps-off')
+        return t('Windows hides the nearby Wi-Fi list while apps cannot access your location. In Windows Settings › Privacy & security › Location, allow apps to access your location, then search again.');
+      if (detail === 'desktop-off')
+        return t('Windows hides the nearby Wi-Fi list while desktop apps cannot access your location. In Windows Settings › Privacy & security › Location, allow desktop apps to access your location, then search again.');
+      return t('Windows is not letting the launcher see the nearby Wi-Fi networks. Turn Location on in Windows Settings › Privacy & security › Location, and allow desktop apps to access your location, then search again.');
+    }
     case 'service-stopped':
       return t('The Windows WLAN AutoConfig service is stopped, so Wi-Fi cannot be searched. Start the WLAN AutoConfig service in Windows, then search again.');
     case 'no-adapter':

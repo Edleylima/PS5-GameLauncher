@@ -930,7 +930,7 @@ test('V34: quick menu cannot trap the pad invisible', async () => {
   const sent = overlayRs.indexOf('send_to(app, LABEL, "overlay:open", info);');
   assert.ok(shown > 0 && sent > shown);
   assert.match(overlayRs, /pub fn stuck/);
-  assert.match(overlayRs, /let restore_focus = restore_focus && !over_launcher && !foreign_front;/);
+  assert.match(overlayRs, /let restore_focus = restore_focus && !over_launcher && !foreign_front && !to_launcher;/);
   const controllerRs = await readFile(new URL('../src-tauri/src/controller.rs', import.meta.url), 'utf8');
   assert.match(controllerRs, /overlay::stuck\(app\)/);
   assert.match(controllerRs, /on_guide_fresh/);
@@ -3470,7 +3470,7 @@ test('V66: launcher window gets the opening grace in the menu guard', async () =
   // the guard, foreign-front restore, game ending under another app,
   // web screens killed by the menu close, Personalizar leak.
   assert.match(overlay, /if family\.is_none\(\) && !launcher_front && !in_grace/);
-  assert.match(overlay, /let restore_focus = restore_focus && !over_launcher && !foreign_front;/);
+  assert.match(overlay, /let restore_focus = restore_focus && !over_launcher && !foreign_front && !to_launcher;/);
   const games = await read('../src-tauri/src/games.rs');
   assert.match(games, /let menu_over_other = overlay_open && overlay::prev_pid\(app\) != 0 && overlay::prev_pid\(app\) != pid;/);
   const overlayPage = await read('../renderer/js/overlay.js');
@@ -3479,4 +3479,85 @@ test('V66: launcher window gets the opening grace in the menu guard', async () =
   assert.doesNotMatch(quickmenu, /qmOrder: order,\s+qmHidden: hidden,/);
   assert.match(quickmenu, /meta\.repeat && \(action === 'confirm' \|\| action === 'back' \|\| action === 'options'\)/);
   assert.doesNotMatch(releaseNotes('2.66.0'), /Quick Menu Stays Over the Game/);
+});
+
+test('V67: MSI information opens both doors; Home answers the pad', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // His TV test: option on, nothing on screen in PUBG and INSIDE,
+  // while his Ctrl+Alt+acute Afterburner hotkey worked. The hotkey
+  // flips RTSS's global visibility flag; the menu only touched the
+  // per-game EnableOSD. On now forces the global flag too, in both
+  // hooking contexts, verified from the returned flags; off closes
+  // only this game's profile.
+  const fps = await read('../src-tauri/src/fpslimit.rs');
+  assert.match(fps, /const OSD_VISIBLE: u32 = 1;/);
+  assert.match(fps, /force_global_visible_64/);
+  assert.match(fps, /global_visible_32\(&dir, true\)/);
+  assert.match(fps, /SysWOW64\\WindowsPowerShell/);
+  assert.match(fps, /RTSSHooks\.dll/);
+  assert.match(fps, /WM_RTSS_UPDATESETTINGS|0x8000 \+ 100/);
+  assert.match(fps, /"global-failed"/);
+  // Never a blind toggle: read first, flip only when off, all-ones
+  // AND mask preserving the limiter bit.
+  assert.match(fps, /f\(u32::MAX, 0\)/);
+  assert.match(fps, /f\(u32::MAX, OSD_VISIBLE\)/);
+  // FPS/hooked read from the game's own shared-memory entry, matched
+  // by library executable, not only the followed pid (INSIDE photo:
+  // "not measuring" with a generic anti-cheat line).
+  assert.match(fps, /fn rtss_entries/);
+  assert.match(fps, /e\.exe\.eq_ignore_ascii_case\(name\)/);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.doesNotMatch(quick, /Anti-cheat games may block it/);
+  assert.match(quick, /general RTSS switch/);
+  assert.match(quick, /Unlock the RTSS Profiles Folder/);
+  assert.doesNotMatch(quick, /administrator once/);
+  // Profiles folder unlock: Settings button, elevated icacls for his
+  // own user only, verified by writing, reversible.
+  assert.match(fps, /pub fn profiles/);
+  assert.match(fps, /\/grant/);
+  assert.match(fps, /\/remove:g/);
+  assert.match(fps, /profiles_writable\(&dir, true\)/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /rtssProfilesItems\(\)/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /"rtss:profiles"/);
+  // Focus: leaving through the menu to Home with the game open
+  // behind landed on a home screen dead to the controller until a
+  // click. hide_now now claims the main window's focus after the
+  // overlay hides when the destination is the launcher, never
+  // fighting a foreign window switched to through Xbox.
+  const overlay = await read('../src-tauri/src/overlay.rs');
+  assert.match(overlay, /let to_launcher = state\(app\)\.leaving\.load\(Ordering::SeqCst\)/);
+  assert.match(overlay, /matches!\(reason, "left" \| "left-done" \| "leave-timeout"\)/);
+  assert.match(overlay, /\(over_launcher \|\| to_launcher\) && !foreign_front/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Unlock the RTSS Profiles Folder'], 'Liberar a pasta de perfis do RTSS');
+  assert.equal(pt['MSI Information That Really Shows'], 'Informações do MSI que aparecem de verdade');
+  assert.equal(pt['Home Answers the Controller Again'], 'A tela inicial responde ao controle de novo');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.67.0'), /Novidades da V67/);
+  assert.match(releaseNotes('2.67.0'), /Informações do MSI que aparecem de verdade/);
+  assert.match(releaseNotes('2.67.0'), /A tela inicial responde ao controle de novo/);
+  assert.match(releaseNotes('2.67.0'), /Apps rodando só expande ao confirmar/);
+  assert.match(releaseNotes('2.67.0'), /O Wi-Fi mostra a rede conectada/);
+  // Wi-Fi: one denied query no longer aborts the search or throws the
+  // connected network away; WinRT reads it without Location consent,
+  // bars stay bars, and the warning names the exact switch that is off.
+  const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
+  assert.match(helper, /ConnectedViaWinRt/);
+  assert.match(helper, /GetConnectedSsid/);
+  assert.match(helper, /locationDetail/);
+  assert.doesNotMatch(helper, /if \(connErr == ERROR_ACCESS_DENIED\)\s*\{\s*res\["reason"\] = "location-denied";\s*return res;/);
+  const buildCmd = await readFile(new URL('../main/native/build.cmd', import.meta.url), 'utf8');
+  assert.match(buildCmd, /Windows\.Networking\.winmd/);
+  const sysJs = await readFile(new URL('../renderer/js/system.js', import.meta.url), 'utf8');
+  assert.match(sysJs, /Signal \{n\} of 5 bars/);
+  assert.match(sysJs, /detail === 'desktop-off'/);
+  assert.doesNotMatch(releaseNotes('2.67.0'), /MSI Information That Really Shows|Home Answers the Controller Again|Running Apps Expands Only on Confirm|Wi-Fi Shows the Connected Network/);
+  // Apps rodando: focus only highlights, Confirm expands the tab itself
+  // (not the apps in it), Back collapses without closing the menu.
+  const qm = await readFile(new URL('../renderer/js/views/quickmenu.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(qm, /Up on the tray's chevron opens the tray/);
+  assert.match(qm, /Running Apps tab expanded too easily/);
+  assert.match(qm, /else if \(this\.panel\) this\.closePanel\(\);\s+else this\.close\(\);/);
 });

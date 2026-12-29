@@ -525,7 +525,7 @@ function wifiItems() {
         w.busy && w.busy.kind === 'disconnect'
           ? 'Disconnecting…'
           : t('Connected · {signal} · {security}', {
-              signal: wifiSignalLabel(r.connected.signal),
+              signal: wifiSignalLabel(r.connected.signal, r.connected.signalBars),
               security: wifiSecurityLabel(r.connected.security),
             }),
       valueClass: 'ok',
@@ -607,6 +607,75 @@ function connectionItems() {
     ...(r && r.server ? [{ type: 'info', label: 'Test Server', value: r.server }] : []),
     ...(r && r.note ? [{ type: 'note', label: r.note }] : []),
     ...(netTest.error ? [{ type: 'note', label: netTest.error }] : []),
+  ];
+}
+
+// RTSS Profiles folder (V67): Windows keeps it locked, so the MSI
+// information and the FPS limit cannot save their per-game profile
+// without administrator rights. This button grants his own Windows
+// user Modify on that one folder, once, with his confirmation here
+// and the Windows permission confirmable with the controller; the
+// result is verified by really writing there, and the way back
+// removes the grant. Nothing runs unless he presses.
+let rtssProfiles = { status: null, busy: false, result: '' };
+async function loadRtssProfiles() {
+  if (!api.rtssProfiles) return;
+  try {
+    rtssProfiles = { ...rtssProfiles, status: await api.rtssProfiles('status') };
+  } catch { /* the button still works without the status */ }
+  emit('games');
+}
+async function runRtssProfiles(action) {
+  if (rtssProfiles.busy || !api.rtssProfiles) return;
+  const unlock = action === 'unlock';
+  const ok = await confirmDialog({
+    title: unlock ? 'Unlock the RTSS Profiles Folder?' : 'Lock the RTSS Profiles Folder Again?',
+    message: unlock
+      ? 'Windows keeps the RTSS profile folder locked, so the MSI information and the FPS limit cannot save. This gives your Windows user permission to write in that one folder, once. If Windows asks for administrator permission, confirm Yes with the controller. It can be undone here.'
+      : 'This removes the permission your Windows user was given on the RTSS profile folder. The MSI information and the FPS limit will stop saving again. If Windows asks for administrator permission, confirm Yes with the controller.',
+    confirmLabel: unlock ? 'Unlock' : 'Lock Again',
+  });
+  if (!ok) return;
+  rtssProfiles = { ...rtssProfiles, busy: true, result: '' };
+  emit('games');
+  const closeBusy = busyDialog({
+    title: unlock ? 'Unlocking the RTSS folder…' : 'Locking the RTSS folder again…',
+    message: 'If Windows asks for administrator permission, confirm Yes with the controller. The result shows here.',
+  });
+  let r = null;
+  try {
+    r = await api.rtssProfiles(action);
+  } catch { r = null; }
+  closeBusy();
+  rtssProfiles = {
+    busy: false,
+    status: r && r.installed ? { installed: true, folder: r.folder, writable: r.writable } : rtssProfiles.status,
+    result: r && r.ok
+      ? (unlock ? 'Done: the folder is unlocked and saving works.' : 'Done: the folder is locked again.')
+      : 'It did not work. Nothing was changed; try again and confirm the Windows permission with the controller.',
+  };
+  emit('games');
+}
+function rtssProfilesItems() {
+  const st = rtssProfiles.status;
+  if (!st) loadRtssProfiles();
+  const writable = st && st.writable;
+  return [
+    {
+      type: 'action',
+      icon: 'check',
+      label: writable ? 'Lock the RTSS Profiles Folder Again' : 'Unlock the RTSS Profiles Folder',
+      desc: rtssProfiles.busy
+        ? 'Working… If Windows asks for administrator permission, confirm Yes with the controller.'
+        : st && st.installed === false
+          ? 'RivaTuner Statistics Server was not found. It comes with MSI Afterburner.'
+          : writable
+            ? 'The folder is unlocked: the MSI information and the FPS limit save normally. Press to remove the permission again.'
+            : 'Once only, with your confirmation: lets the MSI information and the FPS limit save, without running the launcher as administrator.',
+      disabled: rtssProfiles.busy || (st && st.installed === false),
+      run: () => runRtssProfiles(writable ? 'relock' : 'unlock'),
+    },
+    ...(rtssProfiles.result ? [{ type: 'note', label: rtssProfiles.result }] : []),
   ];
 }
 
@@ -1975,6 +2044,7 @@ export function buildSchema(router) {
             onOff('performanceMode', 'Performance Mode', 'Free the processor for the game: close the other stores, pause downloads that can be paused, give the game high priority and use the High performance power plan while it runs. Everything is put back when the game closes, and tools in Apps, like DS4Windows and MSI Afterburner, are never closed. If any part fails, the game still opens.'),
             onOff('msiOsd', 'MSI Information on the Game Screen', 'In a running game, the Quick Menu game panel gains MSI Information: turn the MSI Afterburner overlay (FPS, temperatures and usage) on or off on that game screen alone, without leaving the game, remembered per game. It uses RivaTuner Statistics Server, which comes with MSI Afterburner and already draws that overlay, so nothing new runs in the background while you play. If MSI Afterburner is closed, the panel says so — without it there are no temperatures to show — and if RTSS is not installed or not running, nothing changes.'),
             onOff('fpsLimiter', 'FPS Limit in the Quick Menu', 'In a running game, the Quick Menu game panel gains an FPS limit for that game alone: Off, 30, 45, 60, 90, 120 or fine adjustment one by one, with the current FPS beside it. It uses RivaTuner Statistics Server, which comes with MSI Afterburner, and changes the limit without leaving the game. Nothing runs in the background while you play: RTSS holds the limit, and the launcher only reads the current FPS while the panel is open. If RTSS is not installed or not running, the panel says so and nothing changes. The limit is remembered per game.'),
+            ...rtssProfilesItems(),
             ...(state.settings.performanceMode ? [
               onOff('performanceCloseStores', 'Close the Other Stores', 'After the game starts, close the other store apps. The game’s own store stays open, and local shortcuts keep Steam and the EA App open. A store with a known download that could not be paused stays open too; downloads inside Ubisoft Connect or the EA App cannot be detected.'),
               onOff('performancePauseDownloads', 'Pause Downloads', 'Before the game opens, pause Steam downloads (Steam restarts in the background, so opening can take a little longer) and downloads running through the launcher. The Epic Games Launcher does not let downloads be paused from outside, so an Epic download keeps Epic open instead. Paused downloads stay paused until you resume them.'),

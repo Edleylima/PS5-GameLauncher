@@ -1162,7 +1162,19 @@ pub async fn hide_now_reason(app: &AppHandle, restore_focus: bool, reason: &str)
         && fg_now != hwnd(app) as i64
         && fg_now != games::main_hwnd(app) as i64
         && Some(fg_now) != prev_now;
-    let restore_focus = restore_focus && !over_launcher && !foreign_front;
+    // Leaving through the menu to the launcher (Home, Library,
+    // Settings… with the game still open behind): show_launcher
+    // claimed the main window's focus while this overlay was still
+    // in front covering it, and nobody claimed it again once the
+    // overlay hid — Windows handed the foreground elsewhere and the
+    // home screen showed without answering the controller until a
+    // mouse click (his report, 2026-12-29). The destination is the
+    // launcher, so claim its focus after hiding, below. A foreign
+    // window in front still wins: switching away through Xbox
+    // during the wave is never fought.
+    let to_launcher = state(app).leaving.load(Ordering::SeqCst)
+        || matches!(reason, "left" | "left-done" | "leave-timeout");
+    let restore_focus = restore_focus && !over_launcher && !foreign_front && !to_launcher;
     let l = launcher(app);
     let o = state(app);
     // A late second "closed" must not invalidate an exclusive return already in progress.
@@ -1267,9 +1279,37 @@ pub async fn hide_now_reason(app: &AppHandle, restore_focus: bool, reason: &str)
         }
         // Back on the game: freeze the launcher completely again, now.
         games::refreeze_after_menu(app);
-    } else if over_launcher && o.hide_gen.load(Ordering::SeqCst) == gen {
-        // Stay in the launcher the user switched to.
-        l.system.focus_window(games::main_hwnd(app)).await;
+    } else if (over_launcher || to_launcher) && !foreign_front && o.hide_gen.load(Ordering::SeqCst) == gen {
+        // Stay in the launcher: the one the user switched to, or the
+        // one he just chose in the menu with the game still open
+        // behind. Claim its focus now that this window is hidden —
+        // verified, page included, bounded tries — so the home
+        // screen answers the controller without a mouse click.
+        // Stops the moment a new menu opens (hide_gen moves).
+        let main = games::main_hwnd(app);
+        for _ in 0..8 {
+            if o.hide_gen.load(Ordering::SeqCst) != gen {
+                break;
+            }
+            if winapi::foreground_hwnd() == main {
+                if let Some(w) = app.get_webview_window("main") {
+                    crate::webview2::focus_page(&w);
+                }
+                break;
+            }
+            if !l.system.focus_window(main).await {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.set_focus();
+                }
+            }
+            if winapi::foreground_hwnd() == main {
+                if let Some(w) = app.get_webview_window("main") {
+                    crate::webview2::focus_page(&w);
+                }
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
     }
 }
 

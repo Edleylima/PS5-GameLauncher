@@ -1297,6 +1297,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "fps:state" => Ok(crate::fpslimit::state(&app, &arg_str(&args, 0))),
         "fps:set" => Ok(crate::fpslimit::set(&app, &arg_str(&args, 0), crate::fpslimit::sanitize_limit(&arg(&args, 1)))),
         "osd:set" => Ok(crate::fpslimit::set_osd(&app, &arg_str(&args, 0), arg(&args, 1) == true)),
+        // The RTSS Profiles folder button (Settings › Games ›
+        // Performance, and the panel when a save fails): status /
+        // unlock once / relock, verified by really writing there.
+        "rtss:profiles" => Ok(crate::fpslimit::profiles(&arg_str(&args, 0))),
         "storage:delete" => {
             let ids = match arg(&args, 0) {
                 Value::Array(a) => a,

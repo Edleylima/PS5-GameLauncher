@@ -4,6 +4,20 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.67.0': {
+    from: '2.66.0',
+    sections: [
+      {
+        id: 'quickmenu', icon: 'guide', title: 'Quick Menu',
+        items: [
+          ["MSI Information That Really Shows", "Turning MSI Information on in the game panel could show it on and still put nothing on screen — in any game. There are two switches in series: this game's RTSS profile, and RTSS's general switch, the one the Afterburner hotkey flips. The menu only touched the first. Now turning it on opens both and checks they really opened, for 64-bit and 32-bit games alike; turning it off closes only this game's, never the others. The panel also says plainly which switch is closed — profile off, general switch off, RTSS not hooked into the game yet, Afterburner closed — instead of showing on over an empty screen, and the current FPS is read from the game's own RTSS entry. If Windows keeps the RTSS profile folder locked so nothing saves, Unlock the RTSS Profiles Folder appears in the panel and in Settings › Games › Performance: once, with your confirmation and the controller, reversible there. Nothing new runs behind the game."],
+          ["Home Answers the Controller Again", "Leaving a game through the quick menu to the launcher screen, with the game still open behind, could land on a home screen that did not answer the controller until a mouse click — in any game or app. The launcher claimed its focus while the menu window was still in front covering it, and nobody claimed it again once the menu hid, so Windows handed the foreground elsewhere. Now, when the menu leaves for the launcher, the launcher claims its focus after the menu is gone, verified, page included, so Home navigates with the controller straight away. Switching away through Xbox during that moment is still never fought, holding PS stays Xbox, and going back to the game is unchanged."],
+          ["Running Apps Expands Only on Confirm", "Passing the focus over Running Apps in the quick menu no longer expands the tab by itself — it only highlights, like the other items, and Confirm expands it. Back collapses it without closing the menu, and opening an app from inside the tab works as before."],
+          ["Wi-Fi Shows the Connected Network", "The Wi-Fi tab could show only the Location warning and hide even the network you are connected to, while Xbox mode showed it connected. One denied Windows query used to abort the whole search and throw the connected network away. Now each query is tried on its own, the connected network is read the way Windows allows without Location — name, signal and security on screen — and only the nearby list stays behind the Location switch, with the warning naming the exact switch that is off. Turn it on, come back and Search Again lists the networks around you."],
+        ],
+      },
+    ],
+  },
   '2.66.0': {
     from: '2.65.0',
     sections: [

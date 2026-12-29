@@ -2904,6 +2904,11 @@ export class QuickMenu {
         fpsAgeMs: null,
         applied: null,
         osdOn: null,
+        osdApplied: null,
+        globalVisible: null,
+        profilesWritable: null,
+        unlockBusy: false,
+        unlockResult: null,
         osdReason: null,
         afterburnerRunning: null,
         reason: null,
@@ -2970,10 +2975,22 @@ export class QuickMenu {
       } catch {
         st.reason = 'unavailable';
       }
-      if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+      this.refreshGamePanel(g);
     };
     if (immediate) send();
     else this.fpsApplyTimer = setTimeout(send, 350);
+  }
+
+  /** Re-render the game panel, rebuilding it when the unlock row has
+   *  to appear or go: rows are built once, so a save that just failed
+   *  would otherwise name a button that is not on screen. */
+  refreshGamePanel(g) {
+    if (!this.panelIs('game')) return;
+    const st = this.fpsFor(g);
+    const want = st.osdReason === 'save-failed' || st.reason === 'save-failed' || !!st.unlockResult;
+    const has = this.panel.nav.els.some((el) => el.classList.contains('qp-rtss-unlock'));
+    if (want !== has) this.rebuildPanel();
+    else this.panel.nav.els.forEach((el) => this.renderRow(el));
   }
 
   /** Turn the MSI information on or off on this game's screen:
@@ -2998,6 +3015,10 @@ export class QuickMenu {
       if (this.fpsState !== st) return;
       st.osdPending = null;
       st.osdReason = r.ok ? null : r.reason || 'save-failed';
+      if ('osdApplied' in r) st.osdApplied = r.osdApplied;
+      if ('globalVisible' in r) st.globalVisible = r.globalVisible;
+      if ('hooked' in r) st.hooked = r.hooked;
+      if ('profilesWritable' in r) st.profilesWritable = r.profilesWritable;
       if (typeof r.afterburnerRunning === 'boolean') st.afterburnerRunning = r.afterburnerRunning;
       if (r.ok) {
         st.installed = true;
@@ -3007,11 +3028,49 @@ export class QuickMenu {
       st.osdPending = null;
       st.osdReason = 'unavailable';
     }
-    if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+    this.refreshGamePanel(g);
   }
 
-  /** The honest line under MSI Information: what will really show,
-   *  or why not. Never an invented temperature or FPS. */
+  /** Unlock RTSS's Profiles folder once, from the panel, when a
+   *  save failed there: he confirms with the controller, Windows
+   *  may ask for administrator permission (confirmable with the
+   *  controller), and the result is verified by really writing in
+   *  the folder. The same button lives in Settings › Games ›
+   *  Performance, with the way back. */
+  async unlockRtssProfiles(g) {
+    const st = this.fpsFor(g);
+    if (st.unlockBusy || !api.rtssProfiles) return;
+    const ok = await confirmDialog({
+      title: t('Unlock the RTSS Profiles Folder?'),
+      message: t('Windows keeps the RTSS profile folder locked, so the MSI information and the FPS limit cannot save. This gives your Windows user permission to write in that one folder, once. If Windows asks for administrator permission, confirm Yes with the controller. It can be undone in Settings › Games › Performance.'),
+      confirmLabel: 'Unlock',
+    });
+    if (!ok) return;
+    st.unlockBusy = true;
+    st.unlockResult = null;
+    if (this.panelIs('game')) this.panel.nav.els.forEach((el) => this.renderRow(el));
+    try {
+      const r = await api.rtssProfiles('unlock');
+      st.unlockResult = r && r.ok ? 'ok' : (r && r.reason) || 'failed';
+      if (r && r.ok) {
+        st.profilesWritable = true;
+        // Saving works now: re-apply this game's choice at once.
+        if (st.osdReason === 'save-failed') st.osdReason = null;
+        if (st.reason === 'save-failed') st.reason = null;
+        await this.loadFps(g);
+      }
+    } catch {
+      st.unlockResult = 'failed';
+    }
+    st.unlockBusy = false;
+    this.refreshGamePanel(g);
+  }
+
+  /** The honest line under MSI Information: every door — choice,
+   *  this game's RTSS profile, RTSS's global visibility flag (the
+   *  one the Afterburner hotkey flips), hooked or not — naming the
+   *  closed one. Never "on" over an empty screen, never an
+   *  invented temperature or FPS. */
   osdStatusText(g) {
     const st = this.fpsFor(g);
     if (st.loading) return 'Checking RivaTuner Statistics Server…';
@@ -3022,20 +3081,32 @@ export class QuickMenu {
       return 'RivaTuner Statistics Server is not running. Open MSI Afterburner or RTSS and the information applies.';
     }
     if (st.osdReason === 'save-failed') {
-      return 'The choice was remembered for this game, but RTSS would not save it. Running the launcher as administrator once usually fixes this.';
+      return 'The choice was remembered for this game, but RTSS would not save it: Windows keeps its profile folder locked. Use Unlock the RTSS Profiles Folder below, once.';
+    }
+    if (st.osdReason === 'global-failed') {
+      return 'On for this game, but the general RTSS switch — the one the Afterburner hotkey flips — would not turn on. Turn it off and on here again; if it stays, open RTSS and turn Show On-Screen Display on.';
     }
     if (st.osdReason === 'no-exe') return 'The game program could not be identified, so there is no RTSS profile for the information.';
     if (st.osdReason === 'unavailable') return 'The MSI information is not available in this build.';
-    if (st.osdOn && st.afterburnerRunning === false) {
+    if (!st.osdOn) return 'Off on this game screen. The FPS limit keeps working either way.';
+    if (st.osdApplied === false) {
+      return 'On here, but this game profile in RTSS is still off, so nothing shows. Turn it off and on here to apply.';
+    }
+    if (st.globalVisible === false) {
+      return 'On for this game, but the general RTSS switch — the one the Afterburner hotkey flips — is off, so nothing shows. Turn it off and on here to open both.';
+    }
+    if (st.afterburnerRunning === false) {
       return 'MSI Afterburner is closed, no temperatures.';
     }
-    return st.osdOn
-      ? 'FPS, temperatures and usage, on this game screen.'
-      : 'Off on this game screen. The FPS limit below keeps working either way.';
+    if (!st.hooked) {
+      return 'On in both switches, but RTSS has not hooked into this game yet, so nothing shows. Open the game with RTSS and MSI Afterburner already open; if it stays, application detection for this game may be off in RTSS.';
+    }
+    return 'FPS, temperatures and usage, on this game screen.';
   }
 
   /** The honest line under Current FPS: what RTSS is doing, or why
-   *  the limit cannot bite right now. Never an invented number. */
+   *  the limit cannot bite right now. Never an invented number,
+   *  and no generic anti-cheat guess for a game that has none. */
   fpsStatusText(g) {
     const st = this.fpsFor(g);
     if (st.loading) return 'Checking RivaTuner Statistics Server…';
@@ -3046,13 +3117,14 @@ export class QuickMenu {
       return 'RivaTuner Statistics Server is not running. Open MSI Afterburner or RTSS and the limit applies.';
     }
     if (st.reason === 'save-failed') {
-      return 'The limit was remembered for this game, but RTSS would not save it. Running the launcher as administrator once usually fixes this.';
+      return 'The limit was remembered for this game, but RTSS would not save it: Windows keeps its profile folder locked. Use Unlock the RTSS Profiles Folder below, once.';
     }
     if (st.reason === 'no-exe') return 'The game program could not be identified, so there is no RTSS profile to limit.';
     if (st.reason === 'unavailable') return 'The FPS limit is not available in this build.';
     if (st.fps != null && st.fpsAgeMs > 3000) return 'Last measured before the game paused behind this menu.';
     if (st.fps != null) return 'Measured by RivaTuner Statistics Server.';
-    return 'RTSS is not measuring this game yet. Anti-cheat games may block it; the limit is still saved on its profile.';
+    if (st.hooked) return 'RTSS is hooked into this game, with no new measurement while this menu is open.';
+    return 'RTSS has not hooked into this game yet, so there is no measurement. The limit is still saved on its profile.';
   }
 
   /** The FPS limit rows for the running game's panel. */
@@ -3113,6 +3185,24 @@ export class QuickMenu {
               value: () => this.fpsFor(g).osdOn ?? true,
               sub: () => this.osdStatusText(g),
               toggle: () => this.toggleOsd(g),
+            },
+          ]
+        : []),
+      // The one-time folder unlock, right where the save failed.
+      ...((st.osdReason === 'save-failed' || st.reason === 'save-failed' || st.unlockResult)
+        ? [
+            {
+              icon: 'check',
+              cls: 'qp-rtss-unlock',
+              label: 'Unlock the RTSS Profiles Folder',
+              sub: () => {
+                const s = this.fpsFor(g);
+                if (s.unlockBusy) return 'Unlocking… If Windows asks for administrator permission, confirm Yes with the controller.';
+                if (s.unlockResult === 'ok') return 'Done: the folder is unlocked and saving works. Turn the information off and on here to apply.';
+                if (s.unlockResult) return 'It did not unlock. Nothing was changed; try again and confirm the Windows permission with the controller.';
+                return 'Once only, with your confirmation. Fixes saving the MSI information and the FPS limit.';
+              },
+              run: () => this.unlockRtssProfiles(g),
             },
           ]
         : []),
@@ -3289,7 +3379,7 @@ export class QuickMenu {
             w.busy && w.busy.kind === 'disconnect'
               ? 'Disconnecting…'
               : t('Connected · {signal} · {security}', {
-                  signal: wifiSignalLabel(r.connected.signal),
+                  signal: wifiSignalLabel(r.connected.signal, r.connected.signalBars),
                   security: wifiSecurityLabel(r.connected.security),
                 }),
           desc: 'Select to disconnect. The network stays saved and Windows may reconnect to it by itself.',
@@ -3858,10 +3948,14 @@ export class QuickMenu {
           bump(this.barNav.current, action);
         }
       } else if (action === 'up') {
-        if (!this.panel && this.barList()[this.barNav.index]?.id === 'apptray') {
-          // Up on the tray's chevron opens the tray, as on the taskbar.
-          this.activateBar(this.barNav.index);
-        } else if (this.panel && this.panel.rail) {
+        // V67, his words: the Running Apps tab expanded too easily, just
+        // passing over it — "ele e muito fácil de abrir eu quero que ele
+        // abra só se eu clicar igual os outros do menu", and he meant
+        // expanding the tab itself, not opening the apps in it. Up used
+        // to expand it like the Windows tray chevron; now focus only
+        // highlights it and Confirm expands it, like every other item.
+        // Back collapses it without closing the menu (closePanel).
+        if (this.panel && this.panel.rail) {
           // Return to the selected Social tab, without jumping to the last server.
           this.zone = 'rail';
           sfx.move();

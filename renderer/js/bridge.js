@@ -137,6 +137,7 @@
     fpsState: 'fps:state',
     fpsSet: 'fps:set',
     osdSet: 'osd:set',
+    rtssProfiles: 'rtss:profiles',
     storageDelete: 'storage:delete',
     downloadsState: 'downloads:state',
     downloadsUpdate: 'downloads:update',
