@@ -48,6 +48,10 @@ export const APPEARANCES = [
   { value: 'game-re4', label: 'Resident Evil 4', light: 23, game: true, art: steamHero(2050650), artHigh: steamHero(2050650, true), steamAppId: 2050650, aliases: ['Resident Evil 4','Resident Evil 4 Remake'], effect: 'rain', effectColors: ['164,188,204','132,160,180','196,216,228','148,176,196'] },
   { value: 'game-starfield', label: 'Starfield', light: 24, game: true, art: steamHero(1716740), artHigh: steamHero(1716740, true), steamAppId: 1716740, aliases: ['Starfield'], effect: 'stars', effectColors: ['255,255,255','226,236,248','244,238,224','204,220,240'] },
   { value: 'game-horizon', label: 'Horizon Forbidden West', light: 25, game: true, art: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=1920', artHigh: 'https://gmedia.playstation.com/is/image/SIEPDC/horizon-forbidden-west-secondary-keyart-3840x2160-desktop-en-04feb22?wid=3840', steamAppId: 2420110, aliases: ['Horizon Forbidden West','Horizon Forbidden West Complete Edition'], effect: 'waves2', effectColors: ['112,196,188','232,150,96','156,216,208','244,204,152','236,164,172'] },
+  // New Year (V69): golden light and slow golden fireworks behind Home.
+  // No key art — the light and the effect are the theme. Stays in the
+  // list all year; only the midnight salvo is date-bound (ui/newyearfx.js).
+  { value: 'ano-novo', label: 'New Year', light: 26, effect: 'fireworks', effectColors: ['255,214,110','255,190,70','255,236,180','240,170,60','255,200,90'] },
 ];
 
 /** A library game's name, folded for matching a game theme's aliases. */

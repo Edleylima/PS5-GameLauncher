@@ -27,6 +27,8 @@ import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 import { showControllerBattery } from '../dualsense.js';
 import { infoDialog, optionsMenu, confirmDialog } from './dialogs.js';
+import { yearReview, reviewYear } from '../newyear.js';
+import { achievementsKnownTotal } from './achievements.js';
 import { topOverlay } from './overlay.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
@@ -116,7 +118,7 @@ export function matchingShortcut(game, games) {
 
 /** Explore's factory order. Recently Played sits before the controller card
  *  (Edley's V24 swap); a saved order replaces this wholesale. */
-export const EXPLORE_DEFAULT_ORDER = ['news', 'gamenews', 'activity', 'pc', 'friends', 'downloads', 'storage', 'recent', 'pad', 'captures'];
+export const EXPLORE_DEFAULT_ORDER = ['news', 'gamenews', 'activity', 'yearreview', 'pc', 'friends', 'downloads', 'storage', 'recent', 'pad', 'captures'];
 
 /** Widgets in the saved order; ids the order does not know keep factory
  *  order after the known ones, so a new card never vanishes. */
@@ -201,6 +203,7 @@ export class ExploreHub {
       { id: 'news', rs: 2, setting: 'exploreNews', build: () => this.buildNews(), run: () => this.openNews() },
       { id: 'gamenews', rs: 2, setting: 'exploreGameNews', build: () => this.buildGameNews(), run: () => this.openGameNews() },
       { id: 'activity', rs: 2, setting: 'exploreMostPlayed', build: () => this.buildActivity(), run: () => this.openMostPlayed() },
+      { id: 'yearreview', rs: 2, setting: 'exploreYearReview', build: () => this.buildYearReview(), run: () => this.openYearReview() },
       { id: 'pc', rs: 3, setting: 'explorePc', build: () => this.buildPc(), run: () => host.openView('settings', { category: 'system' }) },
       { id: 'friends', rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
       { id: 'downloads', rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
@@ -254,7 +257,7 @@ export class ExploreHub {
       if (k === null || k === 'profileName') this.paintWelcome();
       if (k === 'showControllerBattery') this.paint('pad');
       if (k === null || k === 'exploreAutoCards') this.autoDue = { news: 0, gamenews: 0, activity: 0 };
-      if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'explorePc'].includes(k)) {
+      if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'exploreYearReview', 'explorePc'].includes(k)) {
         this.layout();
         this.render();
         this.refocus();
@@ -985,6 +988,55 @@ export class ExploreHub {
         <span class="ex-recent-name">${escapeHtml(g.name)}</span>
         <span class="ex-dim">${escapeHtml(timeAgo(lastActive(g)))}</span></span>
       <span class="ex-recent-art" data-v="${escapeHtml(String(g.artVersion || ''))}|${escapeHtml(artUrl(g, 'grid') || '')}"></span>`;
+  }
+
+  // Year Review (V69): the card face is just the invitation — the numbers
+  // are worked out only when the card is opened, from data the launcher
+  // already keeps, and nothing runs in the background for it. Hide it in
+  // Settings › Home › Explore Cards › Year Review Card.
+  buildYearReview() {
+    const year = reviewYear();
+    return `<span class="ex-yearreview">
+        <span class="ex-head">${icon('sparkle')}<span>${escapeHtml(t('Year Review'))}</span></span>
+        <span class="ex-yearreview-year">${year}</span>
+        <span class="ex-dim">${escapeHtml(t('Hours played, your most played game, achievements and the games that entered the library.'))}</span>
+        <span class="ex-yearreview-open">${escapeHtml(t('Confirm to see your year'))}</span>
+      </span>`;
+  }
+
+  openYearReview() {
+    const baselines = state.settings.yearBaselines || {};
+    const r = yearReview(state.games || [], { unlocked: achievementsKnownTotal() }, new Date(), baselines[reviewYear()] || null);
+    const num = (n) => n.toLocaleString(language() === 'pt' ? 'pt-BR' : undefined);
+    const row = (label, value) => `<p class="ex-yearreview-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></p>`;
+    const rows = [];
+    // Hours: the year's own number only when a baseline from the turn
+    // into this year exists; otherwise the recorded total, said plainly.
+    if (r.yearMinutes !== null) rows.push(row(t('Hours played in {year}', { year: r.year }), fmtPlaytime(r.yearMinutes)));
+    else rows.push(row(t('Hours played (recorded total)'), fmtPlaytime(r.totalMinutes)));
+    if (r.mostPlayed) rows.push(row(t('Most played game'), `${r.mostPlayed.name} · ${fmtPlaytime(r.mostPlayed.minutes)}`));
+    if (r.yearAchievements !== null) rows.push(row(t('Achievements unlocked in {year}', { year: r.year }), num(r.yearAchievements)));
+    else if (r.achievements !== null) rows.push(row(t('Achievements unlocked (known total)'), num(r.achievements)));
+    rows.push(row(t('Games that entered the library in {year}', { year: r.year }), num(r.addedInYear)));
+    rows.push(row(t('Games played in {year}', { year: r.year }), num(r.playedInYear)));
+    rows.push(row(t('Games in the library'), num(r.librarySize)));
+    const notes = [];
+    if (r.yearMinutes === null) {
+      notes.push(t('The launcher keeps total hours, not hours per year, so this year shows the recorded total. From the next turn of the year it keeps a mark and the review shows that year’s own hours and achievements.'));
+    }
+    if (r.achievements === null) {
+      notes.push(t('Achievements are not shown: none were read on this PC yet. Opening a game’s page reads its achievements, and they count from then on.'));
+    } else if (r.yearAchievements === null) {
+      notes.push(t('The achievements total counts what was read on this PC, game by game, not a scan of the whole account.'));
+    }
+    if (r.addedUnknown) {
+      notes.push(t('{n} games have no entry date in the launcher, so they are not counted in the games that entered in {year}. The entry date is when the game entered this library, not always when it was bought.', { n: num(r.addedUnknown), year: r.year }));
+    }
+    notes.push(t('To hide this card: Settings › Home › Explore Cards › Year Review Card.'));
+    infoDialog({
+      title: t('Year Review {year}', { year: r.year }),
+      html: rows.join('') + notes.map((n) => `<p>${escapeHtml(n)}</p>`).join(''),
+    });
   }
 
   buildNews() {

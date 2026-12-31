@@ -15,10 +15,13 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 
-/** Edley's numbering: internal 2.27.0 is "V27". */
+/** Edley's numbering: internal 2.27.0 is "V27"; from internal 2.69.0
+ * on it reads "V6.9", "V7.0", "V7.1"... (2026-12-31). */
 function displayVersion(version) {
   const m = /^v?2\.(\d+)\.0$/.exec(String(version || '').trim());
-  return m ? 'V' + Number(m[1]) : String(version || '');
+  if (!m) return String(version || '');
+  const n = Number(m[1]);
+  return n >= 69 ? 'V' + (n / 10).toFixed(1) : 'V' + n;
 }
 
 /**

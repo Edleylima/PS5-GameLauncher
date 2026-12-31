@@ -71,11 +71,13 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   // sound theme), else its first boot's (with the setup) or the theme's. The
   // cold boot's comes 1.45 s in (the user, by ear against the PS5,
   // 2026-12-05); its music is timed from it.
-  const chimeDelay = coldBoot ? (direct ? 0.15 : 1.45) : 0;
+  const chimeDelay = coldBoot && !direct ? 1.45 : 0;
   const chimeAt = performance.now() + chimeDelay * 1000;
-  if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
+  // Direct: the chime waits for the mark phase inside runDirect, synced
+  // with the icon/particles as in the reference video.
+  if (!quiet && !(coldBoot && direct)) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
   setHandler(() => {});
-  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt, direct, backdrop).run();
+  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt, direct, backdrop, quiet).run();
   if (setup) {
     await setup(stage);
     // (The intro's music, if it still plays, goes as Home comes in.)
@@ -203,85 +205,85 @@ function bootBackdrop() {
 }
 
 class ColdBoot {
-  constructor(stage, setHandler, music, chimeAt = performance.now(), direct = false, backdrop = null) {
+  constructor(stage, setHandler, music, chimeAt = performance.now(), direct = false, backdrop = null, quiet = false) {
     this.stage = stage;
     this.setHandler = setHandler;
     this.music = music;
     this.chimeAt = chimeAt;
     this.direct = direct;
     this.backdrop = backdrop;
+    this.quiet = quiet;
   }
 
   /**
-   * The everyday start, in the reference video's order: the logo alone on
-   * black for a couple of seconds, fading into dark teal with golden
-   * particles and soft light beams, then the white disc with the logo and
-   * "Press the PS button on your controller." below it, waiting for the
-   * press (guide/confirm or a click) before the profile select. A press
-   * during the logo only hurries to the button screen; it never skips it.
+   * The everyday start, recreated from the reference video Edley sent
+   * (V69): black, the small health notice, sparse white/golden dust over
+   * a navy gradient with diffuse light from the top left, then our own
+   * Windows mark small and white inside a thin luminous ring at the
+   * exact centre with "Press the PS button on your controller." small
+   * at the top, waiting for that button only. The press fades to near
+   * black and big royal-blue orbs drift toward the camera as the
+   * transition into the profile select. Drawn from scratch on one
+   * canvas (dust and orbs) plus CSS gradients; no video, frame, sound
+   * or asset from the reference. A press during the notice/dust only
+   * hurries to the button phase; it never skips it, and the quick menu
+   * never opens from this screen (booting owns the handler).
    */
   async runDirect() {
     this.el = h(
       'div',
-      { class: 'cold-boot direct' },
+      { class: 'cold-boot direct intro' },
+      h('div', { class: 'cb-intro-shade', 'aria-hidden': 'true' }),
+      (this.introCanvas = h('canvas', { class: 'cb-intro-canvas', 'aria-hidden': 'true' })),
+      h('div', {
+        class: 'cb-intro-warning',
+        text: t('Play with care: if you feel discomfort, stop and rest. Flashing lights can affect sensitive people.'),
+      }),
+      (this.prompt = h('div', { class: 'cb-intro-prompt' })),
       h(
         'div',
-        { class: 'cb-logo-screen', 'aria-hidden': 'true' },
-        h('div', { class: 'cb-halo' }),
-        h('div', { class: 'cb-ringwave' }),
-        h('div', { class: 'cb-logo-wrap', html: bootLogoSvg('cb-logo', 'main') })
-      ),
-      h(
-        'div',
-        { class: 'cb-press' },
-        h(
-          'div',
-          { class: 'cb-press-disc' },
-          h('div', { class: 'cb-disc-glow' }),
-          h('div', { class: 'cb-disc-ring' }),
-          h('div', { class: 'cb-disc-ring r2' }),
-          h('div', { class: 'cb-press-logo-wrap', html: bootLogoSvg('cb-press-logo', 'disc') })
-        ),
-        (this.prompt = h('div', { class: 'cb-press-text' }))
+        { class: 'cb-intro-mark', 'aria-hidden': 'true' },
+        h('div', { class: 'cb-intro-halo' }),
+        h('div', { class: 'cb-intro-ring' }),
+        h('div', { class: 'cb-intro-logo-wrap', html: bootLogoSvg('cb-intro-logo', 'intro') })
       )
     );
     this.stage.el.append(this.el);
     this.text();
     this.offDevice = on('device', () => this.text());
-    // The music comes in as the golden particles do, as on the PS5.
-    sleep(Math.max(0, this.chimeAt + 2400 - performance.now())).then(() => this.music());
-    requestAnimationFrame(() => {
-      this.el.classList.add('logo');
-      // The first sparks are born around the mark while it is still alone
-      // on black; the full golden field blooms a moment later.
-      if (this.backdrop) this.backdrop.classList.add('seed');
-    });
-    // One connected movement: the panes light one by one and a shine
-    // sweeps them, sparks are born around the mark, the golden field and
-    // its beams bloom behind it while it swells and brightens, then the
-    // mark dissolves up into the particles as the disc rises out of the
-    // same place. A press during the logo only hurries to the button
-    // screen; the phases and their lengths are otherwise untouched.
+    // Music follows the chime (below), as in the current flow.
+    const intro = this.introCanvasFx();
+    // PS during the notice/dust hurries to the button phase only.
     const hurry = new Promise((resolve) => {
       setTimeout(() => {
-        this.setHandler((action, info) => {
-          if (pressAccepted(action, info)) resolve();
-        });
+        this.setHandler((action, info) => { if (pressAccepted(action, info)) resolve(); });
         this.el.addEventListener('click', resolve, { once: true });
       }, 700);
     });
-    await Promise.race([sleep(1500), hurry]);
-    if (this.backdrop) this.backdrop.classList.add('gold');
-    this.el.classList.add('bloom');
-    await Promise.race([sleep(1100), hurry]);
+    const phase = async (ms, cls) => {
+      if (cls) this.el.classList.add(cls);
+      await Promise.race([sleep(ms), hurry]);
+    };
+    // 0-1s black fading in, 1-3s the notice, 3-7s dust gathering.
+    await phase(1000, 'shade');
+    await phase(2000, 'notice');
+    this.el.classList.remove('notice');
+    intro.dust();
+    await phase(4000, 'dust');
+    // 7s: mark in its ring at the centre, the line small at the top.
+    // The start-up chime lands with the mark: the PS5's own when this
+    // PC has it in ps5assets (sound.js loadPs5Boot), else the built-in
+    // synthesized reserve chord — never a downloaded sound. UI sounds
+    // off (or a quiet reload) keeps it silent; the onboarding music
+    // follows it as in the current flow.
     unlockAudio();
-    this.setHandler(() => {});
-    this.el.classList.remove('logo', 'bloom');
+    if (!this.quiet) {
+      sfx.coldBoot(0);
+      sleep(2400).then(() => this.music());
+    }
     this.el.classList.add('press');
     const pressed = new Promise((resolve) => {
-      this.setHandler((action, info) => {
-        if (pressAccepted(action, info)) resolve();
-      });
+      this.setHandler((action, info) => { if (pressAccepted(action, info)) resolve(); });
       this.el.addEventListener('click', resolve, { once: true });
     });
     await pressed;
@@ -289,14 +291,122 @@ class ColdBoot {
     sfx.select();
     this.setHandler(() => {});
     this.offDevice();
-    // The press answers with a burst: the disc flashes and swells, its
-    // rings run out, and the backdrop surges before settling for the
-    // profile. Only the disc and line leave; the backdrop stays lit.
+    // Fade to near black (~1s), then the blue orbs (~2s) into the
+    // profile select over the usual backdrop.
     this.el.classList.add('accepted');
-    if (this.backdrop) this.backdrop.classList.add('surge');
-    await sleep(450);
+    await sleep(950);
+    intro.orbs();
+    this.el.classList.add('orbs');
+    await sleep(2100);
+    if (this.backdrop) this.backdrop.classList.add('gold');
+    this.el.classList.add('out');
+    await sleep(650);
+    intro.stop();
     this.el.remove();
-    if (this.backdrop) this.backdrop.classList.remove('surge');
+  }
+
+  /**
+   * The intro's canvas: sparse dust (dozens of 1-3px white/golden
+   * points, a few larger blurred ones near the edges, slow drift and
+   * twinkle) and, after the press, the royal-blue orbs. One rAF loop
+   * for the opening only; stop() ends it and nothing runs after.
+   */
+  introCanvasFx() {
+    const canvas = this.introCanvas;
+    const ctx = canvas.getContext('2d');
+    const w = (canvas.width = Math.min(1920, window.innerWidth));
+    const hh = (canvas.height = Math.min(1080, window.innerHeight));
+    let mode = 'idle'; // idle -> dust -> orbs
+    let raf = 0;
+    let last = performance.now();
+    let dustAt = 0;
+    let orbsAt = 0;
+    const dust = Array.from({ length: 72 }, (_, i) => ({
+      x: Math.random() * w,
+      // Denser in the upper half, as in the video.
+      y: Math.pow(Math.random(), 1.35) * hh,
+      r: i < 8 ? 5 + Math.random() * 9 : 0.7 + Math.random() * 1.6,
+      gold: Math.random() < 0.45,
+      vx: (Math.random() - 0.5) * 7,
+      vy: -(2 + Math.random() * 6),
+      ph: Math.random() * Math.PI * 2,
+      big: i < 8,
+    }));
+    const orbs = [
+      { x: 0.34, y: 0.52, r: 0.30, dx: -0.05, dy: 0.01 },
+      { x: 0.86, y: 0.16, r: 0.17, dx: 0.04, dy: -0.02 },
+      { x: 0.94, y: 0.86, r: 0.20, dx: 0.05, dy: 0.03 },
+      { x: 0.08, y: 0.92, r: 0.15, dx: -0.03, dy: 0.04 },
+      { x: 0.62, y: 0.94, r: 0.12, dx: 0.02, dy: 0.05 },
+      { x: 0.10, y: 0.10, r: 0.10, dx: -0.02, dy: -0.03 },
+    ];
+    const frame = (now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      ctx.clearRect(0, 0, w, hh);
+      if (mode === 'dust') {
+        // Dust gathers over the first seconds, then stays sparse.
+        const gather = Math.min(1, (now - dustAt) / 3200);
+        const count = Math.floor(dust.length * (0.25 + 0.75 * gather));
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < count; i++) {
+          const p = dust[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          if (p.y < -16) { p.y = hh + 12; p.x = Math.random() * w; }
+          if (p.x < -16) p.x = w + 12;
+          if (p.x > w + 16) p.x = -12;
+          const tw = 0.55 + 0.45 * Math.sin(now / 900 + p.ph);
+          const c = p.gold ? '255,214,140' : '235,242,255';
+          if (p.big) {
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.6);
+            g.addColorStop(0, `rgba(${c},${0.20 * tw * gather})`);
+            g.addColorStop(1, `rgba(${c},0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * 2.6, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = `rgba(${c},${0.75 * tw * gather})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      } else if (mode === 'orbs') {
+        // Orbs emerge from black, growing/drifting toward the camera.
+        const t = Math.min(1, (now - orbsAt) / 2100);
+        const ease = 1 - Math.pow(1 - t, 2);
+        for (const o of orbs) {
+          const cx = (o.x + o.dx * ease) * w;
+          const cy = (o.y + o.dy * ease) * hh;
+          const r = o.r * hh * (0.55 + 0.75 * ease);
+          const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.42, r * 0.05, cx, cy, r);
+          g.addColorStop(0, `rgba(120,205,255,${0.95 * ease})`);
+          g.addColorStop(0.35, `rgba(38,110,240,${0.95 * ease})`);
+          g.addColorStop(0.78, `rgba(10,38,150,${0.97 * ease})`);
+          g.addColorStop(1, `rgba(3,10,60,${0.98 * ease})`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          // Cyan rim light along the upper edge.
+          ctx.strokeStyle = `rgba(150,225,255,${0.55 * ease})`;
+          ctx.lineWidth = Math.max(1.5, r * 0.012);
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.985, Math.PI * 1.08, Math.PI * 1.72);
+          ctx.stroke();
+        }
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return {
+      dust() { mode = 'dust'; dustAt = performance.now(); },
+      orbs() { mode = 'orbs'; orbsAt = performance.now(); },
+      stop() { cancelAnimationFrame(raf); },
+    };
   }
 
   async run() {

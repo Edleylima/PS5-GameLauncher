@@ -19,6 +19,7 @@ import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
 import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored, sanitizeQuickMenuStyle, splitQuickPanel, quickConfigForStyle, QM_FIXED, QM_STYLES } from '../ui/quickorder.js';
 import { activeDownloadItems, updateDownloadItems, currentFreeGames, achievementInfoSummary, storageInfoSummary } from '../ui/quickinfo.js';
+import { newYearCountdown } from '../newyear.js';
 import { achievementsFor, cachedAchievements, openAchievements } from '../ui/achievements.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t, language } from '../i18n.js';
@@ -1237,7 +1238,32 @@ export class QuickMenu {
       },
     };
 
-    return [updatesCard, freeCard, friendsCard, downloadsCard, achievementsCard, newsCard, systemCard];
+    const cards = [updatesCard, freeCard, friendsCard, downloadsCard, achievementsCard, newsCard, systemCard];
+    // New Year countdown (V69): only on December 31, worked out when the
+    // menu opens — no clock watcher, nothing behind a game. After
+    // midnight the card simply is not there. It takes the bottom row's
+    // first two columns for that one day (quickmenu.css .has-countdown).
+    const cd = newYearCountdown();
+    if (cd) {
+      const left = cd.hours > 0
+        ? t('{h}h {m}min to {year}', { h: cd.hours, m: cd.minutes, year: cd.nextYear })
+        : cd.minutes > 0
+          ? t('{m}min to {year}', { m: cd.minutes, year: cd.nextYear })
+          : t('{s}s to {year}', { s: cd.seconds, year: cd.nextYear });
+      cards.push({
+        id: 'countdown', x: 0, y: 2, icon: 'sparkle', title: 'New Year Countdown',
+        body: [
+          h('span', { class: 'qi-countdown-big', text: left }),
+          line(t('Golden fireworks at midnight on Home. Playing? Nothing interrupts.')),
+        ],
+        action: 'Open Appearance',
+        run: () => {
+          this.close();
+          this.router.open('settings', { category: 'appearance' });
+        },
+      });
+    }
+    return cards;
   }
 
   /** Coalesce download/friend ticks while the menu is open: at most one
@@ -1276,6 +1302,7 @@ export class QuickMenu {
         h('span', { class: 'qi-action', text: t(c.action) })
       )
     );
+    this.infoGrid.classList.toggle('has-countdown', this.infoCards.some((c) => c.id === 'countdown'));
     this.infoGrid.replaceChildren(...els);
     this.infoNav = new FocusList(els, { index: Math.min(keep, els.length - 1) });
     if (this.infoStatus) {

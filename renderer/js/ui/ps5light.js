@@ -55,6 +55,18 @@ for (const c of [[0.369, 0.722, 1.000], [0.204, 0.863, 0.471], [1.000, 0.282, 0.
   }
 }
 
+// New Year (V69, light 26): a deep night blue with golden light over it,
+// dimmer than a game theme so Home stays a night sky for the fireworks
+// instead of a gold wash.
+{
+  const gold = [1.000, 0.760, 0.300];
+  const night = [0.160, 0.220, 0.620];
+  const scaled = (c, k) => c.map((v) => v * k);
+  for (const intensity of [0.72, 0.42, 0.28, 0.24]) {
+    THEMES.push([scaled(night, 0.10), scaled(gold, 1.55), [0.119, 0.119, 0.119], scaled(gold, 2.1), scaled(night, 0.45), [0.006, 0.008, 0.028], 0.454545, intensity, 0.008]);
+  }
+}
+
 /** The table entry for a theme and state (see THEMES). */
 export function lightEntry(theme = 0, { dim = false, highContrast = false } = {}) {
   return Math.min(THEMES.length / 4 - 1, Math.max(0, theme | 0)) * 4 + (dim ? 1 : 0) + (highContrast ? 2 : 0);

@@ -3030,3 +3030,47 @@ html.font-sst .pom-profile .pom-item {
 .gv-empty { flex-direction: column; }
 .gv-empty .ic { width: 6rem; height: 6rem; opacity: 0.75; }
 .gv-empty p { max-width: 90rem; line-height: 1.45; }
+
+/* New Year salvo (V69): golden fireworks + greeting over Home, once at
+   the turn of the year. Never takes input; the controller stays Home's. */
+.newyear-salvo {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+.newyear-salvo.on { opacity: 1; }
+.newyear-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.newyear-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transform: translateY(-4vh);
+}
+.newyear-title {
+  font-size: 11rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffe9b0;
+  text-shadow: 0 0 4.5rem rgba(255, 190, 70, 0.55), 0 0.6rem 2.4rem rgba(0, 0, 0, 0.65);
+}
+.newyear-year {
+  margin-top: 1.2rem;
+  font-size: 5.2rem;
+  font-weight: 600;
+  letter-spacing: 0.42em;
+  text-indent: 0.42em;
+  color: rgba(255, 236, 180, 0.92);
+  text-shadow: 0 0 3rem rgba(255, 190, 70, 0.45), 0 0.4rem 1.8rem rgba(0, 0, 0, 0.65);
+}

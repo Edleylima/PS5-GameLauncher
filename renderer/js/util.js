@@ -40,11 +40,12 @@ export function scrollXToReveal({ viewportWidth, left, width, current = 0, leftM
   if (left - x < leftMargin) x = left - leftMargin;
   return Math.max(0, x);
 }
-/** Edley's version numbering: internal 2.25.0 is shown as V25 everywhere. */
+/** Edley's version numbering: internal 2.25.0 is shown as V25; from
+ * internal 2.69.0 on it reads V6.9, V7.0, V7.1... (2026-12-31). */
 export function displayVersion(v) {
   const s = String(v || '').trim();
   const m = /^v?2\.(\d+)\.0$/i.exec(s);
-  if (m) return 'V' + Number(m[1]);
+  if (m) { const n = Number(m[1]); return n >= 69 ? 'V' + (n / 10).toFixed(1) : 'V' + n; }
   if (/^v\d+$/i.test(s)) return s.toUpperCase();
   return s;
 }

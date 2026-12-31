@@ -3089,6 +3089,34 @@ html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--
 .qi-achievements { grid-area: achievements; }
 .qi-news { grid-area: news; }
 .qi-system { grid-area: system; }
+.qi-countdown { grid-area: countdown; }
+/* December 31 only (V69): the countdown takes the bottom row's first two
+   columns; Downloads and Achievements shrink to the middle row that day. */
+.qm-info-grid.has-countdown {
+  grid-template-rows: min(19.6rem, 18.2vh) min(15.2rem, 14.1vh) min(18rem, 16.7vh);
+  grid-template-areas:
+    "updates free friends"
+    "downloads achievements news"
+    "countdown countdown system";
+}
+/* The shrunken middle row that day: Achievements drops its "next" line
+   so nothing overlaps its action. */
+.qm-info-grid.has-countdown .qi-achievements .qi-line:nth-child(2),
+.qm-info-grid.has-countdown .qi-achievements .qi-sub,
+.qm-info-grid.has-countdown .qi-friends .qi-action,
+.qm-info-grid.has-countdown .qi-downloads .qi-sub,
+.qm-info-grid.has-countdown .qi-achievements .qi-main { display: none; }
+.qm-info-grid.has-countdown .qi-body { gap: 0.5rem; padding-top: 0.7rem; }
+.qm-info-grid.has-countdown .qi-action { margin-top: 0.4rem; padding: 0.65rem 1.3rem; }
+.qi-countdown .qi-icon { color: #ffd66e; }
+.qi-countdown-big {
+  font-size: min(3.9rem, 3.6vh);
+  font-weight: 700;
+  line-height: 1.1;
+  color: #ffd66e;
+  text-shadow: 0 0 2.6rem rgba(255, 190, 70, 0.35);
+  white-space: nowrap;
+}
 .qi-head {
   flex: none;
   display: flex;

@@ -48,6 +48,12 @@ function effectTheme() {
   const t = theme();
   const gameTheme = t && t.game ? t : null;
   const choice = state.settings?.themeEffect || 'auto';
+  // New Year (V69): with the theme on and the effect Automatic, the
+  // theme's golden fireworks win over the selected game's effect —
+  // otherwise picking the theme would show petals/snow of whatever tile
+  // is selected and never its own fireworks. A hand-picked effect still
+  // wins, and Off still turns everything off.
+  if (choice === 'auto' && t && t.value === 'ano-novo') return t;
   // Automatic follows the selected library game: its own theme when it has
   // one, else a derived effect of its own (dark games like Limbo get
   // graphite tones), else the active game theme. Manual natural effects
@@ -79,6 +85,7 @@ const MANUAL = {
   spores: ['154,196,132', '116,168,104', '196,220,164', '136,184,116'],
   stars: ['255,255,255', '226,236,248', '244,238,224', '204,220,240'],
   pixels: ['96,172,72', '88,196,190', '224,184,72', '196,72,64', '88,128,196', '238,238,232'],
+  fireworks: ['255,214,110', '255,190,70', '255,236,180', '240,170,60', '255,200,90'],
 };
 
 // The classic PlayStation blues, for the manual effects with no game theme.
@@ -847,6 +854,129 @@ function drawParticles(t, dt, now) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
+// Golden fireworks (New Year theme, V69; also pickable by hand as
+// "Golden Fireworks"): rockets rise slowly from the bottom edge leaving
+// a short trail, then burst into a ring of golden sparks that drift
+// down and fade. Same canvas, same 30 fps cap, same pause asleep/hidden
+// as every effect — the counts follow the quality setting like the
+// particle fields do. The midnight salvo (ui/newyearfx.js) is its own
+// short overlay; this is the quiet everyday effect behind Home.
+let rockets = [];
+let bursts = [];
+let nextRocket = 0;
+
+function launchRocket(w, h) {
+  return {
+    x: w * (0.08 + Math.random() * 0.84),
+    y: h + 6,
+    vy: -(h * (0.30 + Math.random() * 0.10)), // slow rise, ~2-3 s
+    burstY: h * (0.14 + Math.random() * 0.34),
+    c: colors[Math.floor(Math.random() * colors.length)],
+    trail: [],
+  };
+}
+
+function drawFireworks(t, dt, now) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const fade = fadeScale(now);
+  const maxRockets = Math.max(3, Math.round(quality().count / 11));
+  // First frame: rockets already climbing and a burst already open, so
+  // the theme never starts from an empty sky.
+  if (!rockets.length && !bursts.length && !drawFireworks.seeded) {
+    drawFireworks.seeded = true;
+    for (let i = 0; i < maxRockets; i++) {
+      const r = launchRocket(w, h);
+      r.y = h * (0.35 + Math.random() * 0.55);
+      rockets.push(r);
+    }
+    for (let b = 0; b < 2; b++) {
+      const cx = w * (0.25 + Math.random() * 0.5);
+      const cy = h * (0.22 + Math.random() * 0.25);
+      for (let i = 0; i < 46; i++) {
+        const ang = (i / 46) * Math.PI * 2;
+        const speed = h * (0.13 + Math.random() * 0.09);
+        bursts.push({ x: cx + Math.cos(ang) * speed * 0.45, y: cy + Math.sin(ang) * speed * 0.45, vx: Math.cos(ang) * speed * 0.55, vy: Math.sin(ang) * speed * 0.55, life: 1.6, age: 0.45, c: colors[Math.floor(Math.random() * colors.length)] });
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  if (t >= nextRocket && rockets.length < maxRockets) {
+    rockets.push(launchRocket(w, h));
+    nextRocket = t + 0.35 + Math.random() * 0.75;
+  }
+  rockets = rockets.filter((r) => {
+    r.y += r.vy * dt;
+    r.vy += h * 0.045 * dt; // eases off as it climbs
+    r.trail.push({ x: r.x, y: r.y, a: 0.8 });
+    if (r.trail.length > 14) r.trail.shift();
+    for (const s of r.trail) {
+      s.a -= dt * 1.6;
+      if (s.a <= 0) continue;
+      ctx.strokeStyle = `rgba(${r.c},${s.a * 0.55 * fade})`;
+      ctx.lineWidth = Math.max(1, h * 0.0022);
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x, s.y + h * 0.012);
+      ctx.stroke();
+    }
+    const glow = h * 0.016;
+    const g = ctx.createRadialGradient(r.x, r.y, 0, r.x, r.y, glow);
+    g.addColorStop(0, `rgba(${r.c},${0.9 * fade})`);
+    g.addColorStop(1, `rgba(${r.c},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, glow, 0, Math.PI * 2);
+    ctx.fill();
+    if (r.y > r.burstY && r.vy < -h * 0.05) return true;
+    // Burst: a ring of sparks with a few slower ones inside it.
+    const sparks = 42 + Math.floor(Math.random() * 20);
+    for (let i = 0; i < sparks; i++) {
+      const ang = (i / sparks) * Math.PI * 2 + Math.random() * 0.12;
+      const speed = h * (0.13 + Math.random() * 0.09);
+      bursts.push({
+        x: r.x, y: r.y,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed,
+        life: 1.4 + Math.random() * 0.9,
+        age: 0,
+        c: colors[Math.floor(Math.random() * colors.length)],
+      });
+    }
+    return false;
+  });
+  bursts = bursts.filter((s) => {
+    s.age += dt;
+    if (s.age >= s.life) return false;
+    s.vy += h * 0.055 * dt; // gentle gravity, sparks rain down slowly
+    s.vx *= 1 - dt * 0.7;
+    s.vy *= 1 - dt * 0.35;
+    const px = s.x;
+    const py = s.y;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    const left = 1 - s.age / s.life;
+    const tw = 0.65 + 0.35 * Math.sin(t * 9 + s.x * 0.05);
+    ctx.strokeStyle = `rgba(${s.c},${left * tw * 0.9 * fade})`;
+    ctx.lineWidth = Math.max(1.4, h * 0.0034);
+    ctx.beginPath();
+    ctx.moveTo(px - s.vx * 0.045, py - s.vy * 0.045);
+    ctx.lineTo(s.x, s.y);
+    ctx.stroke();
+    const glow = h * 0.011 * left;
+    const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, glow);
+    g.addColorStop(0, `rgba(${s.c},${0.5 * left * tw * fade})`);
+    g.addColorStop(1, `rgba(${s.c},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, glow, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  });
+  ctx.globalCompositeOperation = 'source-over';
+}
+
 function frame(now) {
   raf = 0;
   if (kind === 'off') return;
@@ -863,6 +993,7 @@ function frame(now) {
   else if (kind === 'aurora') drawAurora(t, dt, now);
   else if (kind === 'vortex') drawVortex(t, dt, now);
   else if (kind === 'sonar') drawSonar(t, dt, now);
+  else if (kind === 'fireworks') drawFireworks(t, dt, now);
   else drawParticles(t, dt, now);
   timer = setTimeout(() => {
     timer = 0;
@@ -871,6 +1002,9 @@ function frame(now) {
 }
 
 function stop() {
+  rockets = [];
+  bursts = [];
+  drawFireworks.seeded = false;
   if (raf) cancelAnimationFrame(raf);
   raf = 0;
   clearTimeout(timer);

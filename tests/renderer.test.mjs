@@ -636,6 +636,12 @@ test('V25 our version numbering is shown, never the original 2.0.1', async () =>
   assert.equal(displayVersion('v2.26.0'), 'V26');
   assert.equal(displayVersion('2.24.0'), 'V24');
   assert.equal(displayVersion('V25'), 'V25');
+  // From internal 2.69.0 the shown name gains the dot (2026-12-31);
+  // already-published versions keep the name they shipped with.
+  assert.equal(displayVersion('2.68.0'), 'V68');
+  assert.equal(displayVersion('2.69.0'), 'V6.9');
+  assert.equal(displayVersion('2.70.0'), 'V7.0');
+  assert.equal(displayVersion('2.71.0'), 'V7.1');
 });
 
 test('V27 update notes are generated from patchnotes, never generic', async () => {
@@ -3610,4 +3616,148 @@ test('V68: back to game, wifi search again, MSI off, starting screen', async () 
   assert.match(releaseNotes('2.68.0'), /Informações do MSI desligam em qualquer jogo/);
   assert.match(releaseNotes('2.68.0'), /Menu limpo sobre a tela de iniciando/);
   assert.doesNotMatch(releaseNotes('2.68.0'), /Back to the Game Without Xbox|Wi-Fi Search Finds It Again|MSI Information Turns Off|Menu Clean Over/);
+});
+
+test('V69: countdown only on December 31, salvo only due on January 1 once', async () => {
+  const { newYearCountdown, newYearSalvoDue, msToNewYearMidnight, reviewYear, yearBaselineDue } =
+    await import('../renderer/js/newyear.js');
+  const dec31 = new Date(2026, 11, 31, 18, 36, 30);
+  const cd = newYearCountdown(dec31);
+  assert.equal(cd.nextYear, 2027);
+  assert.equal(cd.hours, 5);
+  assert.equal(cd.minutes, 23);
+  assert.equal(cd.seconds, 30);
+  assert.equal(msToNewYearMidnight(dec31), cd.ms);
+  // Gone by itself after midnight and absent every other day.
+  assert.equal(newYearCountdown(new Date(2027, 0, 1, 0, 0, 1)), null);
+  assert.equal(newYearCountdown(new Date(2026, 11, 30, 23, 59)), null);
+  assert.equal(newYearCountdown(new Date(2026, 6, 15, 12, 0)), null);
+  // Salvo: never early, due all of January 1 (playing at midnight shows
+  // it on the return), never late, once per turn.
+  assert.equal(newYearSalvoDue(new Date(2026, 11, 31, 23, 59, 59), 2026), 0);
+  assert.equal(newYearSalvoDue(new Date(2027, 0, 1, 0, 0, 1), 2026), 2027);
+  assert.equal(newYearSalvoDue(new Date(2027, 0, 1, 21, 30), 2026), 2027);
+  assert.equal(newYearSalvoDue(new Date(2027, 0, 1, 21, 30), 2027), 0);
+  assert.equal(newYearSalvoDue(new Date(2027, 0, 2, 0, 0, 1), 2026), 0);
+  // January reviews the year that ended; the baseline is kept once.
+  assert.equal(reviewYear(new Date(2027, 0, 5)), 2026);
+  assert.equal(reviewYear(new Date(2026, 11, 31)), 2026);
+  assert.equal(yearBaselineDue(new Date(2026, 11, 31, 20, 0), null), 2027);
+  assert.equal(yearBaselineDue(new Date(2027, 0, 3), null), 2027);
+  assert.equal(yearBaselineDue(new Date(2027, 0, 3), { year: 2027 }), null);
+  assert.equal(yearBaselineDue(new Date(2027, 5, 3), null), null);
+});
+
+test('V69: year review shows only recorded data, deltas only with a baseline', async () => {
+  const { yearReview } = await import('../renderer/js/newyear.js');
+  const games = [
+    { id: 'a', name: 'Game A', playtime: 600, steamPlaytime: 900, addedAt: new Date(2026, 2, 1).getTime(), lastPlayed: new Date(2026, 10, 1).getTime() },
+    { id: 'b', name: 'Game B', playtime: 300, addedAt: new Date(2025, 5, 1).getTime(), lastPlayed: new Date(2025, 5, 2).getTime() },
+    { id: 'c', name: 'Game C', playtime: 0 },
+    { id: 'app', name: 'Some App', app: true, playtime: 9999, addedAt: new Date(2026, 1, 1).getTime() },
+    { id: 'hid', name: 'Hidden', hidden: true, playtime: 9999, addedAt: new Date(2026, 1, 1).getTime() },
+  ];
+  const now = new Date(2026, 11, 31, 20, 0);
+  const r = yearReview(games, { unlocked: 47 }, now, null);
+  assert.equal(r.year, 2026);
+  assert.equal(r.librarySize, 3);
+  assert.equal(r.totalMinutes, 1200); // larger of own/Steam counter, apps+hidden out
+  assert.equal(r.mostPlayed.name, 'Game A');
+  assert.equal(r.mostPlayed.minutes, 900);
+  assert.equal(r.achievements, 47);
+  assert.equal(r.addedInYear, 1);
+  assert.equal(r.addedUnknown, 1);
+  assert.equal(r.playedInYear, 1);
+  // No baseline: no invented year hours/achievements.
+  assert.equal(r.yearMinutes, null);
+  assert.equal(r.yearAchievements, null);
+  // Nothing read on this PC: achievements absent, not zero.
+  assert.equal(yearReview(games, { unlocked: null }, now, null).achievements, null);
+  // With the mark from the turn into 2026: the year's own numbers.
+  const withBase = yearReview(games, { unlocked: 47 }, now, { year: 2026, minutes: 500, achievements: 40 });
+  assert.equal(withBase.yearMinutes, 700);
+  assert.equal(withBase.yearAchievements, 7);
+  // A baseline for another year never leaks into this review.
+  assert.equal(yearReview(games, { unlocked: 47 }, now, { year: 2025, minutes: 1 }).yearMinutes, null);
+});
+
+test('V69: New Year theme, golden fireworks and the salvo wiring', async () => {
+  const { APPEARANCES } = await import('../renderer/js/appearance.js');
+  const theme = APPEARANCES.find((a) => a.value === 'ano-novo');
+  assert.ok(theme, 'theme in the list');
+  assert.equal(theme.effect, 'fireworks');
+  assert.equal(theme.light, 26);
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const fx = await read('../renderer/js/ui/themefx.js');
+  assert.match(fx, /drawFireworks/);
+  assert.match(fx, /t\.value === 'ano-novo'/); // Automatic keeps the fireworks
+  assert.match(fx, /fireworks: \['255,214,110'/); // hand-pickable too
+  const salvo = await read('../renderer/js/ui/newyearfx.js');
+  assert.match(salvo, /newYearSalvoDue/);
+  assert.match(salvo, /home-view\.active/); // only over Home
+  assert.match(salvo, /on\('sleep'/); // disarmed behind a game
+  assert.doesNotMatch(salvo, /setInterval/); // no clock watcher
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /value: 'fireworks', label: 'Golden Fireworks'/);
+  assert.match(schema, /onOff\('newYearSalvo'/);
+  assert.match(schema, /onOff\('exploreYearReview'/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.equal(defaults.newYearSalvo, true);
+  assert.equal(defaults.exploreYearReview, true);
+  assert.equal(defaults.newYearSeen, 0);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['New Year'], 'Ano Novo');
+  assert.equal(pt['Happy New Year'], 'Feliz Ano Novo');
+  assert.equal(pt['Golden Fireworks'], 'Fogos dourados');
+  assert.equal(pt['New Year Fireworks Salvo'], 'Salva de fogos da virada');
+});
+
+test('V69: year review card and countdown card surfaces', async () => {
+  const { EXPLORE_DEFAULT_ORDER, applyExploreOrder } = await import('../renderer/js/ui/explore.js');
+  assert.ok(EXPLORE_DEFAULT_ORDER.includes('yearreview'));
+  // A saved order from before V69 never makes the new card vanish.
+  const widgets = EXPLORE_DEFAULT_ORDER.map((id) => ({ id }));
+  const ordered = applyExploreOrder(widgets, ['news', 'activity', 'pc']);
+  assert.ok(ordered.some((w) => w.id === 'yearreview'));
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const explore = await read('../renderer/js/ui/explore.js');
+  assert.match(explore, /id: 'yearreview', rs: 2, setting: 'exploreYearReview'/);
+  assert.match(explore, /openYearReview\(\)/);
+  assert.match(explore, /Hours played \(recorded total\)/); // honest label
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /newYearCountdown\(\)/);
+  assert.match(quick, /id: 'countdown', x: 0, y: 2/);
+  assert.match(quick, /has-countdown/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Year Review'], 'Retrospectiva do ano');
+  assert.equal(pt['New Year Countdown'], 'Contagem pra virada');
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.69.0'), /Novidades da V6\.9/);
+  assert.doesNotMatch(releaseNotes('2.69.0'), /Novidades da V69/);
+  assert.match(releaseNotes('2.69.0'), /Tema Ano Novo com fogos dourados/);
+  assert.match(releaseNotes('2.69.0'), /Retrospectiva do ano no Explorar/);
+  assert.doesNotMatch(releaseNotes('2.69.0'), /New Year Theme With|Year Review in Explore/);
+});
+
+test('V69: opening recreated from the reference video, own mark, PS only', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const boot = await read('../renderer/js/views/boot.js');
+  assert.match(boot, /cb-intro-warning/);
+  assert.match(boot, /cb-intro-mark/);
+  assert.match(boot, /bootLogoSvg\('cb-intro-logo', 'intro'\)/); // the mark it already had
+  assert.match(boot, /introCanvasFx/);
+  assert.match(boot, /pressAccepted\(action, info\)/); // only PS/Guide goes on
+  assert.doesNotMatch(boot, /cb-press-disc/); // the old white disc is gone
+  const css = await read('../renderer/css/boot.css');
+  assert.match(css, /\.cb-intro-mark \{[^}]*width: 21\.5rem/); // ring ~11% of 192rem width
+  assert.match(css, /\.cb-intro-prompt \{[^}]*top: 16\.5%/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /onOff\('startupScreen', 'Startup Screen', 'The opening every time/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.match(pt['Play with care: if you feel discomfort, stop and rest. Flashing lights can affect sensitive people.'], /Jogue com cuidado/);
+  const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
+  assert.match(releaseNotes('2.69.0'), /Abertura igual ao vídeo/);
 });

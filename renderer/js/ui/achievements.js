@@ -37,6 +37,23 @@ export function achievementsUnlockedTotal() {
     return 0;
   }
 }
+
+/**
+ * The known unlocked total for the year review (V69): null when no game's
+ * achievements were ever read on this PC, so the card can leave the row
+ * out instead of showing a made-up zero. Still only what was read here,
+ * never a scan.
+ */
+export function achievementsKnownTotal() {
+  try {
+    const all = JSON.parse(localStorage.getItem(SUMMARY_KEY) || '{}');
+    const values = Object.values(all);
+    if (!values.length) return null;
+    return values.reduce((n, v) => n + (Number(v) || 0), 0);
+  } catch {
+    return null;
+  }
+}
 const pending = new Map();
 let listening = false;
 

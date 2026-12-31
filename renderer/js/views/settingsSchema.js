@@ -1592,6 +1592,7 @@ export function buildSchema(router) {
             onOff('exploreNews', 'What’s New Card', 'The What’s New card in Explore, with a featured game from the launcher’s own Steam Store.'),
             onOff('exploreGameNews', 'Game News Card', 'The Game News card in Explore: real news about games in general, including ones you do not own. L1 / R1 walks through it.'),
             onOff('exploreMostPlayed', 'Most Played Card', 'The big Most Played card in Explore, with L1 / R1 to walk through your games by play time.'),
+            onOff('exploreYearReview', 'Year Review Card', 'The Year Review card in Explore: hours played, your most played game, achievements unlocked and how many games entered the library. It is worked out only when you open it; nothing runs in the background. Turn it off here after you have seen it.'),
             onOff('explorePc', 'This PC Card', 'The This PC card in Explore, with your processor, graphics card, memory and system.'),
             onOff('exploreAutoCards', 'Cards Pass by Themselves', 'What’s New, Game News and Most Played advance on their own in Explore. They only move while Explore is in front with no game running, and L1 / R1 holds a card still for a while.'),
           ],
@@ -1898,6 +1899,7 @@ export function buildSchema(router) {
                 { value: 'aurora', label: 'Aurora Waves' },
                 { value: 'vortex', label: 'Spiral Waves' },
                 { value: 'sonar', label: 'Sonar Waves' },
+                { value: 'fireworks', label: 'Golden Fireworks' },
                 { value: 'off', label: 'Off' },
               ],
               desc: 'A moving effect over the background, like the dynamic themes of the PS3, PS4 and PS5. Automatic follows the selected game: snow for God of War, rain for Breakpoint, petals for Forza, graphite waves for dark games like Limbo, and every other game gets an effect of its own. The console effects (waves, particles, light, grid, rings, beams, aurora, spiral, sonar) follow the game colours even picked by hand; the natural ones (leaves, snow, rain…) keep their own colours with any design. PS5 Effect is the console’s own background particles — golden and blue flakes rising out of focus — over any theme or background, in the selected game’s colours on Automatic, or the Effect Colour you pick. It pauses while a game is running.',
@@ -1926,6 +1928,7 @@ export function buildSchema(router) {
               ],
               desc: 'Tint the theme effect — particles, waves or light — in one colour, keeping its shape and motion. Automatic keeps each game’s natural colours.',
             },
+            onOff('newYearSalvo', 'New Year Fireworks Salvo', 'At midnight from December 31 to January 1, a bigger golden fireworks salvo and “Happy New Year” on Home, once per turn of the year. It only fires with the launcher open on Home at midnight; if you are playing, nothing interrupts the game and the message waits for your return to Home that day. The New Year theme stays in the theme list all year, and its everyday fireworks are the Theme Effect above — Off there turns them off.'),
             {
               type: 'choice',
               key: 'backgroundMotion',
@@ -2081,7 +2084,7 @@ export function buildSchema(router) {
         {
           label: 'Startup',
           items: () => [
-            onOff('startupScreen', 'Startup Screen', 'Start like a PS5 every time: the logo on black, golden particles, “Press the PS button on your controller.”, then the profile select. Pick your profile and Home builds in. Turn it off to open straight on Home. Reduce Motion skips the animation and goes straight to the profile.'),
+            onOff('startupScreen', 'Startup Screen', 'The opening every time: black, the small health notice, sparse golden dust, then the launcher’s mark in a luminous ring with “Press the PS button on your controller.” — only that button goes on — blue orbs into the profile select, and Home builds in. Turn it off to open straight on Home. Reduce Motion skips the animation and goes straight to the profile.'),
             onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
             onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
             onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),

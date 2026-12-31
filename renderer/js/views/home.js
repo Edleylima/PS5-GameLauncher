@@ -11,6 +11,7 @@ import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { heroBg } from '../ui/herobg.js';
 import { setThemeFxGame } from '../ui/themefx.js';
+import { checkNewYear } from '../ui/newyearfx.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads, progressOf } from '../ui/downloads.js';
@@ -1087,6 +1088,10 @@ export class HomeView {
       this.fromLibTimer = setTimeout(() => this.el.classList.remove('from-library', 'anim-back-in'), 500);
     }
     this.active = true;
+    // New Year salvo/baseline (V69): checked on Home visits only, so a
+    // midnight spent playing shows the greeting on the return, and
+    // nothing ever watches the clock behind a game.
+    checkNewYear();
     this.updateDownloadsBtn(); // gone again once the download has finished
     this.sona.sync();
     this.syncTop();

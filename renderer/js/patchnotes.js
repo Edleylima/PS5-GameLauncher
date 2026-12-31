@@ -4,6 +4,21 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.69.0': {
+    from: '2.68.0',
+    sections: [
+      {
+        id: 'newyear', icon: 'sparkle', title: 'New Year',
+        items: [
+          ["New Year Theme With Golden Fireworks", "Settings › Appearance gains the New Year theme: golden light and slow golden fireworks rising behind Home, drawn like the other theme effects and paused while you play. With the theme on and Theme Effect on Automatic, the fireworks stay instead of following the selected game; picking another effect by hand still wins, and Theme Effect Off turns the fireworks off. Golden Fireworks can also be picked by hand over any theme. The theme stays in the list all year."],
+          ["Fireworks Salvo at Midnight", "At midnight from December 31 to January 1, in the PC's own time, a bigger golden fireworks salvo and Happy New Year show over Home, once per turn of the year. It only fires with the launcher open on Home at midnight: if you are playing, nothing interrupts the game and the greeting waits for your return to Home that day, then never repeats that year. Turn it off in Settings › Appearance › New Year Fireworks Salvo. Nothing watches the clock while a game runs."],
+          ["Year Review in Explore", "Explore gains the Year Review card: hours played, your most played game, achievements unlocked and how many games entered the library, worked out only when you open the card, from data the launcher already keeps — nothing in the background. One honest limit: the launcher kept total hours, not hours per year, so this first review shows the recorded total and says so; from this turn of the year it keeps a mark, and next year's review shows that year's own hours and achievements. The achievements total counts what was read on this PC, and a game with no entry date is not counted as entering this year. Hide the card in Settings › Home › Explore Cards › Year Review Card."],
+          ["Opening Like the Video", "The start-up opening was redone to match the reference video: black fading in, the small health notice, sparse white and golden dust over a navy gradient with light from the top left, then the launcher’s own mark small and white inside a thin luminous ring at the centre, with “Press the PS button on your controller.” small at the top — only that button goes on, and it never opens the quick menu. Pressing it fades to near black and big royal-blue orbs drift toward the camera into the profile select. The start-up chime lands with the mark: the console’s own when this PC has it in ps5assets, otherwise a built-in synthesized reserve in the same spirit, never a downloaded sound; the onboarding music follows it. It is drawn from scratch in code, with the same mark as before; the notice is shortened and points to no settings page, because there is none to point to. Turn the opening off in Settings › System › Startup › Startup Screen. It runs only while it shows; afterwards nothing is left running."],
+          ["Countdown in the Quick Menu", "On December 31, the New Panel With Information quick menu shows how long is left to the turn of the year, worked out when the menu opens — no clock watcher behind a game — and the card is gone by itself after midnight. Confirming it opens Settings › Appearance, where the New Year theme lives."],
+        ],
+      },
+    ],
+  },
   '2.68.0': {
     from: '2.67.0',
     sections: [

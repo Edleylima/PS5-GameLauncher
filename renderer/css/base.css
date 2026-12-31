@@ -251,6 +251,9 @@ html[data-appearance="game-starfield"] { --accent: 160 200 255; --fill: 160 200 
 html[data-appearance="game-starfield"][data-design-ui] { --focus-theme: 160, 200, 255; --menu: #070d18; --menu-a: #16283d; --menu-b: #070d18; --menu-c: #070d18; }
 html[data-appearance="game-horizon"] { --accent: 45 220 205; --fill: 45 220 205; --mat: 10 26 28; --widget: #122222; }
 html[data-appearance="game-horizon"][data-design-ui] { --focus-theme: 45, 220, 205; --menu: #08181a; --menu-a: #3a2a18; --menu-b: #08181a; --menu-c: #08181a; }
+/* New Year (V69): gold over a deep night blue. */
+html[data-appearance="ano-novo"] { --accent: 255 199 71; --fill: 255 199 71; --mat: 10 12 28; --widget: #141830; }
+html[data-appearance="ano-novo"][data-design-ui] { --focus-theme: 255, 199, 71; --menu: #0a0d24; --menu-a: #3a2c10; --menu-b: #0a0d24; --menu-c: #0a0d24; }
 
 /* Game themes keep the clean PS5 tiles/buttons/cards: no texture over the
    artwork, only the theme's accent on the focus ring and borders. */

@@ -1,8 +1,8 @@
 {
   "name": "ps5-game-launcher",
   "productName": "PS5 Game Launcher",
-  "version": "2.68.0",
-  "description": "A controller-first game launcher for Windows with a PS5-style interface (custom V68 - voltar ao jogo, wifi procurar de novo, MSI no PUBG e tela de iniciando)",
+  "version": "2.69.0",
+  "description": "A controller-first game launcher for Windows with a PS5-style interface (custom V6.9 - tema Ano Novo, retrospectiva do ano e contagem pra virada)",
   "main": "main/main.js",
   "private": true,
   "license": "MIT",
