@@ -16,8 +16,14 @@ use std::{
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
-#[derive(Default)]
 pub struct ControllerState {
+    /// The boot screens (opening/profile) are up: a Guide tap belongs to
+    /// them alone and must never open the overlay quick menu over the
+    /// opening (V7.0; on restart the window may not read as "in front"
+    /// yet, which used to send the tap to the overlay). Starts true so
+    /// the first moments after a restart are covered before the page's
+    /// first boot:state call; the page clears it when boot finishes.
+    pub boot_active: AtomicBool,
     /// Games get a virtual DualSense the launcher feeds from the real one.
     pub enabled: AtomicBool,
     pub state: Mutex<Value>,
@@ -37,6 +43,33 @@ pub struct ControllerState {
     last_share: AtomicI64,
     last_mute_btn: AtomicI64,
     dualsense: Mutex<Value>,
+}
+
+impl Default for ControllerState {
+    fn default() -> Self {
+        Self {
+            boot_active: AtomicBool::new(true),
+            enabled: AtomicBool::default(),
+            state: Mutex::default(),
+            fallback: AtomicBool::default(),
+            starting: AtomicBool::default(),
+            want: Mutex::default(),
+            last_mute: Mutex::default(),
+            applied_emulation: Mutex::default(),
+            launching_pad: Mutex::default(),
+            last_guide: AtomicI64::default(),
+            last_emergency: AtomicI64::default(),
+            last_emergency_kill: AtomicI64::default(),
+            last_share: AtomicI64::default(),
+            last_mute_btn: AtomicI64::default(),
+            dualsense: Mutex::default(),
+        }
+    }
+}
+
+/// The page reports its boot screens up/down (boot:state).
+pub fn set_boot_active(app: &AppHandle, on: bool) {
+    launcher(app).controller.boot_active.store(on, Ordering::SeqCst);
 }
 
 fn reads_pad(app: &AppHandle) -> bool {
@@ -227,7 +260,7 @@ fn on_guide_fresh(app: &AppHandle) {
     if crate::debug::on() {
         crate::debug::note("guide", json!({ "fresh": true, "launcherInFront": games::launcher_in_front(app), "overlaySetting": setting(app, "overlay") }));
     }
-    if games::launcher_in_front(app) {
+    if launcher(app).controller.boot_active.load(Ordering::SeqCst) || games::launcher_in_front(app) {
         send_to(app, "main", "pad:action", "guide");
         return;
     }

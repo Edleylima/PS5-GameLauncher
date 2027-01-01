@@ -610,6 +610,7 @@ async function main() {
     if (!needSetup && !reopen) showPadStatus();
     releaseProgress();
   };
+  if (api.bootState) api.bootState(true).catch(() => {});
   await runBoot({
     welcome,
     coldBoot,
@@ -627,6 +628,7 @@ async function main() {
     intro: (stage) => home.playBootIntro(stage, { quiet: !!reopen, shown: homeMusic, settled: notifyHomeUp }),
   });
   booting = false;
+  if (api.bootState) api.bootState(false).catch(() => {});
   // Back from the PC's sleep: the PS5's sound for waking from rest mode.
   watchWake(() => !booting && sfx.warmBoot());
   bootHandler = null;
@@ -644,6 +646,7 @@ async function main() {
     for (let n = 0; o && n < 8; n++, o = topOverlay()) o.close();
     router.home();
     booting = true;
+    if (api.bootState) api.bootState(true).catch(() => {});
     holdProgress();
     // A game's theme music stops; the menu music carries on into the user
     // select, fades out as a user is picked and starts again with Home.
@@ -674,6 +677,7 @@ async function main() {
     } finally {
       document.body.classList.remove('booting');
       booting = false;
+      if (api.bootState) api.bootState(false).catch(() => {});
       bootHandler = null;
       homeMusic();
       setTimeout(notify, 1500);

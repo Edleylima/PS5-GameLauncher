@@ -1254,7 +1254,7 @@ export class QuickMenu {
         id: 'countdown', x: 0, y: 2, icon: 'sparkle', title: 'New Year Countdown',
         body: [
           h('span', { class: 'qi-countdown-big', text: left }),
-          line(t('Golden fireworks at midnight on Home. Playing? Nothing interrupts.')),
+          line(t('Colored fireworks at midnight on Home. Playing? Nothing interrupts.')),
         ],
         action: 'Open Appearance',
         run: () => {
@@ -3393,8 +3393,8 @@ export class QuickMenu {
 
   /**
    * Wi-Fi, in the Bluetooth panel's mould: the connected network first,
-   * then every network the search really found, with signal, security
-   * and saved state. The search runs in onOpen — entering the panel,
+   * then every network the search really found in range, with signal
+   * and security — never saved profiles that are off or out of reach. The search runs in onOpen — entering the panel,
    * never on menu open or preview — and again only when asked.
    * Network names are the user's own: the wifi| prefix keeps t() from
    * translating a network that happens to be called "Home".
@@ -3419,7 +3419,7 @@ export class QuickMenu {
                   signal: wifiSignalLabel(r.connected.signal, r.connected.signalBars),
                   security: wifiSecurityLabel(r.connected.security),
                 }),
-          desc: 'Select to disconnect. The network stays saved and Windows may reconnect to it by itself.',
+          desc: 'Select to disconnect. Windows may reconnect to it by itself.',
           disabled: busy || w.scanning,
           run: () => wifiAskDisconnect(),
         });
@@ -3436,7 +3436,7 @@ export class QuickMenu {
               (net.security === 'enterprise' || net.security === 'wep') && !net.saved
                 ? 'Needs a Windows profile already set up. Select to see how.'
                 : net.saved
-                  ? 'Saved by Windows. Select to connect.'
+                  ? 'Select to connect.'
                   : net.security === 'open'
                     ? 'Open network, no password. Select to connect.'
                     : 'Select to connect. You will type its password with the controller.',

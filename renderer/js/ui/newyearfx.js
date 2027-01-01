@@ -1,5 +1,5 @@
 // The New Year salvo (V69): at midnight from December 31 to January 1
-// (the PC's local time), a bigger golden fireworks salvo over Home and
+// (the PC's local time), a bigger colored fireworks salvo over Home and
 // "Happy New Year", once per turn of the year.
 //
 // Cost rules, same as everything else here: nothing watches the clock
@@ -23,7 +23,7 @@ import { t } from '../i18n.js';
 import { newYearSalvoDue, msToNewYearMidnight, yearBaselineDue, yearReview } from '../newyear.js';
 import { achievementsKnownTotal } from './achievements.js';
 
-const GOLD = ['255,214,110', '255,190,70', '255,236,180', '240,170,60', '255,200,90'];
+const COLORS = ['255,214,110', '244,92,84', '92,214,124', '72,200,240', '196,132,246', '248,150,196', '255,255,255'];
 let timer = 0;
 let showing = false;
 
@@ -138,7 +138,7 @@ function showSalvo(year) {
         y: hh + 6,
         vy: -(hh * (0.42 + Math.random() * 0.22)),
         burstY: hh * (0.12 + Math.random() * 0.38),
-        c: GOLD[Math.floor(Math.random() * GOLD.length)],
+        c: COLORS[Math.floor(Math.random() * COLORS.length)],
       });
       nextLaunch = elapsed + 90 + Math.random() * 200;
     }
@@ -164,7 +164,8 @@ function showSalvo(year) {
           vy: Math.sin(ang) * speed,
           life: 1.3 + Math.random() * 0.9,
           age: 0,
-          c: GOLD[Math.floor(Math.random() * GOLD.length)],
+          // One colour per burst (the rocket's), a few white accents.
+          c: Math.random() < 0.82 ? r.c : '255,255,255',
         });
       }
     }

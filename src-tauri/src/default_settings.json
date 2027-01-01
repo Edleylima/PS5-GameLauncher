@@ -144,6 +144,7 @@
   "avatarStockModelFor": null,
   "exploreMostPlayed": true,
   "exploreOrder": [],
+  "exploreDirection": "side",
   "themeEffectColor": "auto",
   "newYearSalvo": true,
   "newYearSeen": 0,

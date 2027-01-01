@@ -495,7 +495,7 @@ html.font-sst .lib-count {
   padding: 0;
   border-radius: 1.2rem;
   overflow: hidden;
-  background: #202024;
+  background: linear-gradient(100deg, #232830 0%, #2b3442 55%, #232830 100%);
   text-align: left;
   --fx-r: 1.2rem;
   --fx-gap: 0.3rem;
@@ -547,7 +547,9 @@ html.font-sst .lib-count {
   flex-direction: column;
   justify-content: center;
   gap: 1.6rem;
-  padding: 2.8rem 22rem 2.8rem 4rem;
+  /* Right room for the three 7.6rem buttons + gaps + their 3.4rem
+     offset, so the progress bar ends before them (V7.0 photo fix). */
+  padding: 2.8rem 31rem 2.8rem 4rem;
 }
 
 .dl-card-name {
@@ -571,7 +573,7 @@ html.font-sst .lib-count {
   align-items: center;
   flex-wrap: nowrap;
   gap: 1rem 3.4rem;
-  margin-right: -20rem;
+  margin-right: -28.6rem;
   padding-top: 1.8rem;
   border-top: 1px solid rgba(255, 255, 255, 0.28);
   font-size: 2.45rem;
@@ -631,7 +633,7 @@ html.font-sst .lib-count {
   height: 3rem;
 }
 
-/* Progress bars: Epic yellow on a pale track. */
+/* Progress bars: Epic blue on a pale track. */
 .dl-bar {
   height: 0.9rem;
   border-radius: 0.45rem;
@@ -644,7 +646,7 @@ html.font-sst .lib-count {
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: #f5e900;
+  background: #4da3ff;
   transition: width 0.9s linear;
 }
 
@@ -653,9 +655,9 @@ html.font-sst .lib-count {
   background: #8a8a94;
 }
 
-/* Keep Epic yellow under the PS5 glow pulse (base.css paints it grey). */
+/* Keep Epic blue under the PS5 glow pulse (base.css paints it grey). */
 .dl-bar.pulse > i {
-  background: #f5e900;
+  background: #4da3ff;
 }
 
 .dl-row.waiting .dl-bar.pulse > i,
@@ -668,7 +670,7 @@ html.font-sst .lib-count {
   margin-top: 2.4rem;
   padding: 2.4rem 3.4rem 2.6rem;
   border-radius: 1.2rem;
-  background: #26282e;
+  background: #1c1e24;
   animation: fadeUp 0.45s var(--ease-out) 0.05s backwards;
 }
 
@@ -727,7 +729,7 @@ html.font-sst .lib-count {
   margin-top: 2.4rem;
   padding: 2.4rem 3.4rem 2.8rem;
   border-radius: 1.2rem;
-  background: #26282e;
+  background: #1c1e24;
   animation: fadeUp 0.45s var(--ease-out) 0.1s backwards;
 }
 
@@ -771,7 +773,7 @@ html.font-sst .lib-count {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #9be815;
+  background: #7d8aa0;
 }
 
 .dl-drive-1 .dl-drive-bar i { background: #f5c400; }
@@ -1817,4 +1819,45 @@ body.ach-back #views {
   right: 12rem;
   font-size: 2.8rem;
   color: var(--text-3);
+}
+
+
+/* Queue rows with Epic's Baixe agora / X / … buttons (V7.0). */
+.dl-row-wrap { position: relative; }
+/* Reserve room for Baixe agora + X + … so the row's bar and right-hand
+   text end before the buttons instead of running under them. */
+.dl-row-wrap > .dl-row { padding-right: 44rem; }
+.dl-row-btns {
+  position: absolute;
+  right: 3rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+}
+.dl-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  height: 6rem;
+  padding: 0 2.6rem;
+  border-radius: 0.9rem;
+  background: #3a3f4a;
+  color: #fff;
+  font-size: 2.6rem;
+  font-weight: 600;
+  --fx-r: 0.9rem;
+  --fx-gap: 0.3rem;
+}
+.dl-now.focused { background: #4a5160; }
+.dl-round-sm { width: 6rem; height: 6rem; background: #3a3f4a; }
+.dl-round-dots { font-size: 3.4rem; line-height: 1; }
+.dl-lowspace {
+  margin-top: 2rem;
+  padding: 1.6rem 2rem;
+  border-radius: 0.9rem;
+  background: rgba(245, 180, 0, 0.14);
+  color: #ffd97a;
+  font-size: 2.6rem;
 }

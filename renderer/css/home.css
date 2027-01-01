@@ -1351,8 +1351,15 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   top: 0;
   display: grid;
   grid-template-columns: repeat(6, 50.4rem);
+  /* V7.0: columns past the sixth (the Year Review card pushed Captures
+     into a seventh) keep the same fixed width. Without this the extra
+     column was implicit and auto-sized, squeezing its card into a
+     narrow strip with the text wrapping word by word; now the row
+     simply scrolls/clips at the screen edge like a console. */
+  grid-auto-columns: 50.4rem;
   grid-template-rows: repeat(3, 15.2rem);
   gap: 2.4rem;
+  width: max-content;
   transition: transform calc(0.45s * var(--spd)) var(--ease-out);
 }
 
@@ -1387,6 +1394,17 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   text-align: left;
   --fx-r: 1.6rem;
   transition: transform 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+
+/* V7.0: Explore grid (his correction): the cards that hid off to
+   the side wrap down to the next row, side by side at the same
+   50.4rem width and row heights as sideways — three across is what
+   fits the TV at the grid inset, nothing shrunk for a fourth. The
+   bands below scroll up into view; no card hides sideways. */
+.explore.gridmode .ex-grid {
+  grid-template-columns: repeat(3, 50.4rem);
+  grid-template-rows: none;
+  grid-auto-rows: 15.2rem;
 }
 
 /* V24: the selection must read on every Explore card, including the ones
@@ -1547,6 +1565,48 @@ html.font-sst .gh-name {
 .home-view.explore-deep .explore-head {
   opacity: 1;
   transform: none;
+}
+
+/* Grid Explore: once the grid has scrolled, the fixed head would sit
+   over a card, so it fades out until the grid is back at the top.
+   Sideways never scrolls up under it and keeps the plain head. */
+.home-view.explore-deep:has(.explore.gridmode.scrolled) .explore-head {
+  opacity: 0;
+}
+
+/* Two-stage descent (his words): first press down shows the first
+   information with the tile row still on screen; the second press
+   goes deep and shows the rest of the grid. */
+.home-view.explore-deep .explore.gridmode.stage1 {
+  transform: translateY(13rem);
+}
+.home-view.explore-deep:has(.explore.gridmode.stage1) .topbar,
+.home-view.explore-deep:has(.explore.gridmode.stage1) .carousel,
+.home-view.explore-deep:has(.explore.gridmode.stage1) .tile-title {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.home-view.explore-deep:has(.explore.gridmode.stage1) .explore-head {
+  opacity: 0;
+}
+/* Scrolled grid: the welcome line would land between card rows. */
+.explore.gridmode.scrolled .ex-welcome {
+  opacity: 0;
+}
+.ex-welcome {
+  transition: opacity calc(0.35s * var(--spd)) var(--ease);
+}
+/* Customizing needs the whole grid and its bar on screen: go deep. */
+.home-view.explore-deep .explore.gridmode.stage1.customizing {
+  transform: translateY(-7rem);
+}
+.home-view.explore-deep:has(.explore.gridmode.stage1.customizing) .topbar,
+.home-view.explore-deep:has(.explore.gridmode.stage1.customizing) .carousel,
+.home-view.explore-deep:has(.explore.gridmode.stage1.customizing) .tile-title {
+  opacity: 0;
+  transform: translateY(-6rem);
+  pointer-events: none;
 }
 
 .home-view.explore-deep .topbar,

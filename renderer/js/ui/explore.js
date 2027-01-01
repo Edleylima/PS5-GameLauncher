@@ -176,6 +176,7 @@ export class ExploreHub {
     this.gameNewsFailed = false;
     this.wantRow = 0;
     this.customizing = false;
+    this.stage = 0; // grid descent: 1 = first information, 2 = the rest
     this.savingOrder = false;
     this.autoDue = { news: 0, gamenews: 0, activity: 0 };
     this.autoHold = { news: 0, gamenews: 0, activity: 0 };
@@ -188,8 +189,9 @@ export class ExploreHub {
     this.grid = h('div', { class: 'ex-grid' });
     this.customizeBar = h('div', { class: 'ex-customize-bar', hidden: true },
       h('strong', { text: t('Customize Explore') }),
-      h('span', { text: t('Use the arrows or L1 / R1 to move this card. Confirm or Back finishes.') }));
+      this.customizeHint = h('span', { text: t('Use the arrows or L1 / R1 to move this card. Confirm or Back finishes.') }));
     this.el = h('div', { class: 'explore' }, this.welcome, h('div', { class: 'ex-viewport' }, this.grid), this.customizeBar);
+    this.customizeBar.append(this.customizeHint);
     // Front to back, packed into columns by layout(): What's New first
     // (visible without scrolling, and the first widget Down lands on),
     // then the big Most Played carousel, This PC, friends, recent and
@@ -254,6 +256,11 @@ export class ExploreHub {
         this.refocus();
         this.scrollTo(this.current);
       }
+      if (k === 'exploreDirection') {
+        this.layout();
+        this.refocus();
+        this.scrollTo(this.current);
+      }
       if (k === null || k === 'profileName') this.paintWelcome();
       if (k === 'showControllerBattery') this.paint('pad');
       if (k === null || k === 'exploreAutoCards') this.autoDue = { news: 0, gamenews: 0, activity: 0 };
@@ -281,7 +288,20 @@ export class ExploreHub {
   /** Pack the visible widgets into 3-row columns, first fit: tall cards
    *  first in list order, small ones filling under them. Turning a card
    *  off in Settings leaves no hole and navigation follows the new grid. */
+  /** Grid mode (his correction, 2026-12-31): not one card under
+   *  another — the cards that used to hide off to the side wrap down
+   *  to the next row, side by side like a grid, so every card is
+   *  reachable by going down and none hides sideways. 'down' is the
+   *  value the first V7.0 build used; accept it too. */
+  get gridMode() {
+    return state.settings.exploreDirection === 'grid' || state.settings.exploreDirection === 'down';
+  }
+
   layout() {
+    this.el.classList.toggle('gridmode', this.gridMode);
+    if (this.customizeHint) {
+      this.customizeHint.textContent = t('Use the arrows or L1 / R1 to move this card. Confirm or Back finishes.');
+    }
     const cols = [];
     for (const w of this.widgets) {
       w.shown = !w.setting || state.settings[w.setting] !== false;
@@ -304,8 +324,17 @@ export class ExploreHub {
         }
       }
       w.el.style.display = '';
-      w.el.style.gridColumn = `${w.col + 1} / span ${w.cs}`;
-      w.el.style.gridRow = `${w.row + 1} / span ${w.rs}`;
+      w.el.dataset.rs = String(w.rs);
+      // Display place: sideways is the packed column itself; grid wraps
+      // the packed columns three to a band (three 50.4rem cards and
+      // their gaps are what fits the TV width at the grid's inset,
+      // nothing shrunk to fit a fourth), the next columns starting a
+      // fresh band of rows below. Same card sizes, same order.
+      const PER_BAND = 3;
+      w.dcol = this.gridMode ? w.col % PER_BAND : w.col;
+      w.drow = this.gridMode ? Math.floor(w.col / PER_BAND) * 3 + w.row : w.row;
+      w.el.style.gridColumn = `${w.dcol + 1} / span ${w.cs}`;
+      w.el.style.gridRow = `${w.drow + 1} / span ${w.rs}`;
     }
     if (!this.current || !this.current.shown) {
       const first = this.widgets.findIndex((w) => w.shown);
@@ -1284,9 +1313,26 @@ export class ExploreHub {
     if (!this.widgets[i].shown) i = this.widgets.findIndex((w) => w.shown);
     this.index = Math.max(0, i);
     const w = this.current;
-    if (how !== 'keep-row') this.wantRow = w.row;
+    if (how !== 'keep-row') this.wantRow = w.drow;
     this.refocus();
     this.scrollTo(w);
+  }
+
+  /** First press down from Home (grid): the first information shows,
+   *  focus on the first band, nothing scrolled yet. */
+  beginDescent() {
+    this.stage = 1;
+    this.el.classList.add('stage1');
+    if (!this.gridMode) return;
+    if (!this.current || !this.current.shown || this.current.drow >= 3) {
+      const first = this.widgets.findIndex((w) => w.shown);
+      if (first >= 0) this.index = first;
+    }
+    this.wantRow = this.current ? this.current.drow : 0;
+    this.scrollY = 0;
+    this.el.classList.remove('scrolled');
+    this.grid.style.transform = '';
+    this.refocus();
   }
 
   refocus() {
@@ -1302,25 +1348,48 @@ export class ExploreHub {
 
   /** Move: true when there was somewhere to go. */
   move(dir) {
+    // Display coordinates in both modes: sideways walks the packed
+    // columns, grid walks the wrapped bands — left/right along the
+    // row, up/down between rows keeping the column where it can.
     const cur = this.current;
-    const overlapRows = (w, row) => row >= w.row && row < w.row + w.rs;
-    const overlapCols = (a, b) => a.col < b.col + b.cs && b.col < a.col + a.cs;
+    if (this.gridMode && dir === 'down' && this.stage === 1 && cur.drow < 3) {
+      // Second press down: show the rest — focus jumps to the next
+      // band in the same column and the grid scrolls to it.
+      const rest = this.widgets.filter((w) => w.shown && w.drow >= 3);
+      if (rest.length) {
+        this.stage = 2;
+        this.el.classList.remove('stage1');
+        const best = rest.sort((a, b) => Math.abs(a.dcol - cur.dcol) - Math.abs(b.dcol - cur.dcol) || a.drow - b.drow)[0];
+        this.set(this.widgets.indexOf(best));
+        return true;
+      }
+    }
+    if (this.gridMode && dir === 'up' && this.stage === 2 && cur.drow >= 3 && cur.drow < 6) {
+      // Up undoes in stages too: back to the first information first.
+      this.stage = 1;
+      this.el.classList.add('stage1');
+      const first = this.widgets.filter((w) => w.shown && w.drow < 3)
+        .sort((a, b) => Math.abs(a.dcol - cur.dcol) - Math.abs(b.dcol - cur.dcol) || a.drow - b.drow)[0];
+      if (first) { this.set(this.widgets.indexOf(first)); return true; }
+    }
+    const overlapRows = (w, row) => row >= w.drow && row < w.drow + w.rs;
+    const overlapCols = (a, b) => a.dcol < b.dcol + b.cs && b.dcol < a.dcol + a.cs;
     let best = null;
     if (dir === 'left' || dir === 'right') {
-      const cols = this.widgets.filter((w) => w.shown && (dir === 'right' ? w.col >= cur.col + cur.cs : w.col + w.cs <= cur.col));
+      const cols = this.widgets.filter((w) => w.shown && overlapRows(w, cur.drow + Math.floor(cur.rs / 2)) && (dir === 'right' ? w.dcol >= cur.dcol + cur.cs : w.dcol + w.cs <= cur.dcol));
       if (!cols.length) return false;
-      const col = dir === 'right' ? Math.min(...cols.map((w) => w.col)) : Math.max(...cols.map((w) => w.col + w.cs - 1));
-      const inCol = cols.filter((w) => (dir === 'right' ? w.col === col : w.col + w.cs - 1 === col));
-      best = inCol.find((w) => overlapRows(w, this.wantRow)) || inCol.sort((a, b) => Math.abs(a.row - this.wantRow) - Math.abs(b.row - this.wantRow))[0];
+      const col = dir === 'right' ? Math.min(...cols.map((w) => w.dcol)) : Math.max(...cols.map((w) => w.dcol + w.cs - 1));
+      const inCol = cols.filter((w) => (dir === 'right' ? w.dcol === col : w.dcol + w.cs - 1 === col));
+      best = inCol.find((w) => overlapRows(w, this.wantRow)) || inCol.sort((a, b) => Math.abs(a.drow - this.wantRow) - Math.abs(b.drow - this.wantRow))[0];
       this.index = this.widgets.indexOf(best);
       this.refocus();
       this.scrollTo(best);
       this.loadPc(); // This PC may have scrolled back into view
       return true;
     }
-    const cands = this.widgets.filter((w) => w.shown && overlapCols(w, cur) && (dir === 'down' ? w.row >= cur.row + cur.rs : w.row + w.rs <= cur.row));
+    const cands = this.widgets.filter((w) => w.shown && overlapCols(w, cur) && (dir === 'down' ? w.drow >= cur.drow + cur.rs : w.drow + w.rs <= cur.drow));
     if (!cands.length) return false;
-    best = cands.sort((a, b) => (dir === 'down' ? a.row - b.row : b.row - a.row))[0];
+    best = cands.sort((a, b) => (dir === 'down' ? a.drow - b.drow : b.drow - a.drow))[0];
     this.set(this.widgets.indexOf(best));
     return true;
   }
@@ -1335,6 +1404,23 @@ export class ExploreHub {
   scrollTo(w) {
     const vp = this.grid.parentElement;
     if (!vp || !w) return;
+    if (this.gridMode) {
+      const y = scrollXToReveal({
+        viewportWidth: vp.clientHeight,
+        left: w.el.offsetTop,
+        width: w.el.offsetHeight,
+        current: this.scrollY || 0,
+        leftMargin: 0,
+        rightMargin: 24,
+      });
+      this.scrollY = y;
+      this.scrollX = 0;
+      this.el.classList.toggle('scrolled', y > 0);
+      this.grid.style.transform = y ? `translateY(${-y}px)` : '';
+      return;
+    }
+    this.scrollY = 0;
+    this.el.classList.remove('scrolled');
     const vw = vp.clientWidth;
     const x = scrollXToReveal({
       viewportWidth: vw,
@@ -1351,6 +1437,10 @@ export class ExploreHub {
   /** Back to the start: the first column in view, nothing focused. */
   reset() {
     this.scrollX = 0;
+    this.scrollY = 0;
+    this.el.classList.remove('scrolled');
+    this.stage = 0;
+    this.el.classList.remove('stage1');
     this.grid.style.transform = '';
   }
 
@@ -1364,6 +1454,11 @@ export class ExploreHub {
       anchor: this.current && this.current.el,
       items: [
         { label: 'Customize Explore', icon: 'sliders', run: () => this.enterCustomize() },
+        {
+          label: this.gridMode ? 'Card Direction: Grid' : 'Card Direction: Sideways',
+          icon: 'sliders',
+          run: () => setSetting('exploreDirection', this.gridMode ? 'side' : 'grid'),
+        },
         custom ? { label: 'Restore Explore Order', icon: 'restart', run: () => this.restoreOrder() } : null,
       ].filter(Boolean),
     });

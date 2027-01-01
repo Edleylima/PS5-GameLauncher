@@ -326,9 +326,93 @@ fn is_mystery_title(title: &str) -> bool {
 /// (the placeholder offer's description is exactly its title).
 fn clean_text(text: Option<&str>, title: &str) -> String {
     match text {
-        Some(t) if !t.trim().is_empty() && normalize(t) != normalize(title) => t.to_string(),
+        Some(t) => {
+            let cleaned = clean_markup(t);
+            if !cleaned.trim().is_empty() && normalize(&cleaned) != normalize(title) {
+                cleaned
+            } else {
+                String::new()
+            }
+        }
         _ => String::new(),
     }
+}
+
+/// Epic descriptions sometimes carry raw markup (seen on the TV:
+/// "<!-textBlock-->", "<!-title-->", "<!-text-->", HTML tags, markdown
+/// images/links). None of that belongs on screen: strip comments and
+/// tags, keep link text, drop images, decode the common entities and
+/// collapse the blank lines left behind.
+fn clean_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(stripped) = rest.strip_prefix("<!--").or_else(|| rest.strip_prefix("<!-")) {
+            // Comment / Epic marker: skip to its close (or the next '>').
+            let end = stripped.find("-->").map(|i| i + 3).or_else(|| stripped.find('>').map(|i| i + 1));
+            match end {
+                Some(i) => {
+                    rest = &stripped[i..];
+                    continue;
+                }
+                None => break,
+            }
+        }
+        if rest.starts_with('<') {
+            if let Some(i) = rest.find('>') {
+                let tag = rest[1..i].trim().trim_start_matches('/').to_lowercase();
+                if tag.starts_with("br") || tag == "p" || tag == "div" || tag == "li" {
+                    out.push('\n');
+                }
+                rest = &rest[i + 1..];
+                continue;
+            }
+        }
+        if rest.starts_with("![") {
+            // Markdown image: drop it whole.
+            if let Some(i) = rest.find("](") {
+                if let Some(j) = rest[i..].find(')') {
+                    rest = &rest[i + j + 1..];
+                    continue;
+                }
+            }
+        }
+        if rest.starts_with('[') {
+            // Markdown link: keep the label, drop the target.
+            if let Some(i) = rest.find("](") {
+                if let Some(j) = rest[i..].find(')') {
+                    out.push_str(&rest[1..i]);
+                    rest = &rest[i + j + 1..];
+                    continue;
+                }
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    let mut lines: Vec<String> = Vec::new();
+    for line in decoded.lines() {
+        let line = line.trim().trim_start_matches('#').trim();
+        if line.is_empty() {
+            if lines.last().is_some_and(|l: &String| !l.is_empty()) {
+                lines.push(String::new());
+            }
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
 }
 
 /// Placeholder offers carry a far-future effectiveDate (seen: 2060-12-08),
@@ -358,7 +442,7 @@ fn slim_at(item: &Value, now: i64) -> Option<Value> {
     let name = str_of(item, "title")?;
     let slug = slug_of(item)?;
     let tall = image_of(item, &["OfferImageTall", "DieselStoreFrontTall", "DieselGameBoxTall", "CodeRedemption_340x440", "Thumbnail"]);
-    let wide = image_of(item, &["OfferImageWide", "DieselStoreFrontWide", "DieselGameBox", "VaultClosed", "Thumbnail"]);
+    let wide = image_of(item, &["OfferImageWide", "DieselStoreFrontWide", "DieselGameBox", "Thumbnail"]);
     let logo = image_of(item, &["ProductLogo", "FranchiseLogo"]);
     let header = wide.as_deref().map(|u| resized(u, 616, 353));
     // Placeholder sanitizing: a mystery offer's date/seller/description are
@@ -426,8 +510,18 @@ fn screenshots_of(item: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for image in item["keyImages"].as_array().into_iter().flatten() {
         let kind = image["type"].as_str().unwrap_or("");
-        if ["ProductLogo", "FranchiseLogo", "OfferImageTall", "DieselStoreFrontTall", "DieselGameBoxTall", "Thumbnail"]
-            .contains(&kind)
+        // Real screenshots only (V7.0, his TV photos): the free game's
+        // gift-wrap art (VaultClosed) and the repeated key art
+        // (OfferImageWide / DieselStoreFrontWide / box art) are not
+        // screenshots and must not pose as them.
+        if [
+            "ProductLogo", "FranchiseLogo", "OfferImageTall", "DieselStoreFrontTall",
+            "DieselGameBoxTall", "Thumbnail", "VaultClosed", "VaultOpen",
+            "OfferImageWide", "DieselStoreFrontWide", "DieselGameBox",
+            "CodeRedemption_340x440",
+        ]
+        .contains(&kind)
+            || kind.starts_with("CodeRedemption")
         {
             continue;
         }
@@ -750,12 +844,51 @@ pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
             obj.insert("comingSoon".into(), json!(false));
         }
     }
+    // The product's own page content (pt-BR): the free game's placeholder
+    // offer carries no description/seller/screenshots, but the product
+    // page does — developer, publisher, about text and real carousel
+    // screenshots. One request, only when the page opens; any failure
+    // keeps the offer data. Claiming still happens in Epic's launcher.
+    let content = if mystery {
+        None
+    } else {
+        match slug_of(&offer).or_else(|| slug_of(&original)) {
+            Some(slug) => product_content(&slug).await,
+            None => None,
+        }
+    };
+    let content_about = content.as_ref().and_then(|c| {
+        let t = clean_markup(c["about"]["description"].as_str().unwrap_or(""));
+        (!t.is_empty() && normalize(&t) != normalize(title)).then_some(t)
+    });
+    let content_short = content.as_ref().map(|c| clean_text(c["about"]["shortDescription"].as_str(), title)).unwrap_or_default();
+    let content_dev = content.as_ref().and_then(|c| str_of(&c["about"], "developerAttribution")).unwrap_or("");
+    let content_pub = content.as_ref().and_then(|c| str_of(&c["about"], "publisherAttribution")).unwrap_or("");
+    let content_shots = content.as_ref().map(|c| carousel_screenshots(c)).unwrap_or_default();
+    if let (Some(obj), Some(c)) = (item.as_mut().and_then(|i| i.as_object_mut()), content.as_ref()) {
+        let shots = carousel_screenshots(c);
+        if !shots.is_empty() {
+            obj.insert("screenshots".into(), json!(shots));
+        }
+        if obj.get("developer").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            if let Some(dev) = str_of(&c["about"], "developerAttribution") {
+                obj.insert("developer".into(), json!(dev));
+            }
+        }
+        if let Some(pub_name) = str_of(&c["about"], "publisherAttribution") {
+            obj.insert("publisher".into(), json!(pub_name));
+        }
+    }
     let field = |k: &str| item.as_ref().map(|i| i[k].clone()).unwrap_or(Value::Null);
     let free_now_flag = field("freeNow") == true || orig_promo.free_now;
     let about = if mystery {
         Value::Null
     } else {
-        match real_text(&offer, "longDescription", title).or_else(|| real_text(&offer, "description", title)) {
+        match content_about
+            .clone()
+            .or_else(|| real_text(&offer, "longDescription", title))
+            .or_else(|| real_text(&offer, "description", title))
+        {
             Some(text) => json!(text),
             None => Value::Null,
         }
@@ -779,9 +912,25 @@ pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
         "freeUntil": if field("freeUntil").is_null() { json!(orig_promo.free_until) } else { field("freeUntil") },
         "mystery": mystery,
         "about": about,
-        "short": if mystery { String::new() } else { clean_text(offer["description"].as_str(), title) },
-        "developers": if seller.is_empty() { Vec::<&str>::new() } else { vec![seller] },
-        "publishers": [],
+        "short": if mystery {
+            String::new()
+        } else if !content_short.is_empty() {
+            content_short.clone()
+        } else {
+            clean_text(offer["description"].as_str(), title)
+        },
+        "developers": if !content_dev.is_empty() {
+            vec![content_dev]
+        } else if seller.is_empty() {
+            Vec::<&str>::new()
+        } else {
+            vec![seller]
+        },
+        "publishers": if content_pub.is_empty() || content_pub == content_dev {
+            Vec::<&str>::new()
+        } else {
+            vec![content_pub]
+        },
         "genres": offer["tags"].as_array().map(|tags| {
             tags.iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>().join(", ")
         }).unwrap_or_default(),
@@ -790,13 +939,63 @@ pub async fn app(namespace: &str, id: &str) -> Result<Value, String> {
         "features": offer["categories"].as_array().map(|cats| {
             cats.iter().filter_map(|c| c["path"].as_str()).filter(|p| !p.starts_with("games")).collect::<Vec<_>>().join(", ")
         }).unwrap_or_default(),
-        "screenshots": screenshots_of(&offer),
+        "screenshots": if content_shots.is_empty() {
+            screenshots_of(&offer)
+        } else {
+            content_shots.clone()
+        },
         "movies": [],
         "dlc": [],
         "editions": [],
     });
     store_cache(key, result.clone());
     Ok(result)
+}
+
+/// The product page content Epic itself shows (about text, developer /
+/// publisher attribution, carousel screenshots, requirements), in pt-BR;
+/// en-US only when pt-BR carries no about text. Returns the home page's
+/// `data` object. Best-effort: None on any failure.
+async fn product_content(slug: &str) -> Option<Value> {
+    let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    if slug.is_empty() {
+        return None;
+    }
+    for locale in ["pt-BR", "en-US"] {
+        let url = format!("https://store-content-ipv4.ak.epicgames.com/api/{locale}/content/products/{slug}");
+        let Ok(j) = get_json(&url).await else { continue };
+        let pages = j["pages"].as_array().cloned().unwrap_or_default();
+        let page = pages
+            .iter()
+            .find(|p| p["_slug"] == "home")
+            .or_else(|| pages.first());
+        let Some(data) = page.map(|p| p["data"].clone()).filter(|d| d.is_object()) else { continue };
+        let has_about = !clean_markup(data["about"]["description"].as_str().unwrap_or("")).is_empty()
+            || !clean_markup(data["about"]["shortDescription"].as_str().unwrap_or("")).is_empty();
+        if has_about || locale == "en-US" {
+            return Some(data);
+        }
+    }
+    None
+}
+
+/// Real screenshots from the product page carousel: image items only
+/// (video items carry no image src), duplicates dropped.
+fn carousel_screenshots(content: &Value) -> Vec<Value> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for item in content["carousel"]["items"].as_array().into_iter().flatten() {
+        let Some(url) = str_of(&item["image"], "src") else { continue };
+        if seen.iter().any(|u| u == url) {
+            continue;
+        }
+        seen.push(url.to_string());
+        out.push(json!({ "full": resized(url, 1280, 720), "thumb": resized(url, 640, 360) }));
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
 }
 
 async fn catalog_offer(namespace: &str, id: &str) -> Result<Value, String> {
@@ -808,8 +1007,9 @@ async fn catalog_offer(namespace: &str, id: &str) -> Result<Value, String> {
 }
 
 /// A description field that says something beyond repeating the title.
-fn real_text<'a>(offer: &'a Value, key: &str, title: &str) -> Option<&'a str> {
-    str_of(offer, key).filter(|t| !t.trim().is_empty() && normalize(t) != normalize(title))
+fn real_text(offer: &Value, key: &str, title: &str) -> Option<String> {
+    let cleaned = clean_markup(str_of(offer, key)?);
+    (!cleaned.trim().is_empty() && normalize(&cleaned) != normalize(title)).then_some(cleaned)
 }
 
 /// Whether the fetched offer looks like Epic's free-game placeholder (or is
@@ -1112,5 +1312,28 @@ mod tests {
         assert_eq!(items[1]["name"], "Mystery Game");
         assert_eq!(items[1]["upcomingFree"], true);
         assert_eq!(items[1]["mystery"], true);
+    }
+
+    #[test]
+    fn descriptions_are_cleaned_of_raw_markup() {
+        let raw = "<!-textBlock--> <!-title--> Monster Truck Online <!-text--> Bring the noise.<br>Second line &amp; more. ![img](https://x/y.jpg) [Site](https://x)";
+        let cleaned = clean_markup(raw);
+        assert!(!cleaned.contains("<!-"), "{cleaned}");
+        assert!(!cleaned.contains("]("), "{cleaned}");
+        assert!(cleaned.contains("Monster Truck Online"), "{cleaned}");
+        assert!(cleaned.contains("Second line & more."), "{cleaned}");
+    }
+
+    #[test]
+    fn screenshots_exclude_gift_wrap_and_key_art() {
+        let item = json!({ "keyImages": [
+            { "type": "OfferImageWide", "url": "https://cdn/wide.jpg" },
+            { "type": "DieselStoreFrontWide", "url": "https://cdn/wide.jpg" },
+            { "type": "VaultClosed", "url": "https://cdn/gift.jpg" },
+            { "type": "Screenshot", "url": "https://cdn/shot1.jpg" }
+        ] });
+        let shots = screenshots_of(&item);
+        assert_eq!(shots.len(), 1);
+        assert!(shots[0]["full"].as_str().unwrap().contains("shot1"));
     }
 }

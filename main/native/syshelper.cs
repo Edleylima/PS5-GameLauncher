@@ -1950,7 +1950,6 @@ namespace PS5GameLauncher
         [DllImport("wlanapi.dll")] static extern uint WlanGetNetworkBssList(IntPtr clientHandle, ref Guid interfaceGuid, IntPtr dot11Ssid, int dot11BssType, bool securityEnabled, IntPtr reserved, out IntPtr wlanBssList);
         [DllImport("wlanapi.dll")] static extern uint WlanQueryInterface(IntPtr clientHandle, ref Guid interfaceGuid, int opCode, IntPtr reserved, out uint dataSize, out IntPtr data, IntPtr opcodeValueType);
         [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern uint WlanGetProfile(IntPtr clientHandle, ref Guid interfaceGuid, string profileName, IntPtr reserved, out IntPtr profileXml, out uint flags, out uint grantedAccess);
-        [DllImport("wlanapi.dll")] static extern uint WlanGetProfileList(IntPtr clientHandle, ref Guid interfaceGuid, IntPtr reserved, out IntPtr profileList);
         [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern uint WlanSetProfile(IntPtr clientHandle, ref Guid interfaceGuid, uint flags, string profileXml, string allUserProfileSecurity, bool overwrite, IntPtr reserved, out uint reasonCode);
         [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern uint WlanDeleteProfile(IntPtr clientHandle, ref Guid interfaceGuid, string profileName, IntPtr reserved);
         [DllImport("wlanapi.dll")] static extern uint WlanConnect(IntPtr clientHandle, ref Guid interfaceGuid, ref WLAN_CONNECTION_PARAMETERS connectionParameters, IntPtr reserved);
@@ -2049,14 +2048,6 @@ namespace PS5GameLauncher
             public uint dwFlags;
         }
 
-        // One entry of WLAN_PROFILE_INFO_LIST (dwNumberOfItems, dwIndex,
-        // then these back to back): a profile Windows has saved.
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct WLAN_PROFILE_INFO
-        {
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strProfileName;
-            public uint dwFlags;
-        }
 
         class Iface
         {
@@ -2553,7 +2544,6 @@ namespace PS5GameLauncher
                 { "adapter", null },
                 { "connected", null },
                 { "networks", new List<object>() },
-                { "savedOnly", false },
                 { "hiddenCount", 0 },
                 { "rawCount", 0 },
                 { "scanCompleted", false },
@@ -2628,7 +2618,6 @@ namespace PS5GameLauncher
                 {
                     res["connected"] = ConnectedViaWinRt();
                     res["reason"] = "radio-off";
-                    ApplySavedFallback(res, handle, guid, null);
                     return res;
                 }
 
@@ -2683,8 +2672,7 @@ namespace PS5GameLauncher
                     if (attempt > 0)
                     {
                         // Retry only when the ~1.5 s gap plus a real wait
-                        // still fit the budget; otherwise the saved-network
-                        // fallback below answers sooner.
+                        // still fit the budget.
                         if ((deadline - DateTime.UtcNow).TotalMilliseconds < 3500) break;
                         Thread.Sleep(1500);
                     }
@@ -2750,19 +2738,26 @@ namespace PS5GameLauncher
                                     Auth = entry.dot11DefaultAuthAlgorithm,
                                     Cipher = entry.dot11DefaultCipherAlgorithm,
                                 };
-                                // No signal/band/security filtering; the
-                                // same SSID seen through several APs
-                                // collapses only when auth and cipher
-                                // match exactly, keeping the strongest
-                                // signal and any saved/connected mark.
-                                var key = net.SsidHex + "|" + net.Auth + "|" + net.Cipher;
+                                // Like a phone or a normal PC (V7.0):
+                                // the same network seen through several
+                                // APs/bands shows once, keeping the
+                                // strongest reading's real signal and
+                                // security, and any connected mark. The
+                                // saved flag stays internal (connecting
+                                // needs no password); it is never shown,
+                                // and a saved profile that was not
+                                // detected never enters this list.
+                                var key = net.SsidHex;
                                 Net existing;
                                 if (byKey.TryGetValue(key, out existing))
                                 {
-                                    if ((net.Signal ?? -1) > (existing.Signal ?? -1)) existing.Signal = net.Signal;
-                                    existing.Saved = existing.Saved || net.Saved;
-                                    if (existing.ProfileName == null) existing.ProfileName = net.ProfileName;
-                                    existing.Connected = existing.Connected || net.Connected;
+                                    bool saved = existing.Saved || net.Saved;
+                                    bool connectedMark = existing.Connected || net.Connected;
+                                    string profile = existing.ProfileName ?? net.ProfileName;
+                                    if ((net.Signal ?? -1) > (existing.Signal ?? -1)) byKey[key] = net;
+                                    byKey[key].Saved = saved;
+                                    byKey[key].Connected = connectedMark;
+                                    if (byKey[key].ProfileName == null) byKey[key].ProfileName = profile;
                                 }
                                 else byKey[key] = net;
                             }
@@ -2807,8 +2802,6 @@ namespace PS5GameLauncher
                 {
                     int c = b.Connected.CompareTo(a.Connected);
                     if (c != 0) return c;
-                    c = b.Saved.CompareTo(a.Saved);
-                    if (c != 0) return c;
                     c = (b.Signal ?? -1).CompareTo(a.Signal ?? -1);
                     if (c != 0) return c;
                     return string.Compare(a.Ssid, b.Ssid, StringComparison.OrdinalIgnoreCase);
@@ -2834,21 +2827,16 @@ namespace PS5GameLauncher
                 res["reason"] = reason;
                 res["ok"] = reason == "ok";
 
-                // V68: still nothing nearby to show — list the profiles
-                // Windows has saved instead, so a saved network can be
-                // reconnected with the controller alone (no Xbox mode)
-                // even while the nearby list is hidden or settling. The
-                // reason above keeps naming the cause; savedOnly says the
-                // list itself is the saved profiles, with no signal.
-                if (nets.Count == 0) ApplySavedFallback(res, handle, guid, connectedHex);
+                // V7.0: nothing detected means an empty list naming
+                // its cause above — never the saved Windows profiles.
+                // A network that is off or out of reach does not
+                // appear just because Windows has it saved; connecting
+                // and disconnecting a detected network are unchanged.
                 return res;
             }
             finally { WlanCloseHandle(handle, IntPtr.Zero); }
         }
 
-        /* -------------------------------------------------------------- */
-        /* Saved profiles as the empty-list fallback                       */
-        /* -------------------------------------------------------------- */
 
         static List<object> NetworksToObjects(List<Net> nets)
         {
@@ -2868,184 +2856,6 @@ namespace PS5GameLauncher
                 });
             }
             return networks;
-        }
-
-        /// <summary>
-        /// When the nearby list came back empty for any reason (Location
-        /// denial included), fill it with the Wi-Fi profiles Windows has
-        /// saved and mark the result savedOnly, so a saved network stays
-        /// reconnectable with the controller alone. The result's reason
-        /// is left untouched: it still names why the nearby list is
-        /// empty. Saved profiles are never mixed into a list the search
-        /// actually found, and they carry no signal — no scan saw them.
-        /// Best effort: any failure leaves the empty list and its reason.
-        /// </summary>
-        static void ApplySavedFallback(Dictionary<string, object> res, IntPtr handle, Guid guid, string connectedHex)
-        {
-            try
-            {
-                var existing = res["networks"] as List<object>;
-                if (existing != null && existing.Count > 0) return;
-                string connectedSsid = null;
-                var connected = res["connected"] as Dictionary<string, object>;
-                if (connected != null)
-                {
-                    object ssidValue;
-                    if (connected.TryGetValue("ssid", out ssidValue)) connectedSsid = ssidValue as string;
-                }
-                var saved = SavedNetworks(handle, guid, connectedHex, connectedSsid);
-                if (saved.Count == 0) return;
-                res["networks"] = NetworksToObjects(saved);
-                res["savedOnly"] = true;
-            }
-            catch { }
-        }
-
-        static List<Net> SavedNetworks(IntPtr handle, Guid guid, string connectedHex, string connectedSsid)
-        {
-            var nets = new List<Net>();
-            IntPtr listPtr;
-            uint err = WlanGetProfileList(handle, ref guid, IntPtr.Zero, out listPtr);
-            if (err != 0 || listPtr == IntPtr.Zero) return nets;
-            try
-            {
-                uint count = (uint)Marshal.ReadInt32(listPtr, 0);
-                if (count > 128) count = 128; // bound the per-profile reads
-                int size = Marshal.SizeOf(typeof(WLAN_PROFILE_INFO));
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (uint i = 0; i < count; i++)
-                {
-                    var info = (WLAN_PROFILE_INFO)Marshal.PtrToStructure(listPtr + 8 + (int)i * size, typeof(WLAN_PROFILE_INFO));
-                    if (string.IsNullOrEmpty(info.strProfileName)) continue;
-                    try
-                    {
-                        var net = SavedNetwork(handle, guid, info.strProfileName, connectedHex, connectedSsid);
-                        if (net == null) continue;
-                        // The same SSID saved under several profile names
-                        // shows once (the first, in Windows' preference
-                        // order); a different security keeps its own row.
-                        var key = (net.SsidHex ?? net.ProfileName) + "|" + net.Security;
-                        if (seen.Add(key)) nets.Add(net);
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-            finally { WlanFreeMemory(listPtr); }
-            // Connected first, then Windows' own preference order.
-            return nets.OrderByDescending(n => n.Connected).ToList();
-        }
-
-        static Net SavedNetwork(IntPtr handle, Guid guid, string profileName, string connectedHex, string connectedSsid)
-        {
-            string ssid = null;
-            string ssidHex = null;
-            string security = "unknown";
-            IntPtr xmlPtr;
-            uint flags, access;
-            uint err = WlanGetProfile(handle, ref guid, profileName, IntPtr.Zero, out xmlPtr, out flags, out access);
-            if (err == 0 && xmlPtr != IntPtr.Zero)
-            {
-                try
-                {
-                    string xml = Marshal.PtrToStringUni(xmlPtr);
-                    if (!string.IsNullOrEmpty(xml))
-                    {
-                        // Only the SSID and the auth/encryption names are
-                        // read out of the profile. The XML can carry key
-                        // material; it is never copied into a result, a
-                        // log, or an exception.
-                        string ssidSection = XmlSection(xml, "SSID");
-                        string hex = ssidSection == null ? null : XmlTagText(ssidSection, "hex");
-                        string name = ssidSection == null ? null : XmlTagText(ssidSection, "name");
-                        var bytes = ParseHex(hex == null ? null : hex.Trim());
-                        if (bytes != null && bytes.Length > 0 && bytes.Length <= 32 && !IsHidden(bytes))
-                        {
-                            ssidHex = Hex(bytes);
-                            ssid = DecodeSsid(bytes);
-                        }
-                        if (string.IsNullOrEmpty(ssid)) ssid = name;
-                        security = ProfileSecurity(XmlTagText(xml, "authentication"), XmlTagText(xml, "encryption"));
-                    }
-                }
-                finally { WlanFreeMemory(xmlPtr); }
-            }
-            if (string.IsNullOrEmpty(ssid)) ssid = profileName;
-            if (ssidHex == null && ssid != profileName)
-            {
-                // The SSID name came from the profile itself, so its
-                // UTF-8 bytes are the SSID; a bare profile name proves
-                // no SSID bytes and gets no invented hex (connecting
-                // still works through profileName alone).
-                var bytes = Encoding.UTF8.GetBytes(ssid);
-                if (bytes.Length > 0 && bytes.Length <= 32) ssidHex = Hex(bytes);
-            }
-            bool connected = (connectedHex != null && ssidHex != null && connectedHex == ssidHex)
-                || (!string.IsNullOrEmpty(connectedSsid)
-                    && string.Equals(connectedSsid, ssid, StringComparison.OrdinalIgnoreCase));
-            return new Net
-            {
-                Ssid = ssid,
-                SsidHex = ssidHex,
-                Signal = null,
-                Security = security,
-                Saved = true,
-                ProfileName = profileName,
-                Connected = connected,
-            };
-        }
-
-        /// <summary>Profile auth/encryption names to the contract's security names.</summary>
-        static string ProfileSecurity(string authentication, string encryption)
-        {
-            string auth = (authentication ?? "").Trim().ToLowerInvariant();
-            string enc = (encryption ?? "").Trim().ToLowerInvariant();
-            switch (auth)
-            {
-                case "open": return enc == "wep" ? "wep" : "open";
-                case "shared": return "wep";
-                case "wpapsk": return "wpa";
-                case "wpa2psk": return "wpa2";
-                case "wpa3sae": return "wpa3";
-                case "owe": return "open";
-                case "wpa":
-                case "wpa2":
-                case "wpa3":
-                case "wpa3ent192":
-                    return "enterprise";
-                default: return "unknown";
-            }
-        }
-
-        // Best-effort profile-XML reading: WLAN profile elements carry no
-        // attributes, so a plain tag search is enough for the SSID and
-        // auth/encryption names. Anything unexpected just leaves the
-        // field unknown instead of failing the fallback.
-        static string XmlSection(string xml, string tag)
-        {
-            string open = "<" + tag + ">";
-            string close = "</" + tag + ">";
-            int start = xml.IndexOf(open, StringComparison.Ordinal);
-            if (start < 0) return null;
-            start += open.Length;
-            int end = xml.IndexOf(close, start, StringComparison.Ordinal);
-            if (end < 0) return null;
-            return xml.Substring(start, end - start);
-        }
-
-        static string XmlTagText(string xml, string tag)
-        {
-            string text = XmlSection(xml, tag);
-            return text == null ? null : XmlUnescape(text);
-        }
-
-        static string XmlUnescape(string s)
-        {
-            return s.Replace("&lt;", "<")
-                .Replace("&gt;", ">")
-                .Replace("&quot;", "\"")
-                .Replace("&apos;", "'")
-                .Replace("&amp;", "&");
         }
 
         /* -------------------------------------------------------------- */

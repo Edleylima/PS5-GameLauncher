@@ -2609,10 +2609,10 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
   // The speed graph is Epic's wave: smooth filled curves following
   // Baixar/Escrever, sampled even while the screen is closed so the
   // wave is already there when it opens (Edley, 2026-12-20).
-  for (const needle of ['sampleHistory', 'bezierCurveTo', 'dl-card-bg', 'dl-card-cover']) {
+  for (const needle of ['sampleHistory', 'bezierCurveTo', 'dl-card-cover']) {
     assert.ok(view.includes(needle), needle);
   }
-  for (const needle of ['dl-card', 'dl-round', 'dl-graph', 'dl-queue-title', 'paintStorage', "t('Downloaded')", "t('Written')", "t('Write')", 'Up Next']) {
+  for (const needle of ['dl-card', 'dl-round', 'dl-graph', 'dl-queue-title', 'paintStorage', "t('Download complete')", "t('Written to disk')", "t('Write')", 'In Queue']) {
     assert.ok(view.includes(needle), needle);
   }
   // Top-bar button: only while downloading, gone when it finishes,
@@ -3581,14 +3581,12 @@ test('V68: back to game, wifi search again, MSI off, starting screen', async () 
   const actions = await read('../renderer/js/ui/gameactions.js');
   assert.match(actions, /Hold PS and switch through Xbox/);
   // Wi-Fi: disconnect worked, Search Again found nothing, reconnect
-  // meant Xbox mode. The search retries, and saved Windows networks
-  // are listed as a fallback so his saved network reconnects here.
+  // meant Xbox mode. The search retries. (V7.0 removed the saved-
+  // profile fallback this version added — see the V70 test.)
   const helper = await readFile(new URL('../main/native/syshelper.cs', import.meta.url), 'utf8');
-  assert.match(helper, /WlanGetProfileList/);
-  assert.match(helper, /savedOnly/);
+  assert.doesNotMatch(helper, /WlanGetProfileList|savedOnly|ApplySavedFallback/);
   const sysJs = await read('../renderer/js/system.js');
-  assert.match(sysJs, /savedOnly/);
-  assert.match(sysJs, /Saved networks from Windows/);
+  assert.match(sysJs, /wifiDetectedNetworks/);
   // MSI off in PUBG: off in the option, still drawn, panel saying not
   // hooked. The RTSS entry reading rejected current entry sizes and
   // the choice saved to the followed launcher's profile, not the
@@ -3692,14 +3690,14 @@ test('V69: New Year theme, golden fireworks and the salvo wiring', async () => {
   const fx = await read('../renderer/js/ui/themefx.js');
   assert.match(fx, /drawFireworks/);
   assert.match(fx, /t\.value === 'ano-novo'/); // Automatic keeps the fireworks
-  assert.match(fx, /fireworks: \['255,214,110'/); // hand-pickable too
+  assert.match(fx, /fireworks: \['255,214,110', '244,92,84'/); // hand-pickable, colored since V7.0
   const salvo = await read('../renderer/js/ui/newyearfx.js');
   assert.match(salvo, /newYearSalvoDue/);
   assert.match(salvo, /home-view\.active/); // only over Home
   assert.match(salvo, /on\('sleep'/); // disarmed behind a game
   assert.doesNotMatch(salvo, /setInterval/); // no clock watcher
   const schema = await read('../renderer/js/views/settingsSchema.js');
-  assert.match(schema, /value: 'fireworks', label: 'Golden Fireworks'/);
+  assert.match(schema, /value: 'fireworks', label: 'Colored Fireworks'/);
   assert.match(schema, /onOff\('newYearSalvo'/);
   assert.match(schema, /onOff\('exploreYearReview'/);
   const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
@@ -3709,7 +3707,7 @@ test('V69: New Year theme, golden fireworks and the salvo wiring', async () => {
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.equal(pt['New Year'], 'Ano Novo');
   assert.equal(pt['Happy New Year'], 'Feliz Ano Novo');
-  assert.equal(pt['Golden Fireworks'], 'Fogos dourados');
+  assert.equal(pt['Colored Fireworks'], 'Fogos coloridos');
   assert.equal(pt['New Year Fireworks Salvo'], 'Salva de fogos da virada');
 });
 
@@ -3752,12 +3750,135 @@ test('V69: opening recreated from the reference video, own mark, PS only', async
   assert.match(boot, /pressAccepted\(action, info\)/); // only PS/Guide goes on
   assert.doesNotMatch(boot, /cb-press-disc/); // the old white disc is gone
   const css = await read('../renderer/css/boot.css');
-  assert.match(css, /\.cb-intro-mark \{[^}]*width: 21\.5rem/); // ring ~11% of 192rem width
-  assert.match(css, /\.cb-intro-prompt \{[^}]*top: 16\.5%/);
+  assert.match(css, /\.cb-intro-mark \{[^}]*width: 13rem/); // ring ~7% of 192rem width, second reference video
+  assert.match(css, /\.cb-intro-prompt \{[^}]*top: 39%/); // line just above centre, mark below it
   const schema = await read('../renderer/js/views/settingsSchema.js');
   assert.match(schema, /onOff\('startupScreen', 'Startup Screen', 'The opening every time/);
   const pt = (await import('../renderer/js/locales/pt.js')).default;
   assert.match(pt['Play with care: if you feel discomfort, stop and rest. Flashing lights can affect sensitive people.'], /Jogue com cuidado/);
   const { releaseNotes } = (await import('../scripts/release-notes.js')).default;
   assert.match(releaseNotes('2.69.0'), /Abertura igual ao vídeo/);
+});
+
+test('V70: dark matching opening, no spheres, colored fireworks, wifi in range only', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  // Opening: no orbs anywhere in the direct sequence, dark stage,
+  // matching backdrop, black first frame from the page itself.
+  const boot = await read('../renderer/js/views/boot.js');
+  assert.doesNotMatch(boot, /intro\.orbs|classList\.add\('orbs'\)|cb-beams|cb-flare|cb-float/);
+  assert.match(boot, /direct-dark/);
+  const css = await read('../renderer/css/boot.css');
+  assert.match(css, /\.boot-stage\.direct-dark \.bs-particles/);
+  assert.doesNotMatch(css, /#03060c|#0a1a2e/); // no blue wash: the ground is the PS5 theme light
+  assert.match(boot, /ps5LightBackground\(\{ className: 'cb-theme-light', entry: 0 \}\)/);
+  // Button line in, pair unmoved: same settled size, centre, no drop.
+  assert.match(css, /\.cold-boot\.direct\.intro\.press \.cb-intro-mark \{[^}]*transform: scale\(0\.92\)/);
+  assert.doesNotMatch(css, /\.cold-boot\.direct\.intro\.press \.cb-intro-mark \{[^}]*top:/);
+  assert.doesNotMatch(css, /\.cb-beams|\.cb-flare|\.cb-float|intro\.orbs/);
+  // Fluidity (his "meio travado"): still stage, nothing invisible
+  // running; backdrop paused until the profile; blurred layers at a
+  // quarter of the pixels; dust 30 fps half resolution with sprites;
+  // glow pre-drawn, no repainting shadows; hardware acceleration off
+  // drops the heavy WebGL layers by itself.
+  assert.match(boot, /still: direct && coldBoot/);
+  const stage = await read('../renderer/js/ui/bootstage.js');
+  assert.match(stage, /this\.particles = still \? null/);
+  assert.match(css, /\.cb-backdrop:not\(\.gold\) \.cb-gold/);
+  assert.match(css, /animation-play-state: paused/);
+  assert.match(css, /\.cb-intro-ps5fx \{[^}]*width: 50%/);
+  assert.match(css, /\.cb-theme-light \{[^}]*width: 50%/);
+  assert.match(boot, /canvas\.width = Math\.ceil\(w \/ 2\)/);
+  assert.match(boot, /1000 \/ 30/);
+  assert.match(boot, /bokehSprite/);
+  assert.doesNotMatch(css, /settled \.cb-intro-ring \{[^}]*box-shadow: 0 0 1\.6rem/);
+  assert.match(boot, /hardwareAcceleration === false/);
+  const index = await read('../renderer/index.html');
+  assert.match(index, /html,body\{background:#000\}/);
+  // Guide during boot never opens the overlay, both backends, and the
+  // native side starts in boot state so a restart is covered.
+  const controller = await read('../src-tauri/src/controller.rs');
+  assert.match(controller, /boot_active: AtomicBool::new\(true\)/);
+  assert.match(controller, /boot_active\.load\(Ordering::SeqCst\) \|\| games::launcher_in_front/);
+  const main = await read('../main/main.js');
+  assert.match(main, /let bootActive = true;/);
+  assert.match(main, /if \(bootActive \|\| launcherActive\)/);
+  const app = await read('../renderer/js/app.js');
+  assert.match(app, /api\.bootState\(false\)/);
+  // Colored fireworks: theme, manual effect and salvo share the palette,
+  // one colour per burst.
+  const { APPEARANCES } = await import('../renderer/js/appearance.js');
+  const theme = APPEARANCES.find((a) => a.value === 'ano-novo');
+  assert.ok(theme.effectColors.length >= 7);
+  const salvo = await read('../renderer/js/ui/newyearfx.js');
+  assert.match(salvo, /const COLORS = \['255,214,110', '244,92,84', '92,214,124', '72,200,240', '196,132,246', '248,150,196', '255,255,255'\]/);
+  assert.match(salvo, /0\.82 \? r\.c/);
+  const fx = await read('../renderer/js/ui/themefx.js');
+  assert.match(fx, /0\.82 \? r\.c/);
+  // Wi-Fi: only detected in range, grouped best signal, saved ghosts
+  // dropped even if an older helper sends them; connect/disconnect kept.
+  const { wifiDetectedNetworks } = await import('../renderer/js/system.js');
+  const detected = wifiDetectedNetworks({ networks: [
+    { ssid: 'Casa', ssidHex: '43617361', signal: 40, security: 'wpa2', saved: true },
+    { ssid: 'Casa', ssidHex: '43617361', signal: 85, security: 'wpa2wpa3', saved: false },
+    { ssid: 'Longe', ssidHex: '4c6f6e6765', signal: null, security: 'wpa2', saved: true },
+    { ssid: 'Vizinho', ssidHex: '56697a', signal: 55, security: 'wpa3', saved: false },
+  ] });
+  assert.deepEqual(detected.map((n) => [n.ssid, n.signal]), [['Casa', 85], ['Vizinho', 55]]);
+  assert.equal(detected[0].security, 'wpa2wpa3'); // strongest reading's real security
+  assert.deepEqual(wifiDetectedNetworks({ savedOnly: true, networks: [{ ssid: 'X', signal: 90 }] }), []);
+  const helper = await read('../main/native/syshelper.cs');
+  assert.doesNotMatch(helper, /savedOnly|ApplySavedFallback|WlanGetProfileList/);
+  const sysJs = await read('../renderer/js/system.js');
+  assert.doesNotMatch(sysJs, /Saved networks from Windows|t\('Saved'\)/);
+  assert.match(sysJs, /api\.wifiConnect/);
+  assert.match(sysJs, /api\.wifiDisconnect/);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.doesNotMatch(quick + schema, /Saved by Windows/);
+  assert.match(quick, /Open Windows Location Settings/);
+  assert.match(schema, /Open Windows Location Settings/);
+  // Version naming and accumulated notes: V68, V6.9, V7.0.
+  const { releaseNotes, displayVersion } = (await import('../scripts/release-notes.js')).default;
+  assert.equal(displayVersion('2.68.0'), 'V68');
+  assert.equal(displayVersion('2.69.0'), 'V6.9');
+  assert.equal(displayVersion('2.70.0'), 'V7.0');
+  assert.match(releaseNotes('2.70.0'), /Novidades da V7\.0/);
+  assert.match(releaseNotes('2.70.0'), /sem esferas azuis/);
+  assert.match(releaseNotes('2.70.0'), /Fogos coloridos/);
+  assert.match(releaseNotes('2.70.0'), /Wi-Fi só mostra redes ao alcance/);
+  assert.doesNotMatch(releaseNotes('2.70.0'), /Dark Opening|Colored Fireworks|Wi-Fi Shows Only/);
+  const { notesSince } = await import('../renderer/js/patchnotes.js');
+  const chain = notesSince('2.67.0', '2.70.0');
+  assert.deepEqual(chain.versions.map((v) => v.version), ['2.68.0', '2.69.0', '2.70.0']);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Colored Fireworks'], 'Fogos coloridos');
+  assert.equal(pt['Wi-Fi Shows Only Networks in Range'], 'Wi-Fi só mostra redes ao alcance');
+  // Explore grid: columns past the sixth keep the fixed card width, so
+  // no card is squeezed into a strip (his TV photos).
+  const homeCss = await read('../renderer/css/home.css');
+  assert.match(homeCss, /\.ex-grid \{[\s\S]*?grid-auto-columns: 50\.4rem;/);
+  assert.match(releaseNotes('2.70.0'), /Cartões do Explorar mantêm o tamanho/);
+  assert.match(homeCss, /\.explore\.gridmode \.ex-grid/);
+  const exploreJs = await read('../renderer/js/ui/explore.js');
+  assert.match(exploreJs, /exploreDirection === 'grid'/);
+  assert.match(releaseNotes('2.70.0'), /Cartões do Explorar em grade/);
+  const storeJs = await read('../renderer/js/views/store.js');
+  assert.match(storeJs, /export const cleanDesc/);
+  const epicRs = await read('../src-tauri/src/epicstore.rs');
+  assert.match(epicRs, /product_content/);
+  assert.match(epicRs, /"VaultClosed"/);
+  assert.match(releaseNotes('2.70.0'), /Jogo grátis da Epic ganha a página completa/);
+  const dlJs = await read('../renderer/js/views/downloads.js');
+  assert.doesNotMatch(dlJs, /dl-card-bg/);
+  assert.match(dlJs, /In Queue · Waiting for the current download/);
+  assert.match(dlJs, /Download Now/);
+  assert.match(releaseNotes('2.70.0'), /Tela Downloads, mais parecida com a da Epic/);
+  // His TV numbers, approved as-is (2026-12-31): the downloaded count
+  // must not move when Gravados is added beside it.
+  const { fmtDownloadBytes: fmtDl } = await import('../renderer/js/ui/downloads.js');
+  assert.equal(fmtDl(8.0 * 1024 ** 3, 'epic'), '8,0 GB');
+  assert.equal(fmtDl(25.8 * 1024 ** 3, 'epic'), '25,8 GB');
+  assert.equal(fmtDl(10.7 * 1024 ** 3, 'epic'), '10,7 GB');
+  assert.equal(fmtDl(38.1 * 1024 ** 3, 'epic'), '38,1 GB');
 });

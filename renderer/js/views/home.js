@@ -630,6 +630,7 @@ export class HomeView {
     if (zone === 'actions' && index !== null) this.hub.actions.set(index);
     if (zone === 'cards' && index !== null) this.hub.cardNav.set(index);
     if (zone === 'widgets' && index !== null) this.hub.explore.set(index);
+    if (zone === 'widgets' && changed && this.hub.explore) this.hub.explore.beginDescent();
     if (changed && !fromMouse) sfx.move();
     this.restoreFocusVisual();
   }

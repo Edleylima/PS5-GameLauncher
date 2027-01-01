@@ -49,7 +49,7 @@ function effectTheme() {
   const gameTheme = t && t.game ? t : null;
   const choice = state.settings?.themeEffect || 'auto';
   // New Year (V69): with the theme on and the effect Automatic, the
-  // theme's golden fireworks win over the selected game's effect —
+  // theme's colored fireworks win over the selected game's effect —
   // otherwise picking the theme would show petals/snow of whatever tile
   // is selected and never its own fireworks. A hand-picked effect still
   // wins, and Off still turns everything off.
@@ -85,7 +85,7 @@ const MANUAL = {
   spores: ['154,196,132', '116,168,104', '196,220,164', '136,184,116'],
   stars: ['255,255,255', '226,236,248', '244,238,224', '204,220,240'],
   pixels: ['96,172,72', '88,196,190', '224,184,72', '196,72,64', '88,128,196', '238,238,232'],
-  fireworks: ['255,214,110', '255,190,70', '255,236,180', '240,170,60', '255,200,90'],
+  fireworks: ['255,214,110', '244,92,84', '92,214,124', '72,200,240', '196,132,246', '248,150,196', '255,255,255'],
 };
 
 // The classic PlayStation blues, for the manual effects with no game theme.
@@ -854,9 +854,11 @@ function drawParticles(t, dt, now) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-// Golden fireworks (New Year theme, V69; also pickable by hand as
-// "Golden Fireworks"): rockets rise slowly from the bottom edge leaving
-// a short trail, then burst into a ring of golden sparks that drift
+// Colored fireworks (New Year theme, V69, colored since V7.0; also
+// pickable by hand as "Colored Fireworks"): rockets rise slowly from
+// the bottom edge leaving a short trail in their own colour, then
+// burst into a ring of sparks of that colour (a few white/gold
+// accents) that drift
 // down and fade. Same canvas, same 30 fps cap, same pause asleep/hidden
 // as every effect — the counts follow the quality setting like the
 // particle fields do. The midnight salvo (ui/newyearfx.js) is its own
@@ -893,10 +895,11 @@ function drawFireworks(t, dt, now) {
     for (let b = 0; b < 2; b++) {
       const cx = w * (0.25 + Math.random() * 0.5);
       const cy = h * (0.22 + Math.random() * 0.25);
+      const burstColor = colors[Math.floor(Math.random() * colors.length)];
       for (let i = 0; i < 46; i++) {
         const ang = (i / 46) * Math.PI * 2;
         const speed = h * (0.13 + Math.random() * 0.09);
-        bursts.push({ x: cx + Math.cos(ang) * speed * 0.45, y: cy + Math.sin(ang) * speed * 0.45, vx: Math.cos(ang) * speed * 0.55, vy: Math.sin(ang) * speed * 0.55, life: 1.6, age: 0.45, c: colors[Math.floor(Math.random() * colors.length)] });
+        bursts.push({ x: cx + Math.cos(ang) * speed * 0.45, y: cy + Math.sin(ang) * speed * 0.45, vx: Math.cos(ang) * speed * 0.55, vy: Math.sin(ang) * speed * 0.55, life: 1.6, age: 0.45, c: Math.random() < 0.82 ? burstColor : '255,255,255' });
       }
     }
   }
@@ -941,7 +944,9 @@ function drawFireworks(t, dt, now) {
         vy: Math.sin(ang) * speed,
         life: 1.4 + Math.random() * 0.9,
         age: 0,
-        c: colors[Math.floor(Math.random() * colors.length)],
+        // One colour per burst (the rocket's), a few white accents —
+        // real fireworks, not confetti.
+        c: Math.random() < 0.82 ? r.c : '255,255,255',
       });
     }
     return false;

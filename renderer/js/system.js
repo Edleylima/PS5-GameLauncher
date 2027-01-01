@@ -666,6 +666,38 @@ function emitWifi() {
   emit('network');
 }
 
+/**
+ * The networks to list: only ones the current search really detected
+ * in range (a real signal reading), grouped by network keeping the
+ * best signal — duplicates of the same network (several access points
+ * or bands) show once, with the strongest one's real signal/security.
+ * A saved-profile list (savedOnly, from an older helper) and any row
+ * without a signal are dropped: a network that is off or out of reach
+ * never appears just because Windows has it saved (V7.0). The saved
+ * flag itself stays internal (connecting needs no password); it is
+ * never shown.
+ */
+export function wifiDetectedNetworks(result) {
+  if (!result || result.savedOnly || !Array.isArray(result.networks)) return [];
+  const byKey = new Map();
+  for (const net of result.networks) {
+    if (!net || typeof net.signal !== 'number' || !Number.isFinite(net.signal)) continue;
+    const key = net.ssidHex || String(net.ssid || '').toLowerCase();
+    if (!key) continue;
+    const old = byKey.get(key);
+    if (!old) byKey.set(key, { ...net });
+    else {
+      const best = net.signal > old.signal ? { ...net } : old;
+      best.connected = !!(old.connected || net.connected);
+      best.saved = !!(old.saved || net.saved);
+      best.profileName = best.profileName || old.profileName || net.profileName || null;
+      byKey.set(key, best);
+    }
+  }
+  return [...byKey.values()].sort((a, b) =>
+    Number(!!b.connected) - Number(!!a.connected) || b.signal - a.signal || String(a.ssid).localeCompare(String(b.ssid)));
+}
+
 /** Search once; a second ask while one runs joins it instead of doubling. */
 export function loadWifi() {
   if (wifiLoading) return wifiLoading;
@@ -681,17 +713,18 @@ export function loadWifi() {
         reason: (result && result.reason) || 'error',
         adapter: (result && result.adapter) || null,
         connected: (result && result.connected) || null,
-        networks: result && Array.isArray(result.networks) ? result.networks : [],
-        // The list is the profiles Windows has saved, not a nearby scan:
-        // no signal on those rows, reconnecting needs no password.
-        savedOnly: !!(result && result.savedOnly),
+        // Only networks the search really detected in range now, like a
+        // phone or a normal PC (V7.0): saved Windows profiles that are
+        // off or out of reach never appear. wifiDetectedNetworks also
+        // guards against an older helper still sending a saved list.
+        networks: wifiDetectedNetworks(result),
         hiddenCount: (result && result.hiddenCount) || 0,
         checks: (result && result.checks) || null,
         scanCompleted: !result || result.scanCompleted !== false,
       };
     } catch {
       if (token !== wifiToken) return sys.wifi.result;
-      sys.wifi.result = { ok: false, reason: 'error', adapter: null, connected: null, networks: [], savedOnly: false, hiddenCount: 0, scanCompleted: false };
+      sys.wifi.result = { ok: false, reason: 'error', adapter: null, connected: null, networks: [], hiddenCount: 0, scanCompleted: false };
     } finally {
       if (token === wifiToken) {
         wifiLoading = null;
@@ -751,7 +784,6 @@ export function wifiNetworkSub(net) {
   if (busy && busy.ssidHex && net.ssidHex && busy.ssidHex === net.ssidHex) return t(busy.kind === 'disconnect' ? 'Disconnecting…' : 'Connecting…');
   const parts = [];
   if (net.connected) parts.push(t('Connected'));
-  else if (net.saved) parts.push(t('Saved'));
   parts.push(wifiSignalLabel(net.signal), wifiSecurityLabel(net.security));
   return parts.join(' · ');
 }
@@ -763,8 +795,7 @@ export function wifiNetworkSub(net) {
  */
 export function wifiReasonText(result) {
   if (!result) return null;
-  // Saved-profile rows are not networks the search found nearby.
-  const found = result.savedOnly ? 0 : (result.networks || []).length;
+  const found = (result.networks || []).length;
   switch (result.reason) {
     case 'location-denied': {
       // Name the exact switch that is off when Windows tells us; the
@@ -809,17 +840,12 @@ export function wifiNotes() {
   if (reason) notes.push(reason);
   else if (w.result && w.result.scanCompleted === false && (w.result.networks || []).length)
     notes.push(t('The search did not finish, so this list may be incomplete. Search again to refresh it.'));
-  // The cause above stays; this only names what the list itself is.
-  // With the radio off a saved row cannot reconnect yet, so the
-  // reconnect wording waits until Wi-Fi is back on.
-  if (w.result && w.result.savedOnly && w.result.reason !== 'radio-off' && (w.result.networks || []).length)
-    notes.push(t('Saved networks from Windows: you can reconnect to one even while the nearby list is hidden.'));
   const hidden = (w.result && w.result.hiddenCount) || 0;
   if (hidden > 0)
     notes.push(
       hidden === 1
-        ? t('1 hidden network is not shown. Hidden networks need a Windows profile to connect here.')
-        : t('{n} hidden networks are not shown. Hidden networks need a Windows profile to connect here.', { n: hidden })
+        ? t('1 hidden network is not shown.')
+        : t('{n} hidden networks are not shown.', { n: hidden })
     );
   return notes;
 }
@@ -899,7 +925,7 @@ export async function wifiAskDisconnect() {
   const { confirmDialog } = await import('./ui/dialogs.js');
   const ok = await confirmDialog({
     title: t('Disconnect from {name}?', { name: connected.ssid }),
-    message: t('The network stays saved and Windows may reconnect to it by itself. This does not forget the network.'),
+    message: t('Windows may reconnect to it by itself. This does not forget the network.'),
     confirmLabel: 'Disconnect',
     danger: true,
   });
@@ -907,7 +933,8 @@ export async function wifiAskDisconnect() {
 }
 
 /**
- * Picking a network, shared by the panel and Settings: saved/open asks
+ * Picking a detected network, shared by the panel and Settings: a
+ * known/open one asks
  * first (naming the network that will drop), a new password is typed on
  * the on-screen keyboard, and enterprise/WEP without a Windows profile
  * is explained instead of asking for a password that cannot work.
@@ -923,8 +950,8 @@ export async function wifiChooseNetwork(net) {
       title: t('Connect to {name}?', { name: net.ssid }),
       html: `<p>${escapeHtml(
         net.security === 'enterprise'
-          ? t('{name} is an enterprise network. It needs a Windows profile with its sign-in already set up; connect once in Windows, then it shows here as saved and can be connected from the launcher.', { name: net.ssid })
-          : t('{name} uses old WEP security. It needs a Windows profile already set up; connect once in Windows, then it shows here as saved and can be connected from the launcher.', { name: net.ssid })
+          ? t('{name} is an enterprise network. It needs a Windows profile with its sign-in already set up; connect once in Windows, then it can be connected from here when the search finds it.', { name: net.ssid })
+          : t('{name} uses old WEP security. It needs a Windows profile already set up; connect once in Windows, then it can be connected from here when the search finds it.', { name: net.ssid })
       )}</p>`,
     });
     return;
@@ -936,7 +963,7 @@ export async function wifiChooseNetwork(net) {
         ? t('The current network, {current}, will disconnect.', { current: drops.ssid })
         : net.security === 'open' && !net.saved
           ? t('This is an open network with no password.')
-          : t('Windows already has this network saved, so no password is needed.'),
+          : t('No password is needed to connect.'),
       confirmLabel: 'Connect',
     });
     if (ok) await connectWifi(net, null);

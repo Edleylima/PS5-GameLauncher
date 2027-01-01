@@ -28,6 +28,16 @@ const listFor = (id) => (state.downloads.items || []).filter((d) => (id === 'err
 const busyOf = (d) => ['downloading', 'installing', 'queued', 'starting'].includes(d.status);
 const epicLauncherOf = (d) => d.source === 'epic' && !d.legendary;
 
+/** Epic's time-left wording: "29 min 11 s", "1 h 5 min". */
+function fmtLeftEpic(sec) {
+  if (!(sec > 0) || !Number.isFinite(sec)) return '';
+  const s = Math.round(sec);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${s % 60} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
 export class DownloadsView {
   constructor(router) {
     this.router = router;
@@ -110,10 +120,20 @@ export class DownloadsView {
     this.entries = [];
     const frag = [];
     const featured = this.section === 'downloads' ? this.featuredOf(this.rows) : null;
-    if (featured) frag.push(...this.featuredCard(featured), this.storageEl);
     const rest = this.rows.filter((d) => d !== featured);
-    if (rest.length) {
-      frag.push(h('div', { class: 'dl-queue-title', text: t(this.section === 'errors' ? 'Errors' : 'Up Next') }));
+    if (featured) {
+      // Epic's order (his photos, 2026-12-31): current download, then
+      // the visible queue right under it, then speed, then storage.
+      // The queue used to sit below graph+storage, off-screen.
+      const [cardWrap, graphCard] = this.featuredCard(featured);
+      frag.push(cardWrap);
+      if (rest.length) {
+        frag.push(h('div', { class: 'dl-queue-title', text: t('In Queue') }));
+        for (const d of rest) frag.push(this.queueRow(d));
+      }
+      frag.push(graphCard, this.storageEl);
+    } else if (rest.length) {
+      frag.push(h('div', { class: 'dl-queue-title', text: t(this.section === 'errors' ? 'Errors' : 'In Queue') }));
       for (const d of rest) frag.push(this.queueRow(d));
     }
     if (!this.rows.length) {
@@ -155,10 +175,8 @@ export class DownloadsView {
     const card = h(
       'button',
       { class: 'dl-card fx' },
-      // The game's own art washed across the whole card, like Epic's:
-      // the card takes the game's colours instead of flat grey.
-      g ? h('div', { class: 'dl-card-bg' }, tileArt(g, 'hero')) : null,
-      h('div', { class: 'dl-card-shade' }),
+      // Dark blue-grey card like Epic's (his photo): the art lives
+      // only in the left strip, no blurred colour wash over the card.
       this.coverOf(d, 'dl-card-cover'),
       h(
         'div',
@@ -186,9 +204,11 @@ export class DownloadsView {
       'aria-label': t(d.install ? 'Cancel Download' : 'Cancel Update'),
       html: icon('close'),
     });
+    const menuBtn = h('button', { class: 'dl-round dl-round-dots fx', 'aria-label': t('Options'), text: '…' });
     this.entry(pauseBtn, 'btn', d, paused ? 'resume' : 'pause');
     this.entry(cancelBtn, 'btn', d, 'cancel');
-    const wrap = h('div', { class: 'dl-card-wrap' }, card, h('div', { class: 'dl-card-btns' }, pauseBtn, cancelBtn));
+    this.entry(menuBtn, 'btn', d, 'menu');
+    const wrap = h('div', { class: 'dl-card-wrap' }, card, h('div', { class: 'dl-card-btns' }, pauseBtn, cancelBtn, menuBtn));
     this.cardEl = card;
     // The graph: Baixar and Escrever over the last minute, sampled from
     // the same speeds the numbers show while this screen is open.
@@ -224,7 +244,18 @@ export class DownloadsView {
       )
     );
     row._appid = d.appid;
-    return this.entry(row, 'row', d);
+    this.entry(row, 'row', d);
+    if (this.section !== 'downloads' || d.status === 'error') return row;
+    // Epic's queue buttons: Baixe agora (real: asks the store to start
+    // this one now), X (cancel, asks first) and … (the row menu).
+    const nowBtn = h('button', { class: 'dl-now fx' },
+      h('span', { class: 'dl-fig-ic', html: icon('download') }), h('span', { text: t('Download Now') }));
+    const cancelBtn = h('button', { class: 'dl-round dl-round-sm fx', 'aria-label': t(d.install ? 'Cancel Download' : 'Cancel Update'), html: icon('close') });
+    const menuBtn = h('button', { class: 'dl-round dl-round-sm dl-round-dots fx', 'aria-label': t('Options'), text: '…' });
+    this.entry(nowBtn, 'btn', d, 'now');
+    this.entry(cancelBtn, 'btn', d, 'cancel');
+    this.entry(menuBtn, 'btn', d, 'menu');
+    return h('div', { class: 'dl-row-wrap' }, row, h('div', { class: 'dl-row-btns' }, nowBtn, cancelBtn, menuBtn));
   }
 
   /** Progress, figures and the graph in place (they change every second). */
@@ -234,19 +265,20 @@ export class DownloadsView {
     if (featured && this.cardEl) {
       const d = byId.get(featured.appid) || featured;
       const card = this.cardEl;
-      const left = d.status === 'downloading' ? fmtLeft(d.eta) : '';
+      const left = d.status === 'downloading' ? fmtLeftEpic(d.eta) : '';
       const pct = d.total > 0 ? `${Math.floor(progressOf(d) * 100)}%` : '';
-      card.querySelector('.dl-card-state').textContent = [statusText(d), pct, left].filter(Boolean).join('  ');
+      const stateLabel = d.status === 'downloading' ? t('Downloading the game') : statusText(d);
+      card.querySelector('.dl-card-state').textContent = [stateLabel, pct, left].filter(Boolean).join('  ');
       const figDown = card.querySelector('.dl-fig-down');
       figDown.querySelector('em').textContent = d.total > 0
-        ? `${t('Downloaded')}  ${fmtDownloadBytes(d.done, d.source)} / ${fmtDownloadBytes(d.total, d.source)}`
+        ? `${t('Download complete')}  ${fmtDownloadBytes(d.done, d.source)} / ${fmtDownloadBytes(d.total, d.source)}`
         : '';
       figDown.style.display = d.total > 0 ? '' : 'none';
       // Written only when the store reports it (Steam always, Epic when
       // its service says); otherwise the figure stays out entirely.
       const figWritten = card.querySelector('.dl-fig-written');
       figWritten.querySelector('em').textContent = d.stageTotal > 0
-        ? `${t('Written')}  ${fmtDownloadBytes(d.staged, d.source)} / ${fmtDownloadBytes(d.stageTotal, d.source)}`
+        ? `${t('Written to disk')}  ${fmtDownloadBytes(d.staged, d.source)} / ${fmtDownloadBytes(d.stageTotal, d.source)}`
         : '';
       figWritten.style.display = d.stageTotal > 0 ? '' : 'none';
       card.querySelector('.dl-card-bar i').style.width = `${Math.max(busyOf(d) ? 1 : 0, progressOf(d) * 100)}%`;
@@ -266,7 +298,7 @@ export class DownloadsView {
       const d = byId.get(e.d.appid);
       if (!d) continue;
       const row = e.el;
-      row.querySelector('.dl-state').textContent = statusText(d);
+      row.querySelector('.dl-state').textContent = d.status === 'queued' ? t('In Queue · Waiting for the current download') : statusText(d);
       const pct = d.total > 0 && d.status !== 'error' ? `${Math.floor(progressOf(d) * 100)}%` : '';
       const size = d.total > 0 && d.status !== 'error' ? `${fmtDownloadBytes(d.done, d.source)} / ${fmtDownloadBytes(d.total, d.source)}` : '';
       const speed = d.status === 'downloading' ? fmtSpeed(d.speed) : '';
@@ -355,16 +387,13 @@ export class DownloadsView {
       ctx.lineWidth = 3.5;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.shadowColor = edge;
-      ctx.shadowBlur = 10;
       ctx.stroke();
-      ctx.shadowBlur = 0;
     };
-    wave('down', 8, H / 2 - 12, '#35b6ff', [
-      [0, 'rgba(0,150,255,0.95)'], [0.55, 'rgba(0,70,215,0.55)'], [1, 'rgba(0,40,170,0.05)'],
+    wave('down', 8, H / 2 - 12, '#5b8cff', [
+      [0, 'rgba(60,110,255,0.55)'], [0.55, 'rgba(45,80,220,0.32)'], [1, 'rgba(40,60,180,0.03)'],
     ]);
-    wave('write', H / 2 + 14, H - 6, '#ff4fd8', [
-      [0, 'rgba(255,0,190,0.9)'], [0.55, 'rgba(195,0,175,0.5)'], [1, 'rgba(130,0,150,0.04)'],
+    wave('write', H / 2 + 14, H - 6, '#e04fd0', [
+      [0, 'rgba(220,60,200,0.5)'], [0.55, 'rgba(180,40,170,0.3)'], [1, 'rgba(140,30,150,0.03)'],
     ]);
     // Fade the left end in, like Epic's.
     ctx.globalCompositeOperation = 'destination-in';
@@ -379,6 +408,14 @@ export class DownloadsView {
 
   paintStorage() {
     const drives = (this.drives || []).filter((d) => d.total > 0).slice(0, 3);
+    // Low-space warning with real numbers only: what still has to be
+    // written (current + queue, written figure when the store reports
+    // it, else download remainder) against the free space read above.
+    const remaining = (state.downloads.items || [])
+      .filter((d) => ACTIVE.has(d.status))
+      .reduce((sum, d) => sum + Math.max(0, d.stageTotal > 0 ? d.stageTotal - d.staged : d.total - d.done), 0);
+    const main = drives.find((d) => (d.letter || '').toUpperCase().startsWith('C')) || drives[0];
+    const lowSpace = !!(main && remaining > 0 && main.free < remaining);
     this.storageEl.style.display = drives.length ? '' : 'none';
     this.storageEl.replaceChildren(
       h('div', { class: 'dl-storage-title', text: t('Storage') }),
@@ -389,7 +426,10 @@ export class DownloadsView {
             h('span', { text: `${d.label || ''} (${d.letter || ''})`.trim() }),
             h('em', { text: t('{free} free of {total}', { free: fmtDownloadBytes(d.free, 'binary'), total: fmtDownloadBytes(d.total, 'binary') }) })),
           h('div', { class: 'dl-drive-bar' }, h('i', { style: `width:${usedPct}%` })));
-      })
+      }),
+      lowSpace
+        ? h('div', { class: 'dl-lowspace', text: t('Low free space on this drive: the download may not fit ({free} free, {need} still to write).', { free: fmtDownloadBytes(main.free, 'binary'), need: fmtDownloadBytes(remaining, 'binary') }) })
+        : null
     );
   }
 
@@ -431,6 +471,27 @@ export class DownloadsView {
   async pressButton(e) {
     const d = (state.downloads.items || []).find((x) => x.appid === e.d.appid) || e.d;
     const g = d.gameId ? findGame(d.gameId) : null;
+    if (e.action === 'menu') return this.rowMenu(d, e.el);
+    if (e.action === 'now') {
+      // Baixe agora, for real per store: Legendary downloads are ours,
+      // so the job jumps the queue and the running one pauses with its
+      // progress kept. Steam takes the update-now route (manifest mark
+      // + Steam restart), which starts this one. Epic's own launcher
+      // gives other programs no promote/pause route, so say so plainly
+      // and open Epic, where its Baixe agora does the swap.
+      if (d.legendary) return controlDownload(d, 'now');
+      if (epicLauncherOf(d)) {
+        const ok = await confirmDialog({
+          title: t('Download {name} now?', { name: d.name }),
+          message: 'Epic only lets its own Baixe agora button swap the queue. Open the Epic Games Launcher to press it there; neither download loses progress.',
+          confirmLabel: 'Open Epic Games Launcher',
+          cancelLabel: 'Cancel',
+        });
+        if (ok) api.downloadsOpenEpic();
+        return;
+      }
+      return g && startUpdate(g);
+    }
     if (e.action === 'resume') return g && startUpdate(g);
     // Epic gives other programs no way to pause its downloads, so
     // pausing one opens Epic. Cancelling goes through Epic's local

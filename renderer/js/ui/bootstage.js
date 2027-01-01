@@ -19,14 +19,19 @@ export class BootStage {
    * coldBoot: the PS5's cold boot first (ui/coldboot.js): its particles over
    *   black, then the light comes up; the preset's particles start at 7.5 s.
    *   Needs the GPU light; `cold` is null without it.
+   * still: the direct opening covers the stage completely with its own
+   *   scene, so the stage is only a dark container — no particles, no
+   *   light, nothing invisible running behind it (V7.0: the hidden stage
+   *   was a full-screen 60 fps WebGL draw nobody could see, on a weak CPU).
    */
-  constructor({ rays = false, particles = 'bottom', coldBoot = false, coldStart = undefined } = {}) {
+  constructor({ rays = false, particles = 'bottom', coldBoot = false, coldStart = undefined, still = false } = {}) {
+    this.still = still;
     this.canvas = h('canvas', { class: 'bs-particles' });
-    this.particles = new Ps5Particles(this.canvas, particles, { light: rays });
+    this.particles = still ? null : new Ps5Particles(this.canvas, particles, { light: rays });
     // The light comes with the particles when WebGL2 can draw it.
-    this.gpuLight = !!this.particles.light;
+    this.gpuLight = !!(this.particles && this.particles.light);
     this.cold = null;
-    if (coldBoot && this.gpuLight) {
+    if (coldBoot && this.gpuLight && !still) {
       try {
         this.cold = new ColdBootLayer(this.particles.gl, coldStart ? { start: coldStart } : {});
         this.particles.hold();
@@ -37,7 +42,7 @@ export class BootStage {
         this.cold = null;
       }
     }
-    this.light = rays && !this.gpuLight ? lightBackground() : null;
+    this.light = rays && !this.gpuLight && !still ? lightBackground() : null;
     let backdrop = [];
     if (this.light) backdrop = [this.light.el];
     else if (!rays) backdrop = [h('div', { class: 'bs-base' }), h('div', { class: 'bs-beam' }, h('div', { class: 'bs-shafts' })), h('div', { class: 'bs-source' }), h('div', { class: 'bs-floor' })];
@@ -49,7 +54,7 @@ export class BootStage {
     if (parent) parent.append(this.el);
     else document.getElementById('app').insertBefore(this.el, document.getElementById('views'));
     if (this.light) this.light.start();
-    this.particles.start();
+    if (this.particles) this.particles.start();
     // Fade in from black.
     requestAnimationFrame(() => this.el.classList.add('lit'));
     return this;
@@ -57,11 +62,12 @@ export class BootStage {
 
   /** Switch the particles' preset ('bottom' or 'spread'); the ones there drift over. */
   setParticles(name) {
-    this.particles.setPreset(name);
+    if (this.particles) this.particles.setPreset(name);
   }
 
   /** Fade the particles out (the light stays): no new ones, and the layer fades. */
   dimParticles() {
+    if (!this.particles) return; // still stage: nothing was ever running
     // In the PS5's light they fade inside it (the canvas holds the light too).
     if (this.gpuLight) this.particles.fadeOut(0.9);
     else {
@@ -84,7 +90,7 @@ export class BootStage {
       if (this.light.destroy) this.light.destroy();
       else this.light.stop();
     }
-    this.particles.destroy();
+    if (this.particles) this.particles.destroy();
     this.el.remove();
     // Let go of the canvas's pictures now (a few full-screen buffers) rather
     // than whenever it is collected.

@@ -158,6 +158,7 @@
     capturePickDir: 'capture:pickDir',
     captureOpen: 'capture:open',
     padFallback: 'pad:fallback',
+    bootState: 'boot:state',
     padHaptic: 'pad:haptic',
     soundPacks: 'sounds:list',
     browseSoundPacks: 'sounds:browse',

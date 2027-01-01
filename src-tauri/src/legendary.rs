@@ -752,6 +752,27 @@ pub fn control(app: &AppHandle, app_name: &str, what: &str) -> Result<(), String
                 }
                 (None, None)
             }
+            // Baixe agora: this job jumps to the front of the queue and
+            // the running one pauses (its resume file keeps progress,
+            // so resuming later continues where it stopped).
+            "now" => {
+                if s.jobs[i].status != "running" {
+                    s.jobs[i].status = "queued".into();
+                    s.jobs[i].error.clear();
+                    let job = s.jobs.remove(i);
+                    s.jobs.insert(0, job);
+                    let mut kill = None;
+                    for j in s.jobs.iter_mut().skip(1) {
+                        if j.status == "running" {
+                            j.stopping = Some("pause");
+                            kill = j.pid;
+                        }
+                    }
+                    (kill, None)
+                } else {
+                    (None, None)
+                }
+            }
             "cancel" => (None, Some(s.jobs.remove(i))),
             _ => (None, None),
         }

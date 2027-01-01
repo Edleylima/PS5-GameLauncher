@@ -921,6 +921,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
 
         /* ---------------- Controller ---------------- */
+        "boot:state" => {
+            controller::set_boot_active(&app, truthy(&arg(&args, 0)));
+            Ok(Value::Null)
+        }
         "pad:fallback" => {
             controller::set_fallback(&app, truthy(&arg(&args, 0))).await;
             Ok(Value::Null)

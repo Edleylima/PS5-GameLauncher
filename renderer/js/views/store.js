@@ -1338,6 +1338,27 @@ function installFree(item) {
 /* A game's page                                                       */
 /* ------------------------------------------------------------------ */
 
+/** Epic descriptions can carry raw markup ("<!-textBlock-->", tags,
+ * markdown): never show it (his TV photo). The backend cleans too;
+ * this is the renderer's own guard for any store text. */
+export const cleanDesc = (s) =>
+  String(s || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!-[^>]*>/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
 const textHtml = (s) =>
   String(s || '')
     .split('\n')
@@ -1556,8 +1577,18 @@ export class StoreAppView {
       h('div', { class: 'sa-price', html: [priceHtml(freeIt, { owned: false }), ownedGame(freeIt) ? priceHtml(freeIt) : ''].filter(Boolean).join(' ') }),
       count ? h('div', { class: 'sa-count', html: count }) : null,
       h('div', { class: 'sa-actions' }, ...btns),
-      d.short || it.short ? h('div', { class: 'sa-short', text: d.short || it.short }) : null,
-      d.about ? h('div', { class: 'sa-about-preview', text: d.about.replace(/^#\s*/gm, '').split(/\n{2,}/).filter(Boolean).slice(0, 2).join(' ') }) : null,
+      (() => {
+        // Short + long description, cleaned, never the same text twice:
+        // when the long one starts with the short one, show it once.
+        const short = cleanDesc(d.short || it.short);
+        const about = cleanDesc(d.about);
+        const norm = (x) => x.toLowerCase().replace(/\s+/g, ' ').trim();
+        const dup = short && about && norm(about).startsWith(norm(short).slice(0, 80));
+        return [
+          short && !dup ? h('div', { class: 'sa-short', text: short }) : null,
+          about ? h('div', { class: 'sa-about-preview', text: about.replace(/^#\s*/gm, '').split(/\n{2,}/).filter(Boolean).slice(0, 2).join(' ') }) : null,
+        ];
+      })(),
       this.error ? h('div', { class: 'sa-error', text: storeErrorText(this.provider) }) : null
     );
   }
@@ -1587,7 +1618,8 @@ export class StoreAppView {
       parts.push(el);
     };
 
-    const shots = ((it && it.screenshots && it.screenshots.length ? it.screenshots : d && d.screenshots) || []);
+    const shotsRaw = ((it && it.screenshots && it.screenshots.length ? it.screenshots : d && d.screenshots) || []);
+    const shots = shotsRaw.filter((s, i) => s && (s.thumb || s.full) && shotsRaw.findIndex((x) => (x.thumb || x.full) === (s.thumb || s.full)) === i);
     const movies = playableMovies(d && d.movies);
     if (shots.length || movies.length) {
       const tiles = [];
@@ -1597,7 +1629,14 @@ export class StoreAppView {
           h('span', { class: 'sa-play', html: icon('play') }),
           h('span', { class: 'sa-trailer-label', text: t('Watch Video') })));
       }
-      tiles.push(...shots.map((s) => h('button', { class: 'sa-shot fx', tabindex: -1 }, remoteImg(s.thumb, s.full))));
+      tiles.push(...shots.map((s) => {
+        const img = remoteImg(s.thumb, s.full);
+        const btn = h('button', { class: 'sa-shot fx', tabindex: -1 }, img);
+        // A broken/black screenshot tile hides itself instead of
+        // sitting in the row as a black box (his TV photo).
+        img.addEventListener('error', () => { btn.style.display = 'none'; });
+        return btn;
+      }));
       section(
         'Screenshots',
         'media',
@@ -1646,7 +1685,7 @@ export class StoreAppView {
         el._open = open;
         cards.push(el);
       };
-      if (d.about) card('About This Game', textHtml(d.about.split('\n').slice(0, 14).join('\n')), () => infoDialog({ title: 'About This Game', html: `<div class="sa-about">${textHtml(d.about)}</div>` }));
+      if (d.about) card('About This Game', textHtml(cleanDesc(d.about).split('\n').slice(0, 14).join('\n')), () => infoDialog({ title: 'About This Game', html: `<div class="sa-about">${textHtml(cleanDesc(d.about))}</div>` }));
       const review = (it && it.review) || d.review;
       const facts = [
         ['Release Date', d.released],

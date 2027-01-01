@@ -633,6 +633,10 @@ function start() {
   downloads.epic = epicDownloads;
 
   // Guide / PS button (from the helper) and the keyboard shortcut.
+  // Boot screens up (opening/profile): the tap belongs to them alone,
+  // never the overlay over the opening (V7.0). Starts true so a restart
+  // is covered before the page's first boot:state call.
+  let bootActive = true;
   let lastGuide = 0;
   function onGuide() {
     const now = Date.now();
@@ -650,7 +654,7 @@ function start() {
   }
   function onGuideFresh() {
     const launcherActive = win && win.isVisible() && !win.isMinimized() && win.isFocused();
-    if (launcherActive) {
+    if (bootActive || launcherActive) {
       win.webContents.send('pad:action', 'guide');
       return;
     }
@@ -1864,6 +1868,9 @@ function start() {
     return packs.installLocal(path.resolve(picked));
   });
 
+  ipcMain.handle('boot:state', (_e, on) => {
+    bootActive = !!on;
+  });
   ipcMain.handle('pad:fallback', (_e, on) => {
     passthrough.fallback = !!on;
     system.keepPadForward(passthrough.enabled || passthrough.fallback);

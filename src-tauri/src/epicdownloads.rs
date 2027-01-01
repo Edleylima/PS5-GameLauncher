@@ -416,8 +416,19 @@ async fn sample_operations() {
                 seen.push(key.clone());
                 let done = crate::util::num(&stats["downloadedBytes"]);
                 let total = crate::util::num(&stats["downloadSize"]);
-                let written = ["writtenBytes", "bytesWritten", "written"].iter().map(|k| crate::util::num(&stats[*k])).find(|v| *v > 0.0).unwrap_or(0.0);
-                let write_total = ["installSize", "writtenSize", "writeSize"].iter().map(|k| crate::util::num(&stats[*k])).find(|v| *v > 0.0).unwrap_or(0.0);
+                // "Gravados" (written / install size): Epic's Downloads
+                // screen shows both counts; the stats object names them
+                // across versions, so accept the known spellings at the
+                // stats level and one level up, never inventing a figure.
+                let progress = &op["progress"];
+                let pick = |keys: &[&str]| {
+                    keys.iter()
+                        .map(|k| crate::util::num(&stats[*k]).max(crate::util::num(&progress[*k])))
+                        .find(|v| *v > 0.0)
+                        .unwrap_or(0.0)
+                };
+                let written = pick(&["writtenBytes", "bytesWritten", "written", "stagedBytes", "bytesStaged", "committedBytes", "bytesCommitted"]);
+                let write_total = pick(&["installSize", "writtenSize", "writeSize", "stagedSize", "totalWrittenBytes", "commitSize", "installedSize"]);
                 s.ops.insert(key.clone(), Op { id: op["id"].as_str().unwrap_or("").to_string(), done, total, written, write_total, at: now });
                 let samples = s.op_samples.entry(key).or_default();
                 samples.retain(|x| now - x.0 <= 30000);

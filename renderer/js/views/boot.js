@@ -11,6 +11,9 @@ import { glyph } from '../ui/glyphs.js';
 import { icon, hasPs5Icons, ps5Icon } from '../icons.js';
 import { mouseActive, getPromptStyle } from '../input.js';
 import { BootStage } from '../ui/bootstage.js';
+import { Ps5Particles } from '../ui/ps5particles.js';
+import { ps5LightBackground } from '../ui/ps5light.js';
+import { lightBackground } from '../ui/lightbg.js';
 import { COLD_START } from '../ui/coldboot.js';
 import { WhatsNew } from '../ui/whatsnew.js';
 import { optionsMenu, confirmDialog, textDialog } from '../ui/dialogs.js';
@@ -19,6 +22,15 @@ import { t } from '../i18n.js';
 import { powerOptions } from '../power.js';
 
 const STEP = 35.2; // rem between avatar centres
+
+/** The opening's own PS5-effect instance, carried into the profile
+ * backdrop (ColdBoot.runDirect): stop it when that backdrop goes, so
+ * nothing is left running after the opening/profile. Home's effects
+ * are separate instances and are never touched here. */
+function destroyBackdropFx(backdrop) {
+  if (backdrop && backdrop._introFx) { backdrop._introFx.destroy(); backdrop._introFx = null; }
+  if (backdrop && backdrop._introLight) { backdrop._introLight.destroy(); backdrop._introLight = null; }
+}
 
 /**
  * The "Press the PS button" screen answers to that button only: Guide/Home
@@ -58,13 +70,15 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   // (A new install's first start: the cold boot, then the setup from its
   // language step, as a new PS5's first boot. Its particles are the setup's.)
   // Direct (the everyday start): the sequence from the reference video —
-  // the logo on black, golden particles over dark teal, "Press the PS
-  // button on your controller." waiting for the press, then the profile
-  // select. The stage's particles gather behind the logo meanwhile.
-  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot, coldStart: direct ? 4.6 : undefined }).mount();
-  // One continuous backdrop for the whole everyday sequence (logo -> press
-  // -> profile): the golden particles are born around the logo and never
-  // go out between screens, so the stages read as a single animation.
+  // the PS5 theme's own background light, the small notice, sparse dust, our mark in its ring
+  // waiting for the PS button, then the profile select over the same
+  // dark backdrop, so every screen matches the next (V7.0: his TV test
+  // showed the stage light and the old golden backdrop washing the
+  // opening bright blue and the profile green-gold).
+  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot, coldStart: direct ? 4.6 : undefined, still: direct && coldBoot }).mount();
+  if (direct && coldBoot) stage.el.classList.add('direct-dark');
+  // One continuous backdrop for the whole everyday sequence (notice ->
+  // dust -> mark -> profile): the same PS5 theme light throughout, never a colour jump between screens.
   const backdrop = direct && coldBoot ? bootBackdrop() : null;
   if (backdrop) stage.el.append(backdrop);
   // The PS5's start-up sounds: its cold boot's (the PS5's own, whatever the
@@ -79,6 +93,7 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   setHandler(() => {});
   if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt, direct, backdrop, quiet).run();
   if (setup) {
+    destroyBackdropFx(backdrop);
     await setup(stage);
     // (The intro's music, if it still plays, goes as Home comes in.)
     picked();
@@ -95,6 +110,7 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
     whatsNew.seen();
   }
   if (!welcome) {
+    destroyBackdropFx(backdrop);
     picked();
     stage.dimParticles();
     await sleep(700);
@@ -160,11 +176,12 @@ function bootLogoSvg(cls, id) {
 }
 
 /**
- * The shared backdrop behind logo, press and profile, so the whole start
- * reads as one animation: the golden field, slow light beams turning
- * behind the centre, sparks born around the mark and drifting out and up
- * (each with its own path, set here), and the four shapes floating.
- * Everything is transform/opacity in boot.css; nothing here moves layout.
+ * The shared backdrop behind the opening and the profile, so the whole
+ * start reads as one animation: the PS5 theme light carried over
+ * from the intro shade, and sparse
+ * white/golden sparks drifting slowly (each with its own path, set
+ * here). No beams, flare or floating shapes (V7.0). Everything is
+ * transform/opacity in boot.css; nothing here moves layout.
  */
 function bootBackdrop() {
   const sparks = h('div', { class: 'cb-sparks' });
@@ -184,23 +201,11 @@ function bootBackdrop() {
     s.style.animationDelay = `${(-((i * 11) % 40) / 10).toFixed(1)}s`;
     sparks.append(s);
   }
-  const shapes = ['△', '○', '×', '□', '○', '△', '□', '×'];
   return h(
     'div',
     { class: 'cb-backdrop', 'aria-hidden': 'true' },
     h('div', { class: 'cb-gold' }),
-    h('div', { class: 'cb-beams' }),
-    h('div', { class: 'cb-flare' }),
-    sparks,
-    h(
-      'div',
-      { class: 'cb-float' },
-      shapes.map((glyphText, i) => {
-        const s = h('span', { class: `f${i}`, text: glyphText });
-        s.style.animationDelay = `${(-i * 1.7).toFixed(1)}s`;
-        return s;
-      })
-    )
+    sparks
   );
 }
 
@@ -218,22 +223,38 @@ class ColdBoot {
   /**
    * The everyday start, recreated from the reference video Edley sent
    * (V69): black, the small health notice, sparse white/golden dust over
-   * a navy gradient with diffuse light from the top left, then our own
+   * the PS5 theme's own background light, then our own
    * Windows mark small and white inside a thin luminous ring at the
    * exact centre with "Press the PS button on your controller." small
    * at the top, waiting for that button only. The press fades to near
-   * black and big royal-blue orbs drift toward the camera as the
-   * transition into the profile select. Drawn from scratch on one
-   * canvas (dust and orbs) plus CSS gradients; no video, frame, sound
+   * black and the profile select comes in over the same dark backdrop
+   * — no orbs (V7.0, his TV test: "nem era pra ter aquilo"). Drawn
+   * from scratch on one canvas (dust) plus CSS gradients; no video,
+   * frame, sound
    * or asset from the reference. A press during the notice/dust only
    * hurries to the button phase; it never skips it, and the quick menu
    * never opens from this screen (booting owns the handler).
    */
   async runDirect() {
+    // The background is the PS5 theme's own light (ui/ps5light.js entry 0,
+    // the same one Home/Settings sit on), as he asked after the spiral
+    // video: no blue/navy wash of our own. Its own instance, carried
+    // into the profile backdrop and destroyed with it; the theme and
+    // Home's effects are only read, never changed. Without WebGL2, the
+    // CPU fit of the same light (ui/lightbg.js).
+    // Hardware acceleration off in Settings: every WebGL canvas would be
+    // drawn by the weak CPU, so the opening drops its heavy WebGL layers
+    // by itself (no new option) — the CPU fit of the light (480x270,
+    // 20 fps), the 2D dust/spiral, the white pair and the line stay.
+    const gpuOff = state.settings && state.settings.hardwareAcceleration === false;
+    const themeLight = (gpuOff ? null : ps5LightBackground({ className: 'cb-theme-light', entry: 0 })) || lightBackground();
+    themeLight.el.classList.add('cb-theme-light');
+    const shade = h('div', { class: 'cb-intro-shade', 'aria-hidden': 'true' }, themeLight.el);
     this.el = h(
       'div',
       { class: 'cold-boot direct intro' },
-      h('div', { class: 'cb-intro-shade', 'aria-hidden': 'true' }),
+      shade,
+      (this.introPs5Canvas = h('canvas', { class: 'cb-intro-ps5fx', 'aria-hidden': 'true' })),
       (this.introCanvas = h('canvas', { class: 'cb-intro-canvas', 'aria-hidden': 'true' })),
       h('div', {
         class: 'cb-intro-warning',
@@ -249,10 +270,11 @@ class ColdBoot {
       )
     );
     this.stage.el.append(this.el);
+    themeLight.start();
     this.text();
     this.offDevice = on('device', () => this.text());
     // Music follows the chime (below), as in the current flow.
-    const intro = this.introCanvasFx();
+    const intro = this.introCanvasFx(gpuOff);
     // PS during the notice/dust hurries to the button phase only.
     const hurry = new Promise((resolve) => {
       setTimeout(() => {
@@ -264,13 +286,19 @@ class ColdBoot {
       if (cls) this.el.classList.add(cls);
       await Promise.race([sleep(ms), hurry]);
     };
-    // 0-1s black fading in, 1-3s the notice, 3-7s dust gathering.
+    // The second reference video's choreography, compressed a little
+    // so nobody waits on it: black + notice, the navy fades in, teal
+    // bokeh and golden dust gather under diagonal beams from the
+    // top-left, the mark is born small in its ring, the ring expands
+    // with its glow, then shrinks and greys almost away before the
+    // button line appears above the small mark. A PS press anywhere
+    // hurries straight to the button phase.
     await phase(1000, 'shade');
-    await phase(2000, 'notice');
+    await phase(1600, 'notice');
     this.el.classList.remove('notice');
     intro.dust();
-    await phase(4000, 'dust');
-    // 7s: mark in its ring at the centre, the line small at the top.
+    await phase(2600, 'dust');
+    intro.setPhase('born');
     // The start-up chime lands with the mark: the PS5's own when this
     // PC has it in ps5assets (sound.js loadPs5Boot), else the built-in
     // synthesized reserve chord — never a downloaded sound. UI sounds
@@ -281,6 +309,16 @@ class ColdBoot {
       sfx.coldBoot(0);
       sleep(2400).then(() => this.music());
     }
+    // The centre, as he asked after the spiral video: only the two
+    // there — the ring around the icon and the icon itself, both
+    // white and pulsing (boot.css .settled). The effects around
+    // them carry on as they were ("Não os efeitos continua").
+    this.el.classList.add('born', 'settled');
+    await phase(2000, 'expand');
+    intro.setPhase('dim');
+    await phase(1400, 'dim');
+    intro.setPhase('press');
+    this.el.classList.remove('born', 'expand', 'dim');
     this.el.classList.add('press');
     const pressed = new Promise((resolve) => {
       this.setHandler((action, info) => { if (pressAccepted(action, info)) resolve(); });
@@ -291,121 +329,257 @@ class ColdBoot {
     sfx.select();
     this.setHandler(() => {});
     this.offDevice();
-    // Fade to near black (~1s), then the blue orbs (~2s) into the
-    // profile select over the usual backdrop.
+    // Fade to near black, then the profile select over the same dark
+    // backdrop (already matching underneath, so no colour jump).
     this.el.classList.add('accepted');
+    intro.setPhase('profile');
     await sleep(950);
-    intro.orbs();
-    this.el.classList.add('orbs');
-    await sleep(2100);
-    if (this.backdrop) this.backdrop.classList.add('gold');
+    if (this.backdrop) this.backdrop.classList.add('gold', 'profile');
     this.el.classList.add('out');
     await sleep(650);
-    intro.stop();
+    intro.toProfile(this.backdrop);
+    // The theme light carries into the profile on the same backdrop,
+    // under the effects; destroyed with it (destroyBackdropFx).
+    if (this.backdrop) {
+      this.backdrop.prepend(themeLight.el);
+      this.backdrop._introLight = themeLight;
+    } else themeLight.destroy();
     this.el.remove();
   }
 
   /**
    * The intro's canvas: sparse dust (dozens of 1-3px white/golden
    * points, a few larger blurred ones near the edges, slow drift and
-   * twinkle) and, after the press, the royal-blue orbs. One rAF loop
-   * for the opening only; stop() ends it and nothing runs after.
+   * twinkle). One rAF loop for the opening only; stop() ends it and
+   * nothing runs after.
    */
-  introCanvasFx() {
+  introCanvasFx(gpuOff = false) {
+    // More effect, as asked after the preview video: the opening gets
+    // its OWN instance of the PS5 Effect (ui/ps5particles.js, the
+    // console's golden/blue flakes rising out of focus — the same
+    // effect Home can pick by hand), with its animation redone here
+    // for the opening's phases so it matches the reference video:
+    // gathering under the beams, strongest as the mark is born and on
+    // the button screen, weaker while the mark dims away, contained
+    // over the profile. Home's instance, options and animation are
+    // untouched: this one is created for the opening, lives only
+    // through the profile, and is destroyed with its backdrop.
+    const ps5Canvas = this.introPs5Canvas;
+    // No GPU acceleration: no WebGL flakes at all (they would be software-
+    // drawn); the dust, beams, spiral and pair carry the opening alone.
+    const ps5 = gpuOff ? { ok: false, gain: 0, start() {}, destroy() {} } : new Ps5Particles(ps5Canvas, 'bottom');
+    let gain = 0;
+    let gainWant = 0;
+    let transferred = false;
+    const GAINS = { dust: 1.7, born: 2.6, dim: 1.3, press: 2.3, profile: 1.55 };
     const canvas = this.introCanvas;
     const ctx = canvas.getContext('2d');
-    const w = (canvas.width = Math.min(1920, window.innerWidth));
-    const hh = (canvas.height = Math.min(1080, window.innerHeight));
-    let mode = 'idle'; // idle -> dust -> orbs
+    // Half resolution, scaled up by the page: dust and bokeh are blurred
+    // by design, so nothing shows, and the raster work drops to a quarter
+    // (his CPU is the constraint). Coordinates stay in full-screen units.
+    const w = Math.min(1920, window.innerWidth);
+    const hh = Math.min(1080, window.innerHeight);
+    canvas.width = Math.ceil(w / 2);
+    canvas.height = Math.ceil(hh / 2);
+    ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    let mode = 'idle'; // idle -> dust
     let raf = 0;
     let last = performance.now();
     let dustAt = 0;
-    let orbsAt = 0;
-    const dust = Array.from({ length: 72 }, (_, i) => ({
-      x: Math.random() * w,
-      // Denser in the upper half, as in the video.
-      y: Math.pow(Math.random(), 1.35) * hh,
-      r: i < 8 ? 5 + Math.random() * 9 : 0.7 + Math.random() * 1.6,
-      gold: Math.random() < 0.45,
-      vx: (Math.random() - 0.5) * 7,
-      vy: -(2 + Math.random() * 6),
+    let bornAt = 0; // the mark's birth: the spiral settles from here
+    // Beam strength by phase (the reference: strong as the mark is
+    // born and on the button screen, weaker while it dims away).
+    let beam = 0.45;
+    let beamWant = 0.45;
+    const BEAMS = { dust: 0.5, born: 1, dim: 0.45, press: 1 };
+    // Two layers, as in the reference: big teal bokeh discs, very out
+    // of focus near the camera, drifting slowly (parallax), and fine
+    // golden dust predominating in a band through the centre-right
+    // and lower half, the top-right corner emptier.
+    const bokeh = Array.from({ length: 14 }, () => ({
+      x: w * (0.25 + Math.random() * 0.75),
+      y: hh * (0.15 + Math.random() * 0.75),
+      r: w * (0.03 + Math.random() * 0.05),
+      vx: (Math.random() - 0.3) * 4,
+      vy: -(1 + Math.random() * 2.5),
+      a: 0.07 + Math.random() * 0.07,
       ph: Math.random() * Math.PI * 2,
-      big: i < 8,
     }));
-    const orbs = [
-      { x: 0.34, y: 0.52, r: 0.30, dx: -0.05, dy: 0.01 },
-      { x: 0.86, y: 0.16, r: 0.17, dx: 0.04, dy: -0.02 },
-      { x: 0.94, y: 0.86, r: 0.20, dx: 0.05, dy: 0.03 },
-      { x: 0.08, y: 0.92, r: 0.15, dx: -0.03, dy: 0.04 },
-      { x: 0.62, y: 0.94, r: 0.12, dx: 0.02, dy: 0.05 },
-      { x: 0.10, y: 0.10, r: 0.10, dx: -0.02, dy: -0.03 },
-    ];
+    const dust = Array.from({ length: 260 }, () => {
+      let x = 0;
+      let y = 0;
+      do {
+        x = Math.pow(Math.random(), 0.8) * w;
+        // A diffuse band from the centre down, thinning at the top.
+        y = hh * (0.58 + (Math.random() + Math.random() - 1) * 0.42);
+      } while (x > w * 0.74 && y < hh * 0.3 && Math.random() < 0.8);
+      const roll = Math.random();
+      return {
+        x,
+        y: Math.max(0, Math.min(hh, y)),
+        r: Math.random() < 0.12 ? 2 + Math.random() * 2 : 0.6 + Math.random() * 1.1,
+        c: roll < 0.75 ? '242,212,146' : roll < 0.93 ? '255,244,224' : '190,216,248',
+        vx: 2 + Math.random() * 6,
+        vy: -(1 + Math.random() * 3.5),
+        ph: Math.random() * Math.PI * 2,
+        tw: 500 + Math.random() * 900,
+        // The spiral in (his ask, after the preview video): born
+        // scattered, each point turns around the centre while its
+        // radius shrinks to a small ring where the mark is born,
+        // then settles back out to its drifting home above. Staggered
+        // starts and end radii keep it a gathering, not a drain.
+        a0: Math.random() * Math.PI * 2,
+        r0: (0.16 + Math.pow(Math.random(), 0.7) * 0.62) * w,
+        endR: 26 + Math.random() * 90,
+        delay: Math.random() * 0.32,
+      };
+    });
+    let due = 0;
     const frame = (now) => {
+      // 30 fps: slow dust and beams look the same, half the frames.
+      if (now < due) { raf = requestAnimationFrame(frame); return; }
+      due = now + 1000 / 30 - 3;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       ctx.clearRect(0, 0, w, hh);
       if (mode === 'dust') {
-        // Dust gathers over the first seconds, then stays sparse.
-        const gather = Math.min(1, (now - dustAt) / 3200);
-        const count = Math.floor(dust.length * (0.25 + 0.75 * gather));
+        const gather = Math.min(1, (now - dustAt) / 3000);
+        gain += (gainWant - gain) * Math.min(1, dt * 1.4);
+        if (ps5.ok) ps5.gain = gain * gather;
+        beam += (beamWant - beam) * Math.min(1, dt * 1.6);
         ctx.globalCompositeOperation = 'lighter';
+        // Diagonal light beams from the top-left corner, fading by
+        // the middle of the screen, as rays through the dust. One
+        // soft sprite (faded sideways and along its length), drawn
+        // three times at slight offsets.
+        if (!frame.beamSprite) {
+          const c = document.createElement('canvas');
+          c.width = 256;
+          c.height = 512;
+          const g2 = c.getContext('2d');
+          const side = g2.createLinearGradient(0, 0, 256, 0);
+          side.addColorStop(0, 'rgba(175,205,240,0)');
+          side.addColorStop(0.5, 'rgba(175,205,240,1)');
+          side.addColorStop(1, 'rgba(175,205,240,0)');
+          g2.fillStyle = side;
+          g2.fillRect(0, 0, 256, 512);
+          g2.globalCompositeOperation = 'destination-in';
+          const along = g2.createLinearGradient(0, 0, 0, 512);
+          along.addColorStop(0, 'rgba(0,0,0,1)');
+          along.addColorStop(0.75, 'rgba(0,0,0,0)');
+          g2.fillStyle = along;
+          g2.fillRect(0, 0, 256, 512);
+          frame.beamSprite = c;
+        }
+        ctx.save();
+        ctx.rotate(0.62);
+        ctx.globalAlpha = 0.085 * beam * gather;
+        for (let i = 0; i < 3; i++) {
+          const bw = w * (0.16 + i * 0.09);
+          ctx.drawImage(frame.beamSprite, -w * 0.16 + i * w * 0.14, -hh * 0.35, bw, hh * 1.5);
+        }
+        ctx.restore();
+        ctx.globalAlpha = 1;
+        // The spiral: over the dust phase the points turn around the
+        // centre (where the mark will be born) while gathering in,
+        // a gentle acceleration, about a turn and a quarter; once
+        // the mark is born the turn stops and every point eases back
+        // out to its drifting home, so the effect settles floating
+        // around the mark with no jump. The bokeh discs follow the
+        // same turn, slower and shallower (parallax).
+        const cx = w / 2;
+        const cy = hh / 2;
+        const clamp01 = (v) => Math.max(0, Math.min(1, v));
+        const smooth = (v) => v * v * (3 - 2 * v);
+        const spiral = clamp01((now - dustAt) / 2450);
+        const settleRaw = bornAt ? clamp01((now - bornAt) / 1500) : 0;
+        const settle = 1 - Math.pow(1 - settleRaw, 3);
+        const bokehTurn = 0.55 * smooth(spiral) * (1 - settle);
+        const bokehPull = 1 - 0.28 * smooth(spiral) * (1 - settle);
+        for (const p of bokeh) {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          if (p.y < -p.r) { p.y = hh + p.r * 0.5; p.x = w * (0.25 + Math.random() * 0.75); }
+          if (p.x > w + p.r) p.x = -p.r * 0.5;
+          const dx = (p.x - cx) * bokehPull;
+          const dy = (p.y - cy) * bokehPull;
+          const cos = Math.cos(bokehTurn);
+          const sin = Math.sin(bokehTurn);
+          const bx = cx + dx * cos - dy * sin;
+          const by = cy + dx * sin + dy * cos;
+          const tw = 0.8 + 0.2 * Math.sin(now / 1400 + p.ph);
+          // One pre-rendered teal disc for all of them (the gradient was
+          // rebuilt 14 times a frame); alpha carries each disc's strength.
+          if (!frame.bokehSprite) {
+            const c = document.createElement('canvas');
+            c.width = c.height = 128;
+            const g2 = c.getContext('2d');
+            const g = g2.createRadialGradient(64, 64, 0, 64, 64, 64);
+            g.addColorStop(0, 'rgba(28,61,77,1)');
+            g.addColorStop(0.7, 'rgba(28,61,77,0.45)');
+            g.addColorStop(1, 'rgba(28,61,77,0)');
+            g2.fillStyle = g;
+            g2.fillRect(0, 0, 128, 128);
+            frame.bokehSprite = c;
+          }
+          ctx.globalAlpha = p.a * tw * gather;
+          ctx.drawImage(frame.bokehSprite, bx - p.r, by - p.r, p.r * 2, p.r * 2);
+          ctx.globalAlpha = 1;
+        }
+        const count = Math.floor(dust.length * (0.55 + 0.45 * gather));
         for (let i = 0; i < count; i++) {
           const p = dust[i];
           p.x += p.vx * dt;
           p.y += p.vy * dt;
-          if (p.y < -16) { p.y = hh + 12; p.x = Math.random() * w; }
-          if (p.x < -16) p.x = w + 12;
-          if (p.x > w + 16) p.x = -12;
-          const tw = 0.55 + 0.45 * Math.sin(now / 900 + p.ph);
-          const c = p.gold ? '255,214,140' : '235,242,255';
-          if (p.big) {
-            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.6);
-            g.addColorStop(0, `rgba(${c},${0.20 * tw * gather})`);
-            g.addColorStop(1, `rgba(${c},0)`);
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r * 2.6, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = `rgba(${c},${0.75 * tw * gather})`;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          if (p.y < -8) { p.y = hh + 6; p.x = Math.random() * w; }
+          if (p.x > w + 8) p.x = -6;
+          const si = clamp01((spiral - p.delay) / (1 - p.delay));
+          const angle = p.a0 + 7.2 * Math.pow(si, 1.55) + 0.5 * settleRaw;
+          const radius = p.r0 + (p.endR - p.r0) * smooth(si);
+          const sx = cx + Math.cos(angle) * radius;
+          const sy = cy + Math.sin(angle) * radius * 0.56;
+          const px = sx + (p.x - sx) * settle;
+          const py = sy + (p.y - sy) * settle;
+          const tw = 0.5 + 0.5 * Math.sin(now / p.tw + p.ph);
+          const near = 0.75 + 0.45 * si * (1 - settle);
+          ctx.fillStyle = `rgba(${p.c},${Math.min(1, (0.22 + 0.58 * tw) * gather * near)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, p.r, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.globalCompositeOperation = 'source-over';
-      } else if (mode === 'orbs') {
-        // Orbs emerge from black, growing/drifting toward the camera.
-        const t = Math.min(1, (now - orbsAt) / 2100);
-        const ease = 1 - Math.pow(1 - t, 2);
-        for (const o of orbs) {
-          const cx = (o.x + o.dx * ease) * w;
-          const cy = (o.y + o.dy * ease) * hh;
-          const r = o.r * hh * (0.55 + 0.75 * ease);
-          const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.42, r * 0.05, cx, cy, r);
-          g.addColorStop(0, `rgba(120,205,255,${0.95 * ease})`);
-          g.addColorStop(0.35, `rgba(38,110,240,${0.95 * ease})`);
-          g.addColorStop(0.78, `rgba(10,38,150,${0.97 * ease})`);
-          g.addColorStop(1, `rgba(3,10,60,${0.98 * ease})`);
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.fill();
-          // Cyan rim light along the upper edge.
-          ctx.strokeStyle = `rgba(150,225,255,${0.55 * ease})`;
-          ctx.lineWidth = Math.max(1.5, r * 0.012);
-          ctx.beginPath();
-          ctx.arc(cx, cy, r * 0.985, Math.PI * 1.08, Math.PI * 1.72);
-          ctx.stroke();
-        }
       }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return {
-      dust() { mode = 'dust'; dustAt = performance.now(); },
-      orbs() { mode = 'orbs'; orbsAt = performance.now(); },
-      stop() { cancelAnimationFrame(raf); },
+      dust() {
+        mode = 'dust';
+        dustAt = performance.now();
+        gainWant = GAINS.dust;
+        if (ps5.ok) ps5.start();
+      },
+      setPhase(name) {
+        beamWant = BEAMS[name] ?? beamWant;
+        gainWant = GAINS[name] ?? gainWant;
+        if (name === 'born' && !bornAt) bornAt = performance.now();
+      },
+      toProfile(backdrop) {
+        cancelAnimationFrame(raf);
+        if (ps5.ok && backdrop) {
+          transferred = true;
+          ps5Canvas.classList.add('profile');
+          backdrop.append(ps5Canvas);
+          backdrop._introFx = ps5;
+          // Contained over the profile, easing down from the button
+          // screen's strength; destroyed with the backdrop.
+          ps5.gain = GAINS.profile;
+        } else ps5.destroy();
+      },
+      stop() {
+        cancelAnimationFrame(raf);
+        if (!transferred) ps5.destroy();
+      },
     };
   }
 
@@ -521,8 +695,8 @@ class Welcome {
         h('div', { class: 'ws-select', html: `<span data-glyph="confirm">${glyph('confirm')}</span><span>${t('Select')}</span>` })
       );
       this.powerBtn.addEventListener('mouseenter', () => mouseActive() && this.focusPower());
-      // The same golden backdrop, calmer: beams and shapes keep drifting
-      // behind the profile instead of the scene changing under it.
+      // The same dark backdrop as the opening, so the profile matches
+      // it instead of the scene changing colour under it.
       if (this.backdrop) this.backdrop.classList.add('profile');
       // The figure's first moment is here, with the welcome screen —
       // never on the dark logo or press-PS screens before it (the Home
@@ -736,11 +910,11 @@ class Welcome {
     this.el.classList.add('out');
     await sleep(320);
     this.stage.dimParticles();
-    // The backdrop flares once as it goes, so Home builds in out of the
-    // same light rather than over a scene that simply switched off.
-    if (this.backdrop) this.backdrop.classList.add('surge', 'out');
+    // The backdrop simply fades as Home builds in — no flare, no flash.
+    if (this.backdrop) this.backdrop.classList.add('out');
     await sleep(380);
     this.el.remove();
+    destroyBackdropFx(this.backdrop);
     if (this.backdrop) this.backdrop.remove();
   }
 }

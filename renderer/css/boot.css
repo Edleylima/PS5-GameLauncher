@@ -103,6 +103,20 @@
   opacity: 0;
 }
 
+/* V7.0 direct opening/profile: the stage's own light and particles stay
+   off, so the PS5 theme light backdrop is the whole scene and every
+   screen matches the next (his TV test washed bright blue/green). */
+.boot-stage.direct-dark {
+  background: #01030a;
+}
+.boot-stage.direct-dark .bs-particles,
+.boot-stage.direct-dark .bs-base,
+.boot-stage.direct-dark .bs-beam,
+.boot-stage.direct-dark .bs-source,
+.boot-stage.direct-dark .bs-floor {
+  opacity: 0;
+}
+
 @keyframes beamBreath {
   from { opacity: 0.86; }
   to { opacity: 1; }
@@ -167,8 +181,8 @@ body.booting.views-ready .boot-stage {
   top: 14.4rem;
   font-size: 5.6rem;
   letter-spacing: 0.005em;
-  /* Lit by the same golden backdrop the logo and disc handed over. */
-  text-shadow: 0 0 3rem rgba(255, 226, 170, 0.3);
+  /* Lit by the same dark backdrop the opening handed over. */
+  text-shadow: 0 0 3rem rgba(190, 210, 240, 0.18);
 }
 
 .ws-sub {
@@ -570,19 +584,15 @@ body.booting.views-ready .boot-stage {
 }
 .cold-boot.direct.out { opacity: 0; }
 
-/* The shared backdrop: near-black teal, the golden field, slow beams
-   turning behind the centre, a flare at the mark, sparks born around it
-   and the four shapes floating. It starts dark; the sparks seed around
-   the logo, the gold blooms, and it stays lit through press and profile,
-   surging once as each stage hands over to the next and fading only as
-   Home builds in. Transform/opacity throughout (the one filter is the
-   mark's own glow), so the RX 580 draws it without breaking a sweat. */
+/* The shared backdrop: the PS5 theme's own background light carried over from the intro
+   shade (.cb-theme-light), with sparse white/golden sparks over it.
+   It is already matching under the opening, so the profile comes in
+   with no colour jump, and it only fades as Home builds in.
+   Transform/opacity throughout, so the RX 580 draws it easily. */
 .cb-backdrop {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  /* Its own paint boundary: the turning beams and drifting gold never
-     repaint anything outside the backdrop. */
   contain: layout paint;
   background: #000;
   z-index: 1;
@@ -595,97 +605,27 @@ body.booting.views-ready .boot-stage {
   opacity: 0;
   transition: opacity 1.6s var(--ease);
   background:
-    radial-gradient(ellipse 55% 45% at 50% 42%, rgba(38, 92, 98, 0.22), transparent 70%),
-    radial-gradient(circle 0.35rem at 18% 30%, rgba(255, 214, 130, 0.95), transparent 70%),
-    radial-gradient(circle 0.25rem at 78% 22%, rgba(255, 224, 160, 0.9), transparent 70%),
-    radial-gradient(circle 0.45rem at 64% 68%, rgba(255, 205, 110, 0.85), transparent 70%),
-    radial-gradient(circle 0.22rem at 32% 76%, rgba(255, 230, 175, 0.9), transparent 70%),
-    radial-gradient(circle 0.3rem at 88% 58%, rgba(255, 214, 130, 0.8), transparent 70%),
-    radial-gradient(circle 0.2rem at 8% 62%, rgba(255, 224, 160, 0.85), transparent 70%),
-    radial-gradient(circle 0.28rem at 46% 16%, rgba(255, 214, 130, 0.8), transparent 70%),
-    radial-gradient(circle 0.24rem at 55% 88%, rgba(255, 230, 175, 0.85), transparent 70%),
-    radial-gradient(circle 0.18rem at 26% 48%, rgba(255, 220, 150, 0.85), transparent 70%),
-    radial-gradient(circle 0.2rem at 70% 38%, rgba(255, 214, 130, 0.8), transparent 70%),
-    radial-gradient(circle 0.16rem at 40% 30%, rgba(255, 230, 175, 0.8), transparent 70%),
-    radial-gradient(circle 0.2rem at 84% 80%, rgba(255, 220, 150, 0.8), transparent 70%),
-    radial-gradient(circle 0.15rem at 12% 84%, rgba(255, 214, 130, 0.75), transparent 70%),
-    radial-gradient(circle 0.18rem at 60% 10%, rgba(255, 224, 160, 0.8), transparent 70%),
-    radial-gradient(circle 0.9rem at 22% 58%, rgba(255, 214, 130, 0.16), transparent 70%),
-    radial-gradient(circle 1.1rem at 74% 44%, rgba(255, 224, 160, 0.14), transparent 70%),
-    radial-gradient(circle 0.7rem at 52% 24%, rgba(255, 205, 110, 0.15), transparent 70%),
-    radial-gradient(circle 0.26rem at 36% 62%, rgba(255, 230, 175, 0.9), transparent 70%),
-    radial-gradient(circle 0.3rem at 66% 30%, rgba(255, 214, 130, 0.9), transparent 70%),
-    radial-gradient(circle 0.22rem at 44% 82%, rgba(255, 220, 150, 0.85), transparent 70%),
-    radial-gradient(circle 0.24rem at 92% 36%, rgba(255, 230, 175, 0.85), transparent 70%),
-    linear-gradient(115deg, transparent 30%, rgba(255, 220, 150, 0.05) 45%, transparent 60%),
-    linear-gradient(65deg, transparent 55%, rgba(110, 180, 185, 0.04) 70%, transparent 85%),
-    linear-gradient(180deg, #03161b 0%, #020d11 55%, #010507 100%);
+    radial-gradient(circle 0.22rem at 18% 30%, rgba(255, 230, 190, 0.5), transparent 70%),
+    radial-gradient(circle 0.18rem at 78% 22%, rgba(240, 246, 255, 0.45), transparent 70%),
+    radial-gradient(circle 0.26rem at 64% 68%, rgba(255, 224, 170, 0.4), transparent 70%),
+    radial-gradient(circle 0.16rem at 32% 76%, rgba(240, 246, 255, 0.4), transparent 70%),
+    radial-gradient(circle 0.2rem at 88% 58%, rgba(255, 230, 190, 0.38), transparent 70%),
+    radial-gradient(circle 0.15rem at 8% 62%, rgba(240, 246, 255, 0.38), transparent 70%),
+    radial-gradient(circle 0.18rem at 46% 16%, rgba(255, 230, 190, 0.4), transparent 70%),
+    radial-gradient(circle 0.16rem at 55% 88%, rgba(240, 246, 255, 0.36), transparent 70%),
+    radial-gradient(ellipse 85% 70% at 38% 42%, rgba(255, 226, 170, 0.05), transparent 70%);
   animation: cbGoldDrift 14s ease-in-out infinite alternate;
   will-change: transform, opacity;
 }
 .cb-backdrop.gold .cb-gold { opacity: 1; }
+/* Nothing invisible animating: the gold field and the sparks wait,
+   paused, while the opaque opening covers the backdrop, and only wake
+   when the profile comes in (.gold, boot.js). */
+.cb-backdrop:not(.gold) .cb-gold,
+.cb-backdrop:not(.gold) .cb-sparks span { animation-play-state: paused; }
 @keyframes cbGoldDrift {
   from { transform: translate3d(-0.6%, 0.4%, 0) scale(1.02); }
   to { transform: translate3d(0.6%, -0.4%, 0) scale(1.05); }
-}
-
-/* Light beams turning slowly behind the centre, masked to a soft disc so
-   they read as rays in haze, not a pinwheel. They come up with the gold,
-   keep turning (calmer) behind the profile, and flare on a surge. */
-.cb-beams {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  width: 130rem;
-  height: 130rem;
-  margin: -65rem 0 0 -65rem;
-  will-change: transform, opacity;
-  border-radius: 50%;
-  background: repeating-conic-gradient(
-    from 0deg,
-    rgba(255, 220, 150, 0) 0deg 7deg,
-    rgba(255, 220, 150, 0.042) 10deg,
-    rgba(255, 220, 150, 0) 14deg 24deg,
-    rgba(140, 210, 215, 0.03) 27deg,
-    rgba(255, 220, 150, 0) 31deg 42deg
-  );
-  -webkit-mask: radial-gradient(closest-side, transparent 4%, #000 26%, rgba(0, 0, 0, 0.55) 55%, transparent 78%);
-  mask: radial-gradient(closest-side, transparent 4%, #000 26%, rgba(0, 0, 0, 0.55) 55%, transparent 78%);
-  opacity: 0;
-  transition: opacity 1.8s var(--ease);
-  animation: cbBeamsTurn 90s linear infinite;
-}
-.cb-backdrop.gold .cb-beams { opacity: 1; }
-.cb-backdrop.profile .cb-beams { opacity: 0.55; }
-.cb-backdrop.surge .cb-beams { opacity: 1; transition-duration: 0.35s; }
-@keyframes cbBeamsTurn {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-/* The flare at the mark's heart: a warm core that breathes while the
-   gold is up and bursts on each hand-over. */
-.cb-flare {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  width: 72rem;
-  height: 72rem;
-  margin: -36rem 0 0 -36rem;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(255, 236, 200, 0.34), rgba(255, 214, 130, 0.16) 42%, rgba(255, 205, 110, 0.05) 66%, transparent 78%);
-  opacity: 0;
-  transform: scale(0.72);
-  transition: opacity 1.4s var(--ease), transform 1.4s var(--ease-out);
-  will-change: transform, opacity;
-}
-.cb-backdrop.seed .cb-flare { opacity: 0.45; transform: scale(0.88); }
-.cb-backdrop.gold .cb-flare { opacity: 1; transform: scale(1); animation: cbFlareBreath 3.6s ease-in-out 1.4s infinite alternate; }
-.cb-backdrop.profile .cb-flare { opacity: 0.5; }
-.cb-backdrop.surge .cb-flare { opacity: 1; transform: scale(1.35); transition-duration: 0.4s; }
-@keyframes cbFlareBreath {
-  from { transform: scale(0.97); opacity: 0.82; }
-  to { transform: scale(1.05); opacity: 1; }
 }
 
 /* Sparks born around the mark: each span starts at the centre (its path
@@ -699,10 +639,9 @@ body.booting.views-ready .boot-stage {
   opacity: 0;
   transition: opacity 1.2s var(--ease);
 }
-.cb-backdrop.seed .cb-sparks { opacity: 0.75; }
-.cb-backdrop.gold .cb-sparks { opacity: 1; }
-.cb-backdrop.profile .cb-sparks { opacity: 0.6; }
-.cb-backdrop.surge .cb-sparks { opacity: 1; transition-duration: 0.3s; }
+.cb-backdrop.seed .cb-sparks { opacity: 0.5; }
+.cb-backdrop.gold .cb-sparks { opacity: 0.65; }
+.cb-backdrop.profile .cb-sparks { opacity: 0.5; }
 .cb-sparks span {
   position: absolute;
   left: 50%;
@@ -711,41 +650,15 @@ body.booting.views-ready .boot-stage {
   height: var(--s, 0.4rem);
   margin: calc(var(--s, 0.4rem) / -2);
   border-radius: 50%;
-  background: radial-gradient(closest-side, #fff6e0, rgba(255, 214, 130, 0.9) 55%, transparent);
+  background: radial-gradient(closest-side, rgba(255, 250, 238, 0.85), rgba(255, 224, 170, 0.45) 55%, transparent);
   opacity: 0;
   animation: cbSpark var(--t, 4s) ease-out infinite;
 }
 @keyframes cbSpark {
   0% { transform: translate3d(0, 0, 0) scale(0.4); opacity: 0; }
-  12% { opacity: 1; }
-  55% { opacity: 0.85; }
+  12% { opacity: 0.75; }
+  55% { opacity: 0.6; }
   100% { transform: translate3d(var(--dx, 0), var(--dy, -10rem), 0) scale(0.15); opacity: 0; }
-}
-
-/* The four shapes, floating and slowly turning at two depths. */
-.cb-backdrop .cb-float {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  transition: opacity 1.6s var(--ease);
-  color: rgba(255, 235, 200, 0.2);
-  font-weight: 300;
-  line-height: 1;
-}
-.cb-backdrop.gold .cb-float { opacity: 1; }
-.cb-backdrop.profile .cb-float { opacity: 0.7; }
-.cb-float span { position: absolute; animation: cbFloat 9s ease-in-out infinite alternate; }
-.cb-float .f0 { left: 13%; top: 20%; font-size: 6.4rem; }
-.cb-float .f1 { right: 15%; top: 28%; font-size: 5.6rem; }
-.cb-float .f2 { left: 21%; bottom: 18%; font-size: 5.2rem; }
-.cb-float .f3 { right: 23%; bottom: 24%; font-size: 6rem; }
-.cb-float .f4 { left: 34%; top: 12%; font-size: 3.2rem; color: rgba(255, 235, 200, 0.13); }
-.cb-float .f5 { right: 33%; bottom: 12%; font-size: 3.6rem; color: rgba(255, 235, 200, 0.13); }
-.cb-float .f6 { left: 7%; bottom: 38%; font-size: 3rem; color: rgba(255, 235, 200, 0.11); }
-.cb-float .f7 { right: 8%; top: 52%; font-size: 3.4rem; color: rgba(255, 235, 200, 0.11); }
-@keyframes cbFloat {
-  from { transform: translateY(0.9rem) rotate(-4deg); }
-  to { transform: translateY(-0.9rem) rotate(4deg); }
 }
 
 /* The mark itself, alive: the panes light one by one with a small
@@ -975,24 +888,34 @@ body.booting.views-ready .boot-stage {
   opacity: 0.6;
 }
 
-/* The V69 intro (views/boot.js ColdBoot.runDirect), recreated from the
+/* The intro (V6.9, darkened in V7.0) (views/boot.js ColdBoot.runDirect), recreated from the
    reference video Edley sent: navy/black gradient lighter at the right
    and bottom-right, diffuse light from the top-left, the small health
    notice, sparse dust (canvas), then our Windows mark small and white
    in a thin luminous ring at the exact centre (ring ~11% of the width,
    mark ~5%) with the line small at ~17% height, breathing halo only.
-   The press fades to near black and the blue orbs (canvas) carry into
-   the profile. */
+   The press fades to near black and the dark backdrop carries into
+   the profile over the same dark backdrop. */
 .cold-boot.direct.intro { background: #000; overflow: hidden; }
 .cb-intro-shade {
   position: absolute;
   inset: 0;
   opacity: 0;
   transition: opacity 2.2s linear;
-  background:
-    radial-gradient(ellipse 75% 60% at 12% -8%, rgba(150, 180, 230, 0.20), transparent 62%),
-    radial-gradient(ellipse 80% 70% at 108% 108%, rgba(52, 84, 150, 0.34), transparent 66%),
-    linear-gradient(100deg, #01030a 0%, #04102a 58%, #0a1e44 100%);
+  background: #000;
+}
+/* The PS5 theme's own background light (ui/ps5light.js entry 0), the
+   opening's and profile's ground instead of a blue wash of our own. */
+.cb-theme-light {
+  position: absolute;
+  inset: 0;
+  /* Half size, scaled up: the light is a soft gradient with no detail
+     to lose, and its WebGL buffer drops to a quarter of the pixels. */
+  width: 50%;
+  height: 50%;
+  transform: scale(2);
+  transform-origin: 0 0;
+  display: block;
 }
 .cold-boot.direct.intro.shade .cb-intro-shade { opacity: 1; }
 .cb-intro-canvas {
@@ -1001,6 +924,21 @@ body.booting.views-ready .boot-stage {
   width: 100%;
   height: 100%;
 }
+/* The opening's own PS5 Effect (views/boot.js): the console's flakes
+   over the PS5 theme light, under the 2D beams/dust. Carried into the
+   profile backdrop contained; Home's effect is a separate canvas. */
+.cb-intro-ps5fx {
+  position: absolute;
+  inset: 0;
+  /* Half size, scaled up: out-of-focus flakes lose nothing and the
+     WebGL buffer drops to a quarter of the pixels. */
+  width: 50%;
+  height: 50%;
+  transform: scale(2);
+  transform-origin: 0 0;
+  transition: opacity 1.2s linear;
+}
+.cb-backdrop .cb-intro-ps5fx.profile { opacity: 0.85; }
 .cb-intro-warning {
   position: absolute;
   left: 18%;
@@ -1010,7 +948,7 @@ body.booting.views-ready .boot-stage {
   font-size: 2.15rem;
   font-weight: 300;
   line-height: 1.5;
-  color: rgba(235, 240, 250, 0.88);
+  color: rgba(228, 233, 242, 0.82);
   opacity: 0;
   transition: opacity 0.9s linear;
 }
@@ -1019,11 +957,11 @@ body.booting.views-ready .boot-stage {
   position: absolute;
   left: 0;
   right: 0;
-  top: 16.5%;
+  top: 39%;
   text-align: center;
   font-size: 2.15rem;
   font-weight: 300;
-  color: rgba(240, 245, 252, 0.92);
+  color: rgba(235, 240, 248, 0.88);
   opacity: 0;
   transition: opacity 1.4s linear;
 }
@@ -1031,13 +969,32 @@ body.booting.views-ready .boot-stage {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 21.5rem;
-  height: 21.5rem;
-  margin: -10.75rem 0 0 -10.75rem;
+  width: 13rem;
+  height: 13rem;
+  margin: -6.5rem 0 0 -6.5rem;
   display: grid;
   place-items: center;
   opacity: 0;
-  transition: opacity 1.6s linear;
+  transform: scale(0.62);
+  transition: opacity 1.4s linear, transform 2s var(--ease), filter 1.4s linear;
+}
+/* Born small, expands with its glow, shrinks and greys almost away,
+   then returns small under the button line (second reference video). */
+.cold-boot.direct.intro.born .cb-intro-mark { opacity: 1; transform: scale(0.78); }
+.cold-boot.direct.intro.expand .cb-intro-mark { opacity: 1; transform: scale(1.12); }
+.cold-boot.direct.intro.dim .cb-intro-mark {
+  opacity: 0.22;
+  transform: scale(0.8);
+  filter: grayscale(1);
+}
+/* The button line fades in above and the pair stays exactly as it
+   was — same size, same place in the centre, no drop, no shrink
+   (his ask after the theme-light video). scale(0.92) is the settled
+   size it already had in the dim phase right before the line. */
+.cold-boot.direct.intro.press .cb-intro-mark {
+  opacity: 1;
+  transform: scale(0.92);
+  filter: none;
 }
 .cold-boot.direct.intro.press .cb-intro-prompt,
 .cold-boot.direct.intro.press .cb-intro-mark { opacity: 1; }
@@ -1045,15 +1002,15 @@ body.booting.views-ready .boot-stage {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 0.16rem solid rgba(235, 245, 255, 0.85);
-  box-shadow: 0 0 1.8rem rgba(170, 205, 255, 0.45), inset 0 0 1.8rem rgba(170, 205, 255, 0.28);
+  border: 0.12rem solid rgba(232, 240, 252, 0.8);
+  box-shadow: 0 0 0 0.55rem rgba(232, 240, 252, 0.1), 0 0 1.6rem rgba(170, 200, 245, 0.28), inset 0 0 1.2rem rgba(170, 200, 245, 0.12);
   animation: cbIntroBreathe 3.6s ease-in-out infinite alternate;
 }
 .cb-intro-halo {
   position: absolute;
   inset: -38%;
   border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(190, 215, 255, 0.20), rgba(140, 180, 240, 0.07) 55%, transparent 74%);
+  background: radial-gradient(closest-side, rgba(185, 208, 248, 0.09), rgba(140, 175, 235, 0.03) 55%, transparent 74%);
   animation: cbIntroBreathe 3.6s ease-in-out infinite alternate;
 }
 @keyframes cbIntroBreathe {
@@ -1066,10 +1023,48 @@ body.booting.views-ready .boot-stage {
   width: 100%;
   height: auto;
   color: #f4f7fc;
-  filter: drop-shadow(0 0 0.9rem rgba(200, 225, 255, 0.55));
+  filter: drop-shadow(0 0 0.7rem rgba(200, 222, 252, 0.3));
 }
-/* The press: everything fades to near black, the orbs take the canvas,
-   then the whole intro fades into the profile backdrop. */
+/* The centre (his ask after the spiral video, corrected: "Não os
+   efeitos continua"): the dust, flakes, bokeh and beams carry on
+   around as they were, and only the two sit in the middle — the
+   ring around the icon and the icon itself, both white and pulsing
+   softly, until the button screen, where the same pair pulses under
+   the line. No halo, no sheen, no grey dimming competing there. */
+.cold-boot.direct.intro.settled .cb-intro-halo {
+  /* The strong white glow, pre-drawn as one radial layer pulsing by
+     opacity/scale only — box-shadow/drop-shadow repainted every frame
+     of the pulse on a weak CPU. Same presence around ring and icon. */
+  inset: -62%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.34) 36%, rgba(255, 255, 255, 0.5) 46%, rgba(255, 255, 255, 0.18) 62%, transparent 78%);
+  animation: cbIntroPulse 2.4s ease-in-out infinite;
+}
+.cold-boot.direct.intro.settled .cb-intro-ring {
+  border-color: #fff;
+  box-shadow: none;
+  animation: cbIntroPulse 2.4s ease-in-out infinite;
+}
+.cold-boot.direct.intro.settled .cb-intro-logo-wrap {
+  animation: cbIntroPulse 2.4s ease-in-out infinite;
+}
+.cold-boot.direct.intro.settled .cb-intro-logo {
+  color: #fff;
+  filter: none;
+}
+.cold-boot.direct.intro.settled .cb-pane { fill-opacity: 1; }
+.cold-boot.direct.intro.settled .cb-pane-shade,
+.cold-boot.direct.intro.settled .cb-sheen { display: none; }
+.cold-boot.direct.intro.settled.dim .cb-intro-mark {
+  opacity: 1;
+  transform: scale(0.92);
+  filter: none;
+}
+@keyframes cbIntroPulse {
+  0%, 100% { opacity: 0.88; transform: scale(0.985); }
+  50% { opacity: 1; transform: scale(1.02); }
+}
+/* The press: everything fades to near black, then the whole intro
+   fades into the matching profile backdrop. No orbs (V7.0). */
 .cold-boot.direct.intro.press.accepted .cb-intro-shade,
 .cold-boot.direct.intro.press.accepted .cb-intro-prompt,
 .cold-boot.direct.intro.press.accepted .cb-intro-mark {
@@ -1077,7 +1072,9 @@ body.booting.views-ready .boot-stage {
   transition-duration: 0.95s;
 }
 .cold-boot.direct.intro.accepted .cb-intro-canvas { transition: opacity 0.95s linear; opacity: 0; }
-.cold-boot.direct.intro.orbs .cb-intro-canvas { transition: none; opacity: 1; }
 .cold-boot.direct.intro.out { opacity: 0; transition: opacity 0.65s linear; }
 .reduce-motion .cb-intro-ring,
-.reduce-motion .cb-intro-halo { animation: none; }
+.reduce-motion .cb-intro-halo,
+.reduce-motion .cold-boot.direct.intro.settled .cb-intro-ring,
+.reduce-motion .cold-boot.direct.intro.settled .cb-intro-halo,
+.reduce-motion .cold-boot.direct.intro.settled .cb-intro-logo-wrap { animation: none; }
