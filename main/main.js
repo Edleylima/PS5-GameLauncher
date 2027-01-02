@@ -51,6 +51,7 @@ const DEFAULT_SETTINGS = {
   epicOwned: true,
   homeStore: true,
   sgdbKey: '',
+  sgdbResolutionFilter: 'all',
   artSource: 'steam',
   tileStyle: 'auto',
   // Home
@@ -169,6 +170,7 @@ const DEFAULT_SETTINGS = {
   profileName: 'Player',
   avatar: 0,
   avatarImage: null,
+  avatarGlyph: null,
   avatar3d: true,
   avatarOnBoot: true,
   avatarWhere: 'main',
@@ -177,6 +179,7 @@ const DEFAULT_SETTINGS = {
   avatarModelFor: null,
   avatarStockModel: null,
   avatarStockModelFor: null,
+  avatarPropWhiteBox: [],
   profiles: [],
   profileId: null,
   // Debug mode (renderer/js/debug.js): records hitches for troubleshooting
@@ -1267,6 +1270,13 @@ function start() {
     const g = library.find(id);
     return g ? library.fetchMetadata([g], { force: true }) : null;
   });
+  ipcMain.handle('game:refreshInfo', (_e, id) => {
+    const g = library.find(id);
+    if (!g) return null;
+    g.noSteamMatch = false;
+    if (g.source !== 'steam') g.steamAppId = null;
+    return library.fetchMetadata([g], { force: true });
+  });
   ipcMain.handle('game:setMatch', (_e, id, appid) => library.setMatch(id, appid));
   // Game theme music (main/thememusic.js, from YouTube with yt-dlp): what
   // plays for a game, its audio, and videos to choose from in Options › Theme Music.
@@ -1307,6 +1317,19 @@ function start() {
     await fs.promises.copyFile(src, path.join(bgDir, name));
     return { url: `app://art/theme-background/${name}`, name: path.basename(src) };
   });
+  // A library game's cached background art as the Home background: copied
+  // out of the artwork cache, like profile:pickArt. Plain file name only.
+  ipcMain.handle('background:fromArt', async (_e, gameId, file) => {
+    const dir = String(gameId || '').replace(/[^a-z0-9_-]/gi, '_');
+    const base = path.basename(String(file || ''));
+    if (!dir || base !== String(file || '') || !/\.(png|jpe?g|webp|gif)$/i.test(base)) return null;
+    const src = path.join(artDir, dir, base);
+    if ((await files.kind(src)) !== 'file') return null;
+    const name = `${Date.now().toString(36)}${path.extname(base).toLowerCase()}`;
+    await fs.promises.mkdir(bgDir, { recursive: true });
+    await fs.promises.copyFile(src, path.join(bgDir, name));
+    return { url: `app://art/theme-background/${name}` };
+  });
   ipcMain.handle('background:fromSgdb', async (_e, artworkId, kind) => {
     const url = await sgdb.artwork(settings.data.sgdbKey, kind === 'grid' ? 'grid' : 'hero', artworkId);
     await fs.promises.mkdir(bgDir, { recursive: true });
@@ -1340,6 +1363,20 @@ function start() {
   ipcMain.handle('profile:pickImage', async (_e, src) => {
     if (!IMAGE.test(String(src)) || (await files.kind(src)) !== 'file') return null;
     const name = `${Date.now().toString(36)}${path.extname(src).toLowerCase()}`;
+    await fs.promises.mkdir(avatarDir, { recursive: true });
+    await fs.promises.copyFile(src, path.join(avatarDir, name));
+    return `app://avatar/${name}`;
+  });
+  // A library game's cached artwork as the profile picture: copied out of
+  // the artwork cache into the profile folder, so it survives the game or
+  // its art leaving. Only a plain file name inside that game's art folder.
+  ipcMain.handle('profile:pickArt', async (_e, gameId, file) => {
+    const dir = String(gameId || '').replace(/[^a-z0-9_-]/gi, '_');
+    const base = path.basename(String(file || ''));
+    if (!dir || base !== String(file || '') || !IMAGE.test(base)) return null;
+    const src = path.join(artDir, dir, base);
+    if ((await files.kind(src)) !== 'file') return null;
+    const name = `${Date.now().toString(36)}${path.extname(base).toLowerCase()}`;
     await fs.promises.mkdir(avatarDir, { recursive: true });
     await fs.promises.copyFile(src, path.join(avatarDir, name));
     return `app://avatar/${name}`;
@@ -2319,6 +2356,7 @@ function start() {
   ipcMain.handle('store:tags', (_e, lang) => steamStore.tags(lang));
   ipcMain.handle('store:app', (_e, appid, lang) => steamStore.app(appid, lang));
   ipcMain.handle('store:gameNews', (_e, lang) => steamStore.gameNews(lang));
+  ipcMain.handle('store:players', (_e, appid) => steamStore.players(appid));
   ipcMain.handle('trailer:state', (_e, id) => (library.find(id) ? trailers.readMeta(artDir, id) : null));
   ipcMain.handle('trailer:download', (_e, id, movie) => {
     if (!library.find(id)) throw new Error('This game is no longer in your library.');

@@ -3074,3 +3074,64 @@ html.font-sst .pom-profile .pom-item {
   color: rgba(255, 236, 180, 0.92);
   text-shadow: 0 0 3rem rgba(255, 190, 70, 0.45), 0 0.4rem 1.8rem rgba(0, 0, 0, 0.65);
 }
+
+/* Visual picture picker (ui/imagepicker.js): thumbnails + big preview,
+   for the profile picture, wallpapers, Steam background art and themes.
+   Nothing is chosen by name alone. */
+.ip-panel { width: min(178rem, 94vw); }
+.ip-note { margin-left: auto; font-size: 2.2rem; color: var(--text-3); }
+.ip-body { flex: 1; display: flex; gap: 4rem; min-height: 0; }
+.ip-preview { flex: none; width: 52rem; display: flex; flex-direction: column; align-items: center; gap: 2rem; padding-top: 1rem; }
+.ip-preview-frame {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 2rem; overflow: hidden;
+  background: #111319; box-shadow: 0 2rem 5rem rgba(0, 0, 0, 0.55);
+}
+.ip-preview.round .ip-preview-frame { width: 38rem; aspect-ratio: 1; border-radius: 50%; }
+.ip-preview-drawn {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 16rem; font-weight: 600; color: #fff;
+}
+.ip-preview-drawn svg { width: 16rem; height: 16rem; }
+.ip-preview-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ip-preview-name { font-size: 3.6rem; font-weight: 600; text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-preview-sub { font-size: 2.3rem; color: var(--text-3); text-align: center; }
+.ip-scroll { flex: 1; overflow-x: hidden; overflow-y: auto; padding: 1.8rem; margin: -1.8rem; scrollbar-width: none; }
+.ip-scroll::-webkit-scrollbar { display: none; }
+.ip-grid { display: grid; gap: 2.6rem; }
+.ip-card {
+  position: relative; display: flex; flex-direction: column; gap: 0.8rem; padding: 0 0 1.6rem;
+  text-align: left; border-radius: 1.6rem; background: rgba(24, 26, 33, 0.85);
+  transition: transform 0.3s var(--ease-out), background 0.2s; --fx-r: 1.6rem;
+  animation: fadeUp 0.45s var(--ease-out) backwards;
+}
+.ip-card.focused { transform: scale(1.03); background: rgba(40, 43, 54, 0.96); }
+.ip-thumb {
+  position: relative; aspect-ratio: 16 / 9; border-radius: 1.6rem 1.6rem 0 0; overflow: hidden;
+  background: #111319; display: grid; place-items: center; color: #fff;
+}
+.ip-thumb.round { aspect-ratio: 1; border-radius: 50%; margin: 1.6rem 3.2rem 0; }
+.ip-thumb svg { width: 6rem; height: 6rem; }
+.ip-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ip-initial { font-size: 6rem; font-weight: 600; }
+.ip-name { padding: 0 1.6rem; font-size: 2.4rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-sub { padding: 0 1.6rem; font-size: 1.9rem; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Picking a picture in the file browser: thumbnails in the rows and a
+   big preview of the focused file beside the list. */
+.fb-win.fb-images .fb-list-wrap { right: 31rem; }
+.fb-images .fb-row { gap: 1.4rem; padding: 0 1.6rem 0 1.2rem; }
+.fb-images .fb-name { font-size: 2.4rem; }
+.fb-images .fb-meta { font-size: 1.9rem; }
+.fb-preview {
+  position: absolute; top: 14rem; right: 2.8rem; width: 25.5rem; bottom: 11.4rem;
+  display: flex; flex-direction: column; gap: 1.6rem; align-items: center; justify-content: center;
+}
+.fb-preview[hidden] { display: none; }
+.fb-preview-img {
+  max-width: 100%; max-height: 78%; border-radius: 1.6rem; object-fit: contain;
+  box-shadow: 0 1.6rem 4rem rgba(0, 0, 0, 0.55); opacity: 0; transition: opacity 0.25s var(--ease);
+}
+.fb-preview.has .fb-preview-img { opacity: 1; }
+.fb-preview-name { font-size: 2.2rem; color: var(--text-3); text-align: center; word-break: break-all; }
+.fb-images .fb-icon { width: 5.6rem; }
+.fb-images .fb-icon img { width: 100%; height: 100%; object-fit: cover; border-radius: 0.8rem; }

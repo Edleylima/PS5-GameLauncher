@@ -288,6 +288,21 @@
   font-weight: 600;
 }
 
+/* Wishlist tiles: the store it is saved from, and the price when added,
+   on their own line so they never clip off the tile's edge. */
+.sp-wish-store {
+  display: block;
+  color: var(--text-3);
+  font-size: 0.82em;
+  margin-top: 0.15rem;
+}
+
+.sp-wish-added {
+  display: block;
+  color: var(--text-3);
+  font-size: 0.82em;
+}
+
 .sp-owned,
 .sp-soon {
   display: inline-flex;

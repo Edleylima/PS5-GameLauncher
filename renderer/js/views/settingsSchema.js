@@ -7,17 +7,19 @@ import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateS
 import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { epicItems, loadEpic } from '../epic.js';
 import { xboxItems, loadXbox } from '../xbox.js';
-import { AVATARS } from '../ui/avatar.js';
 import { SONA_CREDIT } from '../ui/sona.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
 import { withBuiltinPacks } from '../sound.js';
 import { exploreBackgroundList } from '../ps5media.js';
-import { APPEARANCES, appearance, designBannerOn } from '../appearance.js';
+import { appearance, designBannerOn } from '../appearance.js';
 import { openGallery } from './gallery.js';
 import { emit, on } from '../state.js';
 import { LANGUAGES } from '../i18n.js';
-import { activeProfileId, pickProfileImage, updateProfile } from '../profiles.js';
+import { activeProfileId } from '../profiles.js';
+import { openProfilePicturePicker } from '../ui/profilepicker.js';
+import { openWallpaperPicker, exploreBackgroundLabel } from '../ui/wallpaperpicker.js';
+import { openDesignPicker, designLabel } from '../ui/designpicker.js';
 import { connectedPads } from '../input.js';
 import { refreshDualsense, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
 import { chooseCustomBackground, customBackgroundLabel } from '../ui/themebackground.js';
@@ -28,6 +30,7 @@ import { loadEncoders, encoderItems } from './captureEncoders.js';
 import { clearAchievementsCache, achievementsUnlockedTotal } from '../ui/achievements.js';
 import { profileLevel } from '../profilelevel.js';
 import { gamesIn, playtimeOf } from '../state.js';
+import { wishlistList } from '../ui/wishlist.js';
 import {
   sys,
   setVolume,
@@ -1192,6 +1195,7 @@ const NOTIFY_KINDS = [
   { id: 'capture', label: 'Captures', icon: 'fCaptures' },
   { id: 'downloads', label: 'Downloads', icon: 'download' },
   { id: 'library', label: 'Library and Artwork', icon: 'library' },
+  { id: 'store', label: 'Store and Wishlist', icon: 'bag' },
   { id: 'system', label: 'System', icon: 'settings' },
 ];
 
@@ -1349,6 +1353,41 @@ export function buildSchema(router) {
   const cats = [
     guideCategory(router),
     notificationsCategory(),
+    {
+      id: 'store',
+      label: 'Store',
+      icon: 'bag',
+      desc: 'Steam and Epic stores, and your wishlist',
+      sections: [
+        {
+          label: 'Wishlist',
+          items: () => [
+            {
+              type: 'toggle',
+              label: 'Wishlist Sale Alerts',
+              desc: 'When a game on your wishlist goes on sale, or its discount grows, the launcher warns you. Prices are checked only when Home or a store opens — never while a game runs, nothing watches in the background.',
+              get: () => state.settings.wishlistAlerts !== false,
+              set: (v) => setSetting('wishlistAlerts', v),
+            },
+            { type: 'info', label: 'Games on Wishlist', value: String(wishlistList().length) },
+            { type: 'note', label: 'The wishlist lives in this launcher, for Steam and Epic games together, marked by store. It does not change your Steam or Epic account wishlist. Add games from a store tile’s Options or a game’s page; buying still opens the real store.' },
+          ],
+        },
+        {
+          label: 'Downloads',
+          items: () => [
+            {
+              type: 'toggle',
+              label: 'Paused Download Notice',
+              desc: 'When the launcher starts and a download was left paused — PC turned off, power cut — Home announces it once with its percent, so you can resume it in Downloads where it stopped. It does not repeat every start; only a changed state announces again.',
+              get: () => state.settings.pausedDownloadNotice !== false,
+              set: (v) => setSetting('pausedDownloadNotice', v),
+            },
+            { type: 'note', label: 'Paused and queued downloads are remembered across restarts, with their progress and queue order, even with Steam or Epic closed. Finished or cancelled downloads leave the list by themselves. Nothing downloads by itself and nothing watches while you play.' },
+          ],
+        },
+      ],
+    },
     {
       id: 'library',
       label: 'Library',
@@ -1603,6 +1642,12 @@ export function buildSchema(router) {
             onOff('exploreMostPlayed', 'Most Played Card', 'The big Most Played card in Explore, with L1 / R1 to walk through your games by play time.'),
             onOff('exploreYearReview', 'Year Review Card', 'The Year Review card in Explore: hours played, your most played game, achievements unlocked and how many games entered the library. It is worked out only when you open it; nothing runs in the background. Turn it off here after you have seen it.'),
             onOff('explorePc', 'This PC Card', 'The This PC card in Explore, with your processor, graphics card, memory and system.'),
+            onOff('exploreFriends', 'Friends Card', 'The Friends card in Explore.'),
+            onOff('exploreDownloads', 'Downloads Card', 'The Downloads card in Explore, with the current download and its progress.'),
+            onOff('exploreStorage', 'Storage Card', 'The storage card in Explore, with free space on your drives.'),
+            onOff('exploreRecent', 'Recently Played Card', 'The Recently Played card in Explore.'),
+            onOff('explorePad', 'Controller Card', 'The controller card in Explore, with battery and connection.'),
+            onOff('exploreCaptures', 'Captures Card', 'The Captures card in Explore, with your screenshots and clips.'),
             onOff('exploreAutoCards', 'Cards Pass by Themselves', 'What’s New, Game News and Most Played advance on their own in Explore. They only move while Explore is in front with no game running, and L1 / R1 holds a card still for a while.'),
           ],
         },
@@ -1822,12 +1867,12 @@ export function buildSchema(router) {
           label: 'Design',
           items: () => [
             {
-              type: 'choice',
-              key: 'appearance',
-              label: 'Design',
+              type: 'action',
+              label: 'Design…',
               icon: 'sparkle',
-              options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
-              desc: 'Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme with its official key art standing still behind Home. It also changes the background light and the colours. Sound effects stay as set in Sound › Sound Effects.',
+              value: designLabel(),
+              desc: 'Pick a PlayStation generation design, as in the PS5’s 30th Anniversary update, or a game theme with its official key art standing still behind Home — chosen by seeing each theme, not by name. It also changes the background light and the colours. Sound effects stay as set in Sound › Sound Effects.',
+              run: () => openDesignPicker(),
             },
             // With a design picked: what else it may change.
             ...(appearance() === 'ps5'
@@ -1847,7 +1892,7 @@ export function buildSchema(router) {
               label: 'Home Background',
               icon: 'image',
               value: customBackgroundLabel(),
-              desc: 'Your own picture behind Home’s first screen, in place of the theme’s art, with the theme effect still over it. Pick an image already on this PC, or search a game name on SteamGridDB for its background art. A selected game’s own art still shows on its tile. Back to Default returns to the theme’s background.',
+              desc: 'Your own picture behind Home’s first screen, in place of the theme’s art, with the theme effect still over it. Choose by seeing it: wallpapers from your library games, the Explore wallpapers, official Steam background art, a SteamGridDB search, or an image file on this PC. A selected game’s own art still shows on its tile. Back to Default returns to the theme’s background.',
               run: (el) => chooseCustomBackground(el),
             },
             {
@@ -1864,11 +1909,12 @@ export function buildSchema(router) {
             ...(exploreBackgroundList().length
               ? [
                   {
-                    type: 'choice',
-                    key: 'exploreBackground',
-                    label: 'Explore Background',
-                    options: [{ value: '', label: 'Theme Background' }, ...exploreBackgroundList().map((b) => ({ value: b.id, label: b.label }))],
-                    desc: 'Shown behind Explore on Home, as on the PS5.',
+                    type: 'action',
+                    label: 'Explore Background…',
+                    icon: 'image',
+                    value: exploreBackgroundLabel(),
+                    desc: 'Shown behind Explore on Home, as on the PS5 — chosen by seeing each wallpaper, with a big preview.',
+                    run: () => openWallpaperPicker('explore'),
                   },
                 ]
               : []),
@@ -2124,29 +2170,12 @@ export function buildSchema(router) {
             onOff('profileLevel', 'Profile Level', 'Your level beside your avatar and profile name, from hours played and achievements unlocked. It is calculated when the profile shows; nothing runs while you play.'),
             { type: 'info', label: 'Level', value: (() => { const p = profileLevel(gamesIn('game').reduce((n, g) => n + playtimeOf(g), 0), achievementsUnlockedTotal()); return `Level ${p.level} · ${p.hours}h · ${p.unlocked}`; })() },
             {
-              type: 'choice',
-              key: 'avatar',
-              label: 'Avatar Color',
-              options: AVATARS.map((_, i) => ({ value: i, label: t('Color {n}', { n: i + 1 }) })),
-            },
-            {
               type: 'action',
-              label: state.settings.avatarImage ? 'Change Picture…' : 'Choose Picture…',
+              label: 'Profile Picture…',
               icon: 'image',
-              run: () => pickProfileImage(activeProfileId()),
+              desc: 'Choose by seeing it: characters and covers from the games in your library, classics drawn by the launcher, or a picture file of your own. Confirm applies, Back cancels.',
+              run: () => openProfilePicturePicker(activeProfileId()),
             },
-            state.settings.avatarImage
-              ? {
-                  type: 'action',
-                  label: 'Remove Picture',
-                  icon: 'close',
-                  run: async () => {
-                    const old = state.settings.avatarImage;
-                    await updateProfile(activeProfileId(), { image: null });
-                    api.removeProfileImage(old).catch(() => {});
-                  },
-                }
-              : null,
             { type: 'note', label: 'Add more users, or switch between them, on the welcome screen when the launcher starts.' },
           ],
         },

@@ -3088,6 +3088,8 @@ html[data-appearance^="game-"][data-theme-icons] .tb-avatar{border-radius:var(--
 .qi-downloads { grid-area: downloads; }
 .qi-achievements { grid-area: achievements; }
 .qi-news { grid-area: news; }
+.qi-wishlist { grid-area: news; }
+.qi-wishlist .qi-icon { color: #ff7d9c; }
 .qi-system { grid-area: system; }
 .qi-countdown { grid-area: countdown; }
 /* December 31 only (V69): the countdown takes the bottom row's first two

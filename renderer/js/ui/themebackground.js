@@ -17,6 +17,8 @@
 
 import { api, state, setSetting, pushNotification } from '../state.js';
 import { customBackground, backgroundFit } from '../appearance.js';
+import { openWallpaperPicker, applyCustomBackground } from './wallpaperpicker.js';
+import { openImagePicker } from './imagepicker.js';
 import { optionsMenu, textDialog } from './dialogs.js';
 import { pickImage } from './filebrowser.js';
 import { steamGridDBPicker } from './steamgriddb.js';
@@ -30,14 +32,7 @@ export function customBackgroundLabel() {
 
 const clean = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-async function apply(next) {
-  const prev = customBackground();
-  // A new picture keeps the fit the user already tuned.
-  if (next && prev) next = { ...backgroundFit(prev), ...next };
-  await setSetting('customBackground', next);
-  // The replaced picture's file goes (the setting no longer points at it).
-  if (prev && prev.url && (!next || next.url !== prev.url)) api.backgroundRemove(prev.url).catch(() => {});
-}
+const apply = applyCustomBackground;
 
 /** Background Fit: how the picture meets the screen, tuned step by step. */
 async function chooseBackgroundFit(anchor) {
@@ -106,17 +101,29 @@ async function chooseSteamArt(anchor) {
     pushNotification({ error: true, title: "Can't change background", body: t('No games found. Try another name.'), icon: 'info', template: 'A' });
     return;
   }
-  const pick = await optionsMenu({
+  // Seen, not named: each result shows its official Steam background.
+  await openImagePicker({
     title: 'Official Steam Art',
-    anchor,
-    items: results.map(hit => ({ value: hit.appid, label: hit.name, icon: 'image', hint: 'Official Steam background' })),
+    shape: 'wide',
+    cols: 3,
+    categories: [{
+      id: 'steam', label: 'Steam', note: 'Official Steam background',
+      items: results.map((hit) => ({
+        id: String(hit.appid),
+        name: hit.name,
+        sub: 'Official Steam background',
+        src: `https://cdn.cloudflare.steamstatic.com/steam/apps/${hit.appid}/library_hero.jpg`,
+        data: hit,
+      })),
+    }],
+    onPick: async (item) => {
+      const saved = await api.backgroundFromSteam(item.data.appid);
+      if (!saved || !saved.url) throw new Error('The artwork could not be downloaded. Please try again.');
+      await apply({ url: saved.url, name: item.data.name || wanted, source: 'steam' });
+      pushNotification({ title: 'Background updated', body: item.data.name || '', icon: 'image', silent: false });
+      return true;
+    },
   });
-  if (!pick) return;
-  const hit = results.find(r => r.appid === pick.value);
-  const saved = await api.backgroundFromSteam(pick.value);
-  if (!saved || !saved.url) throw new Error('The artwork could not be downloaded. Please try again.');
-  await apply({ url: saved.url, name: hit?.name || wanted, source: 'steam' });
-  pushNotification({ title: 'Background updated', body: hit?.name || '', icon: 'image', silent: false });
 }
 
 /** The Home Background row's menu. anchor: the settings row it opens beside. */
@@ -127,6 +134,8 @@ export async function chooseCustomBackground(anchor) {
       title: 'Home Background',
       anchor,
       items: [
+        { value: 'library', label: 'Wallpapers From My Games…', icon: 'image', hint: 'Background art from the games in your library, seen before choosing' },
+        { value: 'explore', label: 'Explore Wallpapers…', icon: 'image', hint: 'Shown behind Explore on Home, seen before choosing' },
         { value: 'file', label: 'Your Own Image…', icon: 'image', hint: 'An image already on this PC' },
         ...(state.settings.sgdbKey?.trim() || state.info?.sgdb
           ? [{ value: 'sgdb', label: 'Choose from SteamGridDB…', icon: 'image', hint: 'Search a game name for its background art' }]
@@ -138,6 +147,10 @@ export async function chooseCustomBackground(anchor) {
     });
     if (!choice) return; // Back: one step, to Appearance.
     try {
+      if (choice.value === 'library' || choice.value === 'explore') {
+        await openWallpaperPicker(choice.value === 'explore' ? 'explore' : 'games');
+        continue;
+      }
       if (choice.value === 'fit') {
         await chooseBackgroundFit(anchor);
         continue;

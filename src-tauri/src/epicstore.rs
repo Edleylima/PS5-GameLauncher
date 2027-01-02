@@ -229,6 +229,8 @@ fn price_of(item: &Value) -> Value {
                     None
                 },
                 "discount": pct,
+                "finalCents": d,
+                "originalCents": o,
             })
         }
         _ => Value::Null,
@@ -687,7 +689,12 @@ pub async fn query(q: &Value) -> Result<Value, String> {
     let keywords = q["keywords"].as_str().unwrap_or("").trim().chars().take(80).collect::<String>();
     let sort = q["sort"].as_str().unwrap_or("newest");
     let price = q["price"].as_str().unwrap_or("all");
-    let key = format!("{kind}|{start}|{count}|{keywords}|{sort}|{price}");
+    // Genre tag id and price cap (cents) from the filter panel: Epic's
+    // own `tag` and `priceRange` search variables. Only plain numbers
+    // pass, so nothing else can ride into the query.
+    let tag = q["tag"].as_u64().filter(|t| *t > 0).map(|t| t.to_string()).unwrap_or_default();
+    let price_cap = q["priceCap"].as_u64().filter(|c| *c > 0);
+    let key = format!("{kind}|{start}|{count}|{keywords}|{sort}|{price}|{tag}|{price_cap:?}");
     if let Some(hit) = cached(&key) {
         return Ok(hit);
     }
@@ -701,12 +708,15 @@ pub async fn query(q: &Value) -> Result<Value, String> {
             "count": count,
             "start": start,
             "keywords": "",
-            "tag": "",
+            "tag": tag.clone(),
             "onSale": false,
             "sortBy": "releaseDate",
             "sortDir": "DESC",
             "withPrice": true,
         });
+        if let Some(cap) = price_cap {
+            vars["priceRange"] = json!(format!("[,{cap}]"));
+        }
         if let (Some(vars), Some(extra)) = (vars.as_object_mut(), extra.as_object()) {
             vars.extend(extra.clone());
         }
@@ -730,7 +740,17 @@ pub async fn query(q: &Value) -> Result<Value, String> {
             items.truncate(12);
             json!({ "total": items.len(), "items": items })
         }
-        "deals" => search_store(base(json!({ "onSale": true, "sortBy": "effectiveDate", "sortDir": "DESC", "effectiveDate": format!("[,{}]", iso_now()) }))).await?,
+        "deals" => {
+            // Deals tab: on sale, with the panel's sort (Epic's own
+            // currentPrice for lowest price), genre tag and price cap.
+            let (sort_by, sort_dir) = match sort {
+                "priceAsc" => ("currentPrice", "ASC"),
+                "name" => ("title", "ASC"),
+                "newest" => ("releaseDate", "DESC"),
+                _ => ("effectiveDate", "DESC"),
+            };
+            search_store(base(json!({ "onSale": true, "sortBy": sort_by, "sortDir": sort_dir, "effectiveDate": format!("[,{}]", iso_now()) }))).await?
+        }
         "new" => search_store(base(json!({ "sortBy": "releaseDate", "sortDir": "DESC" }))).await?,
         "upcoming" => {
             // Truly coming soon: release date from now on, soonest first.
@@ -770,9 +790,11 @@ pub async fn query(q: &Value) -> Result<Value, String> {
             }
         }
         _ => {
-            // Browse: newest / name / deals / free, from the filter panel.
+            // Browse: newest / name / deals / lowest price / free, from
+            // the filter panel (genre tag and price cap ride in base).
             let (sort_by, sort_dir, on_sale) = match (sort, price) {
                 ("name", _) => ("title", "ASC", price == "sale"),
+                ("priceAsc", _) => ("currentPrice", "ASC", price == "sale"),
                 ("deals", _) | (_, "sale") => ("effectiveDate", "DESC", true),
                 _ => ("releaseDate", "DESC", false),
             };

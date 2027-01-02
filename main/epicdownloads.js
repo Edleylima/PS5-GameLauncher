@@ -80,6 +80,29 @@ function fmtBytes(n) {
   return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
 
+/** Written ("Gravados") bytes + total from an operation's progress,
+ *  any nesting/spelling (mirror of epicdownloads.rs written_of).
+ *  Absent stays 0: Gravados is omitted, never invented. */
+function writtenOf(progress) {
+  let written = 0;
+  let writeTotal = 0;
+  const norm = (k) => k.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const walk = (v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 6) return;
+    for (const [k, val] of Object.entries(v)) {
+      const n = Number(val);
+      if (n > 0) {
+        const key = norm(k);
+        if (['writtenbytes','byteswritten','written','stagedbytes','bytesstaged','committedbytes','bytescommitted','uncompressedbytes','bytesuncompressed','installedbytes','bytesinstalled','diskbytes','bytesondisk','writtenamount','amountwritten'].includes(key)) written = Math.max(written, n);
+        if (['installsize','writtensize','writesize','stagedsize','totalwrittenbytes','commitsize','installedsize','uncompressedsize','buildsize','totalbuildsize','totalsizeondisk','writtentotal','totalwritten'].includes(key)) writeTotal = Math.max(writeTotal, n);
+      }
+      walk(val, depth + 1);
+    }
+  };
+  walk(progress, 0);
+  return { written, writeTotal };
+}
+
 class EpicDownloads {
   /**
    * @param {object} o
@@ -303,8 +326,7 @@ class EpicDownloads {
             // Written bytes, only when the service reports them (Epic's
             // screen shows Gravado next to Baixado); absent stays 0 and
             // the screen hides the line instead of inventing a number.
-            const written = Number(stats.writtenBytes ?? stats.bytesWritten ?? stats.written) || 0;
-            const writeTotal = Number(stats.installSize ?? stats.writtenSize ?? stats.writeSize) || 0;
+            const { written, writeTotal } = writtenOf(op.progress);
             this.ops.set(key, { id: String(op.id || ''), done, total: Number(stats.downloadSize) || 0, written, writeTotal, state: String(stats.state || ''), bucket, at: now });
             const samples = (this.opSamples.get(key) || []).filter((x) => now - x.t <= 30000);
             if (!samples.length || samples[samples.length - 1].done !== done) samples.push({ t: now, done });
@@ -554,4 +576,4 @@ class EpicDownloads {
   }
 }
 
-module.exports = { EpicDownloads, utcMs, statusOf };
+module.exports = { EpicDownloads, utcMs, statusOf, writtenOf };

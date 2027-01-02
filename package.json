@@ -1,8 +1,8 @@
 {
   "name": "ps5-game-launcher",
   "productName": "PS5 Game Launcher",
-  "version": "2.70.0",
-  "description": "A controller-first game launcher for Windows with a PS5-style interface (custom V7.0 - abertura escura sem esferas, fogos coloridos, Wi-Fi só com redes ao alcance, Explorar sem cartão espremido e para baixo, página Epic completa e Downloads igual à Epic)",
+  "version": "2.71.0",
+  "description": "A controller-first game launcher for Windows with a PS5-style interface (custom V7.1 - loja Steam maior com fileiras preguiçosas, Ofertas e Procurar com filtros, mais informações na página do jogo, lista de desejos com aviso de promoção)",
   "main": "main/main.js",
   "private": true,
   "license": "MIT",

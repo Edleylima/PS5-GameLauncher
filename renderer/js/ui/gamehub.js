@@ -6,7 +6,7 @@ import { icon } from '../icons.js';
 import { api, artUrl, state, on, playtimeOf, lastActive, sourceName, gamesIn, sortGames, findGame, downloadFor, isInstalled, isAppEntry } from '../state.js';
 import { FocusList } from './overlay.js';
 import { mouseActive } from '../input.js';
-import { launchGame, gameOptions, isRunning } from './gameactions.js';
+import { launchGame, gameOptions, isRunning, exactNameMatch, fuzzyNameMatch } from './gameactions.js';
 import { addGameFolder, addGameFiles, showGameLocation } from './filebrowser.js';
 import { screenshotViewer, infoDialog } from './dialogs.js';
 import { tileArt } from './tiles.js';
@@ -18,6 +18,7 @@ import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, fmtDownloadBytes, st
 import { ExploreHub } from './explore.js';
 import { hasAchievements, cachedAchievements, achievementsFor, trophyBoxHtml, trophyCardHtml, openAchievements } from './achievements.js';
 import { openGameVideo, trailersEnabled, localizedDetails } from './gamevideo.js';
+import { playersNow, fmtPlayers, ptBrSupport } from './gameinfo.js';
 
 /*
  * Game logos are decoded before they go on screen. A picture the page shows
@@ -240,17 +241,55 @@ export class HubPanel {
     // fetched once per game (cached), after the selection settles so moving
     // through the row never spams Steam. Falls back to the saved text.
     clearTimeout(this.descTimer);
-    if (!isAppEntry(g) && !local) {
+    if (!isAppEntry(g)) {
+      // After the selection settles (never while sweeping the row): the
+      // localized description, the game-info rows (reviews, genre,
+      // controller, Portuguese) from the same cached details, and how
+      // many people are playing on Steam right now — one small ask,
+      // cached five minutes, omitted when Steam has no answer. Local
+      // games without a Steam id simply keep their local rows.
       this.descTimer = setTimeout(() => {
+        const cur = () => { const c = this.item && this.item.type === 'game' ? this.item.game : null; return c && c.id === g.id; };
+        if (g.steamAppId) {
+          playersNow(g.steamAppId).then((n) => {
+            if (!cur() || n == null) return;
+            this.playersInfo = { id: g.id, n };
+            const stats = this.main.querySelector('.hub-stats');
+            if (stats && !stats.querySelector('.hub-players')) {
+              stats.append(h('div', { class: 'pill hub-players', html: `${icon('qmParty')}<span>${escapeHtml(t('{n} playing now', { n: fmtPlayers(n) }))}</span>` }));
+            }
+            this.fillGameInfo(g, null);
+          }).catch(() => {});
+        }
+        // Unmatched game (abbreviated/variant name, empty Sobre): one
+        // light silent auto-match by name on open, exact/fuzzy only —
+        // never a picker out of nowhere, never in background.
+        if (!g.steamAppId && !(this.autoMatched ||= new Set()).has(g.id)) {
+          this.autoMatched.add(g.id);
+          api.searchSteam(g.name).then(async (results) => {
+            const hit = exactNameMatch(g.name, results) || fuzzyNameMatch(g.name, results);
+            if (hit && hit.appid) await api.setMatch(g.id, String(hit.appid));
+          }).catch(() => {});
+        }
+        // Partial match (Alien: Isolation: text+trailer, no art): one
+        // light completion fetch on open when cover/background is
+        // missing — art + pt-BR info together, trailer kept.
+        const art = g.art || {};
+        if ((!art.hero && !art.grid) && !(this.completedArt ||= new Set()).has(g.id)) {
+          this.completedArt.add(g.id);
+          api.refreshInfo(g.id).catch(() => {});
+        }
         localizedDetails(findGame(g.id) || g).then((d) => {
-          if (!d || !(d.about || d.short)) return;
-          this.localized = { id: g.id, about: d.about || '', short: d.short || '', details: d };
-          const cur = this.item && this.item.type === 'game' ? this.item.game : null;
-          if (!cur || cur.id !== g.id) return;
-          const descEl = this.main.querySelector('.hub-desc');
-          if (descEl) { descEl.textContent = d.short || d.about; descEl.classList.remove('dim'); }
-          const aboutEl = this.cardsTrack.querySelector('.card-about .about-text');
-          if (aboutEl) aboutEl.textContent = d.about || d.short;
+          if (!d) return;
+          if (d.about || d.short) this.localized = { id: g.id, about: d.about || '', short: d.short || '', details: d };
+          if (!cur()) return;
+          if (d.about || d.short) {
+            const descEl = this.main.querySelector('.hub-desc');
+            if (descEl) { descEl.textContent = d.short || d.about; descEl.classList.remove('dim'); }
+            const aboutEl = this.cardsTrack.querySelector('.card-about .about-text');
+            if (aboutEl) aboutEl.textContent = d.about || d.short;
+          }
+          this.fillGameInfo(g, d);
         }).catch(() => {});
       }, 450);
     }
@@ -311,7 +350,7 @@ export class HubPanel {
         cls: 'card-about',
         html: `
           <div class="card-head">${icon('info')}<span>${t('About')}</span></div>
-          <div class="about-text">${escapeHtml((local && (local.about || local.short)) || m.description || 'No description available yet. Use Options › Change Artwork › Find on Steam to match this game.')}</div>
+          <div class="about-text">${escapeHtml((local && (local.about || local.short)) || m.description || t('No description yet. Use Options › Find Cover and Information for This Game.'))}</div>
           <div class="card-foot">${escapeHtml([m.developer, m.released ? new Date(m.released).getFullYear() : ''].filter(Boolean).join(' · '))}</div>`,
         run: () => this.showDetails(g),
       },
@@ -353,6 +392,30 @@ export class HubPanel {
         ${isInstalled(g) ? `<div class="card-foot">${icon('external')} ${t('Open file location')}</div>` : ''}`,
       run: () => (isInstalled(g) ? showGameLocation(g) : this.showDetails(g)),
     });
+  }
+
+  /** Extra rows in the Game Details card, filled when Steam answers:
+   *  players now, reviews, genre, controller, Portuguese (Brazil).
+   *  Each row appears only with real data; nothing is invented. */
+  fillGameInfo(g, d) {
+    const kv = this.cardsTrack.querySelector('.card-details dl.kv');
+    if (!kv) return;
+    const add = (key, label, value) => {
+      if (!value || kv.querySelector(`[data-info="${key}"]`)) return;
+      const dt = h('dt', { text: t(label) }); dt.dataset.info = key;
+      kv.append(dt, h('dd', { text: String(value) }));
+    };
+    if (this.playersInfo && this.playersInfo.id === g.id) {
+      add('players', 'Players Now', t('{n} playing now', { n: fmtPlayers(this.playersInfo.n) }));
+    }
+    if (!d) return;
+    const review = d.review;
+    add('reviews', 'Reviews', review && review.label
+      ? `${review.label}${review.percent != null ? ` · ${review.percent}%` : ''}${review.count ? ` · ${Number(review.count).toLocaleString(language() === 'pt' ? 'pt-BR' : language())}` : ''}` : '');
+    add('genre', 'Genre', d.genres);
+    add('controller', 'Controller Support', d.controller === 'full' ? t('controller|Full') : d.controller === 'partial' ? t('controller|Partial') : '');
+    const ptbr = ptBrSupport(d.languages);
+    add('ptbr', 'Portuguese (Brazil)', ptbr === 'dubbed' ? t('Yes, with dubbing') : ptbr === 'text' ? t('Yes, no dubbing') : ptbr === 'absent' ? t('Not available') : '');
   }
 
   trophyCard(g, d) {
@@ -628,6 +691,10 @@ export class HubPanel {
       ['Publisher', (d.publishers || []).join(', ') || m.publisher],
       ['Franchise', m.franchise],
       ['Genre', d.genres],
+      ['Players Now', this.playersInfo && this.playersInfo.id === g.id ? t('{n} playing now', { n: fmtPlayers(this.playersInfo.n) }) : ''],
+      ['Reviews', d.review && d.review.label ? `${d.review.label}${d.review.percent != null ? ` · ${d.review.percent}%` : ''}` : ''],
+      ['Controller Support', d.controller === 'full' ? t('controller|Full') : d.controller === 'partial' ? t('controller|Partial') : ''],
+      ['Portuguese (Brazil)', (() => { const s = ptBrSupport(d.languages); return s === 'dubbed' ? t('Yes, with dubbing') : s === 'text' ? t('Yes, no dubbing') : s === 'absent' ? t('Not available') : ''; })()],
       ['Features', d.features],
       ['Released', d.released || (m.released ? fmtDate(m.released) : '')],
       ['Source', sourceName(g)],

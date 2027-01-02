@@ -27,7 +27,8 @@ const VIDEO = /\.(mp4|mkv|webm|avi|mov|wmv)$/i;
 const AUDIO = /\.(mp3|wav|ogg|flac|m4a|aac|opus)$/i;
 const ROM = /\.(nsp|xci|nro|nca|iso|cso|chd|rvz|wbfs|cia|3ds|nds|gba|gbc|gb|sfc|smc|nes|n64|z64|bin|cue)$/i;
 // Their own icon (what Explorer shows), fetched for the rows on screen.
-const OWN_ICON = /\.(exe|lnk|url|ico)$/i;
+// Pictures show themselves too (thumbnail + preview), not name-only.
+const OWN_ICON = /\.(exe|lnk|url|ico|png|jpe?g|webp|gif|bmp)$/i;
 const ROWS_ABOVE = 3;
 
 const join = (dir, name) => (/[\\/]$/.test(dir) ? dir + name : `${dir}\\${name}`);
@@ -129,15 +130,22 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       });
       return el;
     });
+    // Picking a picture: a big preview of the focused file beside the
+    // list, so it is chosen by seeing it, not by file name alone.
+    const pickingImages = mode === 'file' && exts && exts.some((e) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(e));
+    const previewImg = h('img', { class: 'fb-preview-img', alt: '' });
+    const previewName = h('div', { class: 'fb-preview-name' });
+    const preview = h('div', { class: 'fb-preview' }, previewImg, previewName);
+    preview.hidden = !pickingImages;
     const hints = h('div', { class: 'fb-hints' });
     const foot = h('div', { class: 'fb-foot' }, h('div', { class: 'fb-btns' }, ...btns), hints);
-    const win = h('div', { class: 'fb-win' }, titleEl, crumbs, placesEl, listWrap, empty, filter, foot);
+    const win = h('div', { class: `fb-win${pickingImages ? ' fb-images' : ''}` }, titleEl, crumbs, placesEl, listWrap, preview, empty, filter, foot);
     const root = h('div', { class: 'overlay fb-overlay' }, h('div', { class: 'fb-dim' }), win);
     overlayLight.use(win);
 
     let rowEls = [];
     let placeEls = [];
-    const listNav = new FocusList([], { onChange: () => scroll() });
+    const listNav = new FocusList([], { onChange: () => { scroll(); updatePreview(); } });
     const placeNav = new FocusList([], { onChange: (el) => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) });
     const btnNav = new FocusList(btns);
 
@@ -266,6 +274,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       markPlace();
       paint();
       scroll(true);
+      updatePreview();
       loadIcons();
       if (ghost) {
         if (!origin) origin = rowPoint(anim === 'out' ? listNav.current : null);
@@ -315,7 +324,29 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       placeEls.forEach((el, i) => el.classList.toggle('active', i === best));
     }
 
-    // The programs' own icons, for the rows on screen.
+    let previewFor = null;
+    function updatePreview() {
+      if (!pickingImages) return;
+      const el = listNav.current;
+      const e = el && el._entry;
+      if (!e || e.dir || !IMAGE.test(e.name)) {
+        previewFor = null;
+        previewImg.removeAttribute('src');
+        previewName.textContent = '';
+        preview.classList.remove('has');
+        return;
+      }
+      previewName.textContent = e.name;
+      if (previewFor === el._path) return;
+      previewFor = el._path;
+      api.fsIcon(el._path).then((url) => {
+        if (done || previewFor !== el._path) return;
+        if (url) { previewImg.src = url; preview.classList.add('has'); }
+        else { previewImg.removeAttribute('src'); preview.classList.remove('has'); }
+      }).catch(() => {});
+    }
+
+    // The programs' own icons (and pictures' thumbnails), for rows on screen.
     let iconTimer = null;
     function loadIcons() {
       clearTimeout(iconTimer);

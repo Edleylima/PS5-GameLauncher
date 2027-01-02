@@ -1,13 +1,14 @@
 // Uses the Sound Themes browser's panel, tabs, cards and focus navigation.
 import { h, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
-import { api, pushNotification } from '../state.js';
+import { api, pushNotification, state, setSetting } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { t } from '../i18n.js';
 import { mountOverlay, FocusList } from './overlay.js';
 import { optionsMenu, textDialog, screenshotViewer } from './dialogs.js';
 import { renderHints } from './glyphs.js';
+import { matchesResolution, resolutionLabel, resolutionOptions, nearestFallbacks, displaySize } from './sgdbfilter.js';
 
 const COLS = 4;
 const KINDS = [
@@ -32,21 +33,28 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
   const kinds = background ? [{ value: 'background', label: 'Backgrounds' }] : KINDS;
   return new Promise(resolve => {
     let term = game.name, selected = initial, kind = background ? 'background' : 'grid';
-    let page = 0, items = [], loading = false, exhausted = false, error = '';
+    let page = 0, items = [], allItems = [], loading = false, exhausted = false, error = '';
+    // Resolution filter (V7.1): remembered across opens, every tab and
+    // the wallpaper surface (same picker). Counts are the loaded
+    // results; more pages load while a filter shows too few.
+    const tv = displaySize();
+    let resFilter = state.settings.sgdbResolutionFilter || 'all';
     let generation = 0, busyId = null, editing = false, result = null;
     const applied = new Map();
     let nav = new FocusList([], { onChange: reveal });
+    let navActions = []; // one-press fallbacks in the empty state
     const tabs = kinds.map(k => h('button', { class: 'ss-tab', text: t(k.label), onclick: () => switchTab(k.value) }));
     const status = h('div', { class: 'ss-status', role: 'status', 'aria-live': 'polite' });
     const grid = h('div', { class: 'ss-grid' });
     const scroller = h('div', { class: 'ss-scroll' }, grid);
     const hints = h('div', { class: 'ss-hints' });
-    renderHints(hints, background ? [['confirm', 'Select'], ['x', 'Search'], ['back', 'Back']] : [['confirm', 'Select'], ['x', 'Search'], [['l1', 'r1'], 'Switch Tabs'], ['back', 'Close']]);
+    renderHints(hints, background ? [['confirm', 'Select'], ['x', 'Search'], ['y', 'Resolution'], ['back', 'Back']] : [['confirm', 'Select'], ['x', 'Search'], ['y', 'Resolution'], [['l1', 'r1'], 'Switch Tabs'], ['back', 'Close']]);
+    const filterBtn = h('button', { class: 'ss-tab sgdb-filter', onclick: () => askResolution() });
     const retry = h('button', { class: 'ss-tab', text: t('Retry'), onclick: () => load(!items.length) });
     const root = h('div', { class: 'overlay sound-store sgdb-store' },
       h('div', { class: 'ss-panel', role: 'dialog', 'aria-label': 'SteamGridDB' },
         h('div', { class: 'ss-head' }, h('div', { class: 'ss-title', text: 'SteamGridDB' }),
-          h('div', { class: 'ss-tabs' }, ...tabs), status),
+          h('div', { class: 'ss-tabs' }, ...tabs, filterBtn), status),
         scroller,
         h('div', { class: 'ss-foot' },
           h('div', { class: 'ss-credit', text: t('Artwork from the SteamGridDB community.') }),
@@ -66,6 +74,7 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
         if (!items.length && error) load(true);
         else choose(nav.index);
       } else if (action === 'x') askSearch();
+      else if (action === 'y') askResolution();
       else if (action === 'options' && error) load(!items.length);
       else if (action === 'l1' || action === 'r1') {
         const at = kinds.findIndex(k => k.value === kind);
@@ -106,7 +115,9 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
         b.classList.toggle('active', kinds[i].value === kind);
         b.setAttribute('aria-pressed', String(kinds[i].value === kind));
       });
-      status.textContent = error || (loading ? t('Loading…') : selected ? selected.name : `${t('Choose a game')} · ${term}`);
+      filterBtn.textContent = `${t('Resolution')}: ${t(resolutionLabel(resFilter, tv))}`;
+      filterBtn.classList.toggle('active', resFilter !== 'all');
+      status.textContent = error || (loading ? t('Loading…') : selected ? `${selected.name} · ${items.length}/${allItems.length}` : `${t('Choose a game')} · ${term}`);
       retry.hidden = !error;
     }
     function card(it, i) {
@@ -125,43 +136,104 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
       el.addEventListener('click', () => { if (busyId === null && !editing) { nav.set(i); choose(i); } });
       return el;
     }
-    function render(keep = false, appendFrom = 0) {
+    function render(keep = false) {
       const index = keep ? nav.index : 0;
-      if (!appendFrom) grid.replaceChildren();
+      items = allItems.filter((it) => matchesResolution(it, resFilter, tv));
+      grid.replaceChildren();
       grid.dataset.kind = selected ? kind : 'games';
-      // Append new pages without restarting the existing cards' animations.
-      const old = appendFrom ? nav.els : [];
-      const added = items.slice(appendFrom).map((it, i) => card(it, appendFrom + i));
-      grid.append(...added);
+      const els = items.map((it, i) => card(it, i));
+      navActions = items.map(() => null);
+      grid.append(...els);
+      if (!loading && !items.length && selected && resFilter !== 'all' && allItems.length && !error) {
+        // Honest empty state naming the filter, with one-press
+        // fallbacks: nearest same-aspect/larger sizes, then Todas.
+        grid.append(h('div', { class: 'ss-empty', text: t('No {filter} artwork for this game.', { filter: t(resolutionLabel(resFilter, tv)) }) }));
+        const fallbacks = [...nearestFallbacks(allItems, resFilter, tv),
+          { id: 'all', label: 'All Resolutions', count: allItems.length }];
+        fallbacks.forEach((f) => {
+          const apply = () => {
+            resFilter = f.id;
+            setSetting('sgdbResolutionFilter', resFilter).catch(() => {});
+            scroller.scrollTop = 0;
+            render();
+            fillFiltered();
+          };
+          const el = h('button', { class: 'ss-card fx sgdb-fallback' },
+            h('div', { class: 'ss-img', html: icon('image') }),
+            h('div', { class: 'ss-name', text: t(f.label) }),
+            h('div', { class: 'ss-meta' }, h('span', { text: t('{n} images', { n: f.count }) })));
+          const i = els.length;
+          el.addEventListener('mouseenter', () => { if (mouseActive() && busyId === null && !editing) nav.set(i); });
+          el.addEventListener('click', () => { if (busyId === null && !editing) apply(); });
+          els.push(el);
+          navActions.push(apply);
+          grid.append(el);
+        });
+      } else if (!loading && !items.length) {
+        grid.append(h('div', { class: 'ss-empty', text: error || t(selected ? 'No artwork found.' : 'No games found. Try another name.') }));
+      }
       nav.blur();
-      nav = new FocusList([...old, ...added], { index: Math.max(0, index), onChange: reveal });
-      if (!loading && !items.length) grid.append(h('div', { class: 'ss-empty', text: error || t(selected ? 'No artwork found.' : 'No games found. Try another name.') }));
+      nav = new FocusList(els, { index: Math.min(Math.max(0, index), Math.max(0, els.length - 1)), onChange: reveal });
       updateStatus();
+    }
+    async function askResolution() {
+      if (busyId !== null || editing || ctl.closed || !selected) return;
+      editing = true;
+      try {
+        // Counts must not lie: load the remaining pages (bounded)
+        // before counting, so a size is not judged on page one.
+        while (!exhausted && !ctl.closed && page < 9 && !error) {
+          const before = allItems.length;
+          await load(false);
+          if (allItems.length === before) break;
+        }
+        if (ctl.closed) return;
+        const plus = exhausted ? '' : '+';
+        await optionsMenu({ title: 'Resolution', anchor: filterBtn, items: resolutionOptions(allItems, tv).map((o) => ({
+          label: `${t(o.label)} (${o.count}${plus})`,
+          icon: o.id === resFilter ? 'check' : 'image',
+          run: () => {
+            resFilter = o.id;
+            setSetting('sgdbResolutionFilter', resFilter).catch(() => {});
+            scroller.scrollTop = 0;
+            render();
+            fillFiltered();
+          },
+        })) });
+      } finally { editing = false; fillFiltered(); }
+    }
+    // A filter showing too few keeps loading pages (bounded) so an
+    // exact size is not judged on the first page alone.
+    let fillPages = 0;
+    function fillFiltered() {
+      if (resFilter === 'all' || exhausted || loading || items.length >= 24 || fillPages >= 6) return;
+      fillPages++;
+      more();
     }
     async function load(reset) {
       if (ctl.closed || busyId !== null || (!reset && (loading || exhausted || !selected))) return;
       const token = reset ? ++generation : generation;
       const nextPage = reset ? 0 : page + 1;
       loading = true; error = '';
-      if (reset) { items = []; exhausted = false; scroller.scrollTop = 0; render(); }
+      if (reset) { allItems = []; items = []; fillPages = 0; exhausted = false; scroller.scrollTop = 0; render(); }
       else updateStatus();
       try {
         const result = selected ? await api.sgdbList(selected.id, kind, nextPage) : await api.sgdbSearch(term);
         if (ctl.closed || token !== generation) return;
-        const oldLength = items.length;
-        const ids = new Set(items.map(it => it.id));
+        const ids = new Set(allItems.map(it => it.id));
         const fresh = result.filter(it => !ids.has(it.id));
-        items = items.concat(fresh); page = nextPage;
+        allItems = allItems.concat(fresh); page = nextPage;
         exhausted = !selected || !fresh.length;
         loading = false;
-        render(!reset, reset ? 0 : oldLength);
+        render(!reset);
         // Backgrounds: keep filling the grid (next pages) until there is
         // plenty to choose from, instead of stopping at a handful.
         if (background && !exhausted && items.length < 48) more();
+        else fillFiltered();
       } catch (e) {
         if (ctl.closed || token !== generation) return;
         loading = false; error = errorText(e);
-        if (!items.length) render(); else updateStatus();
+        if (!allItems.length) render(); else updateStatus();
       }
     }
     function more() { if (!error && !editing && busyId === null) load(false); }
@@ -179,6 +251,7 @@ export async function steamGridDBPicker(game, { background = false } = {}) {
       } finally { editing = false; }
     }
     async function choose(i) {
+      if (navActions[i]) { sfx.select(); navActions[i](); return; }
       const it = items[i];
       if (!it || busyId !== null || editing || ctl.closed) return;
       sfx.select();

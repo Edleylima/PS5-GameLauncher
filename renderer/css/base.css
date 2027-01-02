@@ -1282,3 +1282,5 @@ body.asleep *::after,
 }
 .theme-fx.on,
 .theme-fx-ps5.on { opacity: 1; }
+.avatar .av-glyph { display: grid; place-items: center; }
+.avatar .av-glyph svg { width: 0.58em; height: 0.58em; }

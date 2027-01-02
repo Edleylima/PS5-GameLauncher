@@ -61,6 +61,7 @@ export class OfflineAvatar {
     const w = this.host.clientWidth || 320;
     const h = this.host.clientHeight || 480;
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    this.renderer.setClearColor(0x000000, 0); // transparent: Home shows through, never a box
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(w, h);
     // The exported figure is unlit (KHR_materials_unlit): its shading is

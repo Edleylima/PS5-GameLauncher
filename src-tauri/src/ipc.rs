@@ -332,6 +332,18 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             library::fetch_metadata(&app, vec![id], true).await;
             Ok(Value::Null)
         }
+        "game:refreshInfo" => {
+            // One game only, by its current name: forget the old
+            // "no match" verdict (an abbreviated Epic name earned it)
+            // and fetch cover/info again. Name/settings untouched.
+            let id = arg_str(&args, 0);
+            if library::find(&app, &id).is_none() {
+                return Ok(Value::Null);
+            }
+            library::clear_match_mark(&app, &id);
+            library::fetch_metadata(&app, vec![id], true).await;
+            Ok(Value::Null)
+        }
         "game:setMatch" => {
             let appid = match arg(&args, 1) {
                 Value::String(s) if !s.is_empty() => Some(s),
@@ -416,6 +428,25 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             tokio::fs::copy(&src, dir.join(&name)).await.map_err(|e| e.to_string())?;
             Ok(json!({ "url": format!("app://art/theme-background/{name}"), "name": crate::util::basename(&src) }))
         }
+        // A library game's cached background art as the Home background:
+        // copied out of the artwork cache, like profile:pickArt.
+        "background:fromArt" => {
+            let dir: String = arg_str(&args, 0).chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+            let file = arg_str(&args, 1);
+            let base = std::path::Path::new(&file).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            if dir.is_empty() || base != file || !IMAGE.is_match(&base) {
+                return Ok(Value::Null);
+            }
+            let src = l.dirs.art.join(&dir).join(&base);
+            if files::kind(&src.to_string_lossy()) != Some("file") {
+                return Ok(Value::Null);
+            }
+            let out = l.dirs.art.join("theme-background");
+            tokio::fs::create_dir_all(&out).await.map_err(|e| e.to_string())?;
+            let name = format!("{}{}", radix36(now_ms() as u64), crate::util::extname(&base));
+            tokio::fs::copy(&src, out.join(&name)).await.map_err(|e| e.to_string())?;
+            Ok(json!({ "url": format!("app://art/theme-background/{name}") }))
+        }
         "background:fromSgdb" => {
             let kind = match arg_str(&args, 1).as_str() { "grid" => "grid", _ => "hero" };
             let url = sgdb::artwork(setting(&app, "sgdbKey").as_str().unwrap_or(""), kind, &arg(&args, 0)).await?;
@@ -470,6 +501,26 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 return Ok(Value::Null);
             }
             let name = format!("{}{}", radix36(now_ms() as u64), crate::util::extname(&src));
+            tokio::fs::create_dir_all(&l.dirs.avatars).await.map_err(|e| e.to_string())?;
+            tokio::fs::copy(&src, l.dirs.avatars.join(&name)).await.map_err(|e| e.to_string())?;
+            Ok(json!(format!("app://avatar/{name}")))
+        }
+        // A library game's cached artwork as the profile picture: copied
+        // out of the artwork cache into the profile folder, so it survives
+        // the game or its art leaving. Only a plain file name inside that
+        // game's art folder.
+        "profile:pickArt" => {
+            let dir: String = arg_str(&args, 0).chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+            let file = arg_str(&args, 1);
+            let base = std::path::Path::new(&file).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            if dir.is_empty() || base != file || !IMAGE.is_match(&base) {
+                return Ok(Value::Null);
+            }
+            let src = l.dirs.art.join(&dir).join(&base);
+            if files::kind(&src.to_string_lossy()) != Some("file") {
+                return Ok(Value::Null);
+            }
+            let name = format!("{}{}", radix36(now_ms() as u64), crate::util::extname(&base));
             tokio::fs::create_dir_all(&l.dirs.avatars).await.map_err(|e| e.to_string())?;
             tokio::fs::copy(&src, l.dirs.avatars.join(&name)).await.map_err(|e| e.to_string())?;
             Ok(json!(format!("app://avatar/{name}")))
@@ -1325,6 +1376,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "store:tags" => crate::steamstore::tags(&s_or_empty(&arg(&args, 0))).await,
         "store:app" => crate::steamstore::app(&crate::util::js_str(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "store:gameNews" => crate::steamstore::game_news(&s_or_empty(&arg(&args, 0))).await,
+        "store:players" => crate::steamstore::players(&crate::util::js_str(&arg(&args, 0))).await,
         "epicstore:query" => crate::epicstore::query(&arg(&args, 0)).await,
         "epicstore:app" => crate::epicstore::app(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "trailer:state" => Ok(trailers::state(&app, &arg_str(&args, 0))),

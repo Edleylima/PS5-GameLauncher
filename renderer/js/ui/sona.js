@@ -122,6 +122,30 @@ export function avatarShouldShow({ enabled, asleep, hidden, home, welcome, onBoo
 }
 
 /**
+ * Whether edge pixels of a live-frame snapshot are an opaque white
+ * box instead of the transparent background the runtime promises.
+ * Some prop animations come back with a white backdrop (Edley's
+ * photo, 2027-01-01: the figure holding a red ball inside a big
+ * white square, only during those animations). The figure never
+ * reaches the frame's corners, so opaque near-white corners mean
+ * the backdrop, not the avatar. Samples are [r, g, b, a] 0-255.
+ */
+export function isWhiteBoxSamples(samples) {
+  if (!Array.isArray(samples) || samples.length < 4) return false;
+  const white = samples.filter((px) => Array.isArray(px) && px[3] > 200 && px[0] > 235 && px[1] > 235 && px[2] > 235);
+  return white.length >= Math.ceil(samples.length * 0.75);
+}
+
+/** The snapshot data URL in a runtime reply, whatever field it rode. */
+export function snapshotUrl(reply) {
+  if (!reply) return null;
+  for (const k of ['snapshot', 'png', 'url', 'data', 'image']) {
+    if (typeof reply[k] === 'string' && reply[k].startsWith('data:image')) return reply[k];
+  }
+  return null;
+}
+
+/**
  * One live-avatar frame, spoken to with postMessage exactly as the docs'
  * "without the helper" road describes — so no third-party script runs in
  * the launcher's page, only the frame. Every call is a promise; a call
@@ -218,6 +242,30 @@ export class SonaFrame {
     const r = isManifest(manifest) ? await this.call('avatar', { manifest }, 120000) : await this.call('starter', { gender: 1 }, 120000);
     if (clip) await this.play(clip).catch(() => {});
     return r && r.manifest ? r.manifest : manifest;
+  }
+
+  /**
+   * True only when a snapshot of the frame proves the white-box
+   * backdrop (see isWhiteBoxSamples). No snapshot, a slow answer or
+   * any doubt: false, and the figure stays — never hide a working
+   * animation on a guess.
+   */
+  async whiteBox() {
+    try {
+      const url = snapshotUrl(await this.call('snapshot', {}, 8000));
+      if (!url) return false;
+      const img = new Image();
+      await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const w = c.width - 1, h = c.height - 1;
+      const pts = [[2, 2], [w - 2, 2], [2, h - 2], [w - 2, h - 2], [w >> 1, 2], [w >> 1, h - 2], [2, h >> 1], [w - 2, h >> 1]];
+      return isWhiteBoxSamples(pts.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]));
+    } catch {
+      return false;
+    }
   }
 
   destroy() {

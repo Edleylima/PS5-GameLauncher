@@ -618,6 +618,62 @@ ${t('You’ll lose any unsaved progress.')}`,
   }
 }
 
+/** Name comparison for re-matching: case/accents/punctuation ignored. */
+export function normalizeGameName(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+export function exactNameMatch(name, results) {
+  const want = normalizeGameName(name);
+  const hits = (results || []).filter((r) => normalizeGameName(r.name) === want);
+  return hits.length === 1 ? hits[0] : null;
+}
+/** Token-set match for name variants ("Telltale Batman Season 1" vs
+ *  "Batman - The Telltale Series"): same meaningful tokens, season
+ *  words dropped. Only when exactly one candidate qualifies. */
+export function fuzzyNameMatch(name, results) {
+  const drop = new Set(['the', 'season', 'episode', 'series', '1', 'one']);
+  const tokens = (n) => new Set(normalizeGameName(n).split(' ').filter((w) => w && !drop.has(w)));
+  const want = tokens(name);
+  if (!want.size) return null;
+  const hits = (results || []).filter((r) => {
+    const got = tokens(r.name);
+    return got.size === want.size && [...want].every((w) => got.has(w));
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** Buscar informações deste jogo (Edley, 2027-01-01): re-match THIS game
+ *  only, by its current (corrected) name — an Epic game that arrived
+ *  with an abbreviated name never got cover/info, and the only refresh
+ *  was "download everything for everyone". Exact match applies at once;
+ *  ambiguous opens the picker with covers; no match keeps his name and
+ *  everything else. Name, playtime, favorite, hidden, pin and per-game
+ *  settings are never touched. */
+export async function refreshGameInfo(game) {
+  const g = findGame(game.id) || game;
+  pushNotification({ title: t('Looking up {name}…', { name: g.name }), icon: 'refresh', silent: true, gameId: g.id });
+  let results = [];
+  try { results = (await api.searchSteam(g.name)) || []; } catch { results = []; }
+  const exact = exactNameMatch(g.name, results) || fuzzyNameMatch(g.name, results);
+  if (exact && exact.appid) {
+    await api.setMatch(g.id, String(exact.appid));
+    pushNotification({ title: t('Cover and information updated'), body: g.name, icon: 'image', gameId: g.id });
+    return 'exact';
+  }
+  if (results.length) {
+    const appid = await matchDialog(g);
+    if (!appid) return 'cancelled';
+    await api.setMatch(g.id, appid === 'none' ? null : appid);
+    if (appid !== 'none') pushNotification({ title: t('Cover and information updated'), body: g.name, icon: 'image', gameId: g.id });
+    return 'picked';
+  }
+  // No store match: still retry this game's own art/info fetch with the
+  // corrected name (clears the old "no match" mark), keep everything.
+  await api.refreshInfo(g.id).catch(() => {});
+  pushNotification({ title: t('No match found for {name}', { name: g.name }), body: t('Your name and settings were kept. Try Renomear with the full name, then search again.'), icon: 'info', gameId: g.id });
+  return 'none';
+}
+
 async function changeArtwork(game, anchor) {
   const custom = (kind) => async () => {
     const file = await pickImage('Choose an Image', 'art');
@@ -884,6 +940,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     favoriteItem(game),
     homePinItem(game),
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
+    { label: 'Find Cover and Information for This Game', icon: 'refresh', run: () => refreshGameInfo(game) },
     themeMusicItem(game, anchor),
     ...trailerItems(game, saved),
     pauseInMenusItem(game, anchor),
@@ -916,6 +973,7 @@ async function notInstalledOptions(game, anchor, dl) {
       favoriteItem(game),
       homePinItem(game),
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
+    { label: 'Find Cover and Information for This Game', icon: 'refresh', run: () => refreshGameInfo(game) },
       themeMusicItem(game, anchor),
       ...trailerItems(game, saved),
       pauseInMenusItem(game, anchor),
@@ -950,7 +1008,15 @@ async function manageGame(game, anchor) {
         icon: 'edit',
         run: async () => {
           const name = await textDialog({ title: 'Rename', value: game.name, capitalize: true });
-          if (name && name.trim()) await api.updateGame(id, { name: name.trim() });
+          if (name && name.trim() && name.trim() !== game.name) {
+            await api.updateGame(id, { name: name.trim() });
+            const look = await confirmDialog({
+              title: 'Find Cover and Information?',
+              message: t('Search for cover and information with the new name “{name}”? Only this game is looked up.', { name: name.trim() }),
+              confirmLabel: 'Search',
+            });
+            if (look) await refreshGameInfo({ ...game, name: name.trim() });
+          }
         },
       },
       isAppEntry(game)

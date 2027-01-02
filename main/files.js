@@ -5,7 +5,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const { app } = require('electron');
+const { app, nativeImage } = require('electron');
 
 // Windows' own bookkeeping in drive roots and user folders, never what someone is looking for.
 const HIDDEN = new Set(['$recycle.bin', 'system volume information', 'desktop.ini', 'thumbs.db', 'pagefile.sys', 'hiberfil.sys', 'swapfile.sys', 'dumpstack.log', 'dumpstack.log.tmp', 'config.msi', 'recovery', 'documents and settings', '$windows.~bt', '$windows.~ws', '$winreagent', 'msocache', 'ntuser.dat', 'ntuser.ini']);
@@ -103,8 +103,18 @@ async function iconOf(file) {
   if (iconCache.has(key)) return iconCache.get(key);
   let url = null;
   try {
-    const img = await app.getFileIcon(file, { size: 'normal' });
-    if (!img.isEmpty()) url = img.toDataURL();
+    // A picture file shows itself (thumbnail in the row, preview beside
+    // the list), shrunk here so the page never decodes the full photo.
+    if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(key)) {
+      const img = nativeImage.createFromPath(file);
+      if (!img.isEmpty()) {
+        const { width } = img.getSize();
+        url = (width > 480 ? img.resize({ width: 480 }) : img).toDataURL();
+      }
+    } else {
+      const img = await app.getFileIcon(file, { size: 'normal' });
+      if (!img.isEmpty()) url = img.toDataURL();
+    }
   } catch {}
   if (iconCache.size > 500) iconCache.clear();
   iconCache.set(key, url);

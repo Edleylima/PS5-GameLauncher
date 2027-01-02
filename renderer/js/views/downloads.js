@@ -9,7 +9,7 @@
 
 import { h, clamp } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, api, findGame } from '../state.js';
+import { state, on, api, findGame, forgetDownload } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
@@ -104,7 +104,7 @@ export class DownloadsView {
 
   /** The download the big card shows: the one under way, else the first. */
   featuredOf(rows) {
-    return rows.find((d) => d.status === 'downloading' || d.status === 'installing') || rows[0] || null;
+    return rows.find((d) => d.status === 'downloading' || d.status === 'installing') || rows.find((d) => d.status === 'paused') || rows[0] || null;
   }
 
   render(keep = false) {
@@ -277,10 +277,10 @@ export class DownloadsView {
       // Written only when the store reports it (Steam always, Epic when
       // its service says); otherwise the figure stays out entirely.
       const figWritten = card.querySelector('.dl-fig-written');
-      figWritten.querySelector('em').textContent = d.stageTotal > 0
-        ? `${t('Written to disk')}  ${fmtDownloadBytes(d.staged, d.source)} / ${fmtDownloadBytes(d.stageTotal, d.source)}`
+      figWritten.querySelector('em').textContent = d.staged > 0
+        ? `${t('Written to disk')}  ${fmtDownloadBytes(d.staged, d.source)}${d.stageTotal > 0 ? ` / ${fmtDownloadBytes(d.stageTotal, d.source)}` : ''}`
         : '';
-      figWritten.style.display = d.stageTotal > 0 ? '' : 'none';
+      figWritten.style.display = d.staged > 0 ? '' : 'none';
       card.querySelector('.dl-card-bar i').style.width = `${Math.max(busyOf(d) ? 1 : 0, progressOf(d) * 100)}%`;
       card.querySelector('.dl-card-bar').classList.toggle('pulse', pulsing(d));
       card.classList.toggle('waiting', !busyOf(d));
@@ -493,6 +493,14 @@ export class DownloadsView {
       return g && startUpdate(g);
     }
     if (e.action === 'resume') return g && startUpdate(g);
+    // A remembered row the store did not report (closed client, power
+    // cut): cancelling here forgets it; the partial files stay the
+    // store's, so resuming later still works from the store itself.
+    if (e.action === 'cancel' && d.remembered) {
+      const ok = await confirmDialog({ title: t('Forget this download?'), message: 'It leaves this list. What was downloaded stays on the PC, and the store can still resume it.', confirmLabel: 'Forget', cancelLabel: 'Keep' });
+      if (ok) forgetDownload(d.appid);
+      return;
+    }
     // Epic gives other programs no way to pause its downloads, so
     // pausing one opens Epic. Cancelling goes through Epic's local
     // Install API when it named the operation (d.epicOp), below.

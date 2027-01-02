@@ -409,6 +409,11 @@ export class SonaHost {
     try {
       const shown = await frame.show(manifest, { clip: this.kind === 'welcome' ? 'GenericWave' : 'idle' });
       if (this.live !== frame) return;
+      // A live frame that comes back inside a white box (some
+      // animations do) is hidden, not shown; the offline copy still
+      // exports below and takes over transparent.
+      if (await frame.whiteBox()) frame.frame.style.opacity = '0';
+      if (this.live !== frame) return;
       this.el.classList.add('on');
       this.scheduleIdle();
       this.greet();
@@ -491,7 +496,11 @@ export class SonaHost {
     if (fromIdle && now - (this.lastPropAt || 0) < 10 * 60000) return false;
     this.lastPropAt = now;
     this.propBusy = true;
+    const badProps = Array.isArray(state.settings.avatarPropWhiteBox) ? state.settings.avatarPropWhiteBox : [];
     const item = wantedItem || PROP_ITEMS[(this.propIdx = ((this.propIdx || 0) + 1) % PROP_ITEMS.length)];
+    // A prop whose animation already showed the white box on this PC
+    // is not performed again; the themed/stock gesture takes the moment.
+    if (wantedItem && badProps.includes(item.id)) return false;
     const wrap = h('div', { class: 'sona-prop-stage' });
     // The live runtime frames the figure much closer than our offline
     // camera does, so unscaled he suddenly stood huge for the prop
@@ -526,7 +535,11 @@ export class SonaHost {
         if (this.propFrame !== frame) return;
         // Already wearing a carryable of his own? That one performs.
         const worn = await frame.call('worn').catch(() => null);
-        const own = worn && Array.isArray(worn.worn) && worn.worn.some((w) => w && (w.section === 'carryable' || String(w.id || '').startsWith('00001000-')));
+        const ownItem = worn && Array.isArray(worn.worn)
+          ? worn.worn.find((w) => w && (w.section === 'carryable' || String(w.id || '').startsWith('00001000-')))
+          : null;
+        const own = !!ownItem;
+        if (own && !wantedItem && badProps.includes(ownItem.id)) throw new Error('white-box prop');
         // A themed performance wears the game's own prop even when he
         // already carries something else (V42: no axe on FC); a free
         // performance lets his own carryable perform.
@@ -539,6 +552,24 @@ export class SonaHost {
         wrap.style.opacity = '1';
         await frame.play('Prop');
         if (this.propFrame !== frame) return;
+        // Some prop animations lose the transparent background and
+        // stand in a big white square (Edley's red-ball photo). A
+        // snapshot a moment in proves it; then only this performance
+        // ends, the offline figure returns, the prop is remembered
+        // so it is not performed again, and the moment's own gesture
+        // plays instead. Working props are untouched.
+        setTimeout(async () => {
+          if (this.propFrame !== frame) return;
+          if (!(await frame.whiteBox())) return;
+          if (this.propFrame !== frame) return;
+          const badId = wantedItem ? item.id : (ownItem && ownItem.id) || item.id;
+          const bad = Array.isArray(state.settings.avatarPropWhiteBox) ? state.settings.avatarPropWhiteBox : [];
+          if (badId && !bad.includes(badId)) setSetting('avatarPropWhiteBox', [...bad, badId]).catch(() => {});
+          done();
+          const theme = this.theme();
+          if (theme) this.themedGesture(theme);
+          else if (this.offline) this.offline.idleGesture(IDLE_STOCK);
+        }, 700);
         // Long enough for the prop's own animation to run to its end
         // instead of cutting in the middle (V42).
         this.propTimer = setTimeout(done, 9500);

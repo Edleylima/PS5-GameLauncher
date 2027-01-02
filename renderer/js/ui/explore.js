@@ -26,7 +26,7 @@ import { openSocial } from './social.js';
 import { update } from '../updates.js';
 import { t, language } from '../i18n.js';
 import { showControllerBattery } from '../dualsense.js';
-import { infoDialog, optionsMenu, confirmDialog } from './dialogs.js';
+import { infoDialog, optionsMenu, confirmDialog, checkMenu } from './dialogs.js';
 import { yearReview, reviewYear } from '../newyear.js';
 import { achievementsKnownTotal } from './achievements.js';
 import { topOverlay } from './overlay.js';
@@ -140,6 +140,43 @@ export function moveExploreWidget(widgets, index, dir) {
   return next;
 }
 
+
+/** Grid-mode focus target: { w, stage } or null. Pure, so every card's
+ *  reachability is testable by name. Down walks the first band's cards
+ *  first (Downloads under What's New); only from the band's bottom row
+ *  does it descend to the rest, and Up returns the same way. */
+export function gridMoveTarget(widgets, cur, dir, stage, wantRow = cur.drow) {
+  const shown = widgets.filter((w) => w.shown);
+  const overlapRows = (w, row) => row >= w.drow && row < w.drow + w.rs;
+  const overlapCols = (a, b) => a.dcol < b.dcol + b.cs && b.dcol < a.dcol + a.cs;
+  if (dir === 'down' && stage === 1 && cur.drow < 3) {
+    const belowInBand = shown.some((w) => w.dcol === cur.dcol && w.drow >= cur.drow + cur.rs && w.drow < 3);
+    if (!belowInBand) {
+      const rest = shown.filter((w) => w.drow >= 3)
+        .sort((a, b) => Math.abs(a.dcol - cur.dcol) - Math.abs(b.dcol - cur.dcol) || a.drow - b.drow);
+      if (rest.length) return { w: rest[0], stage: 2 };
+    }
+  }
+  const aboveInBand = shown.some((w) => w.dcol === cur.dcol && w.drow + w.rs <= cur.drow && w.drow >= 3);
+  if (dir === 'up' && stage === 2 && cur.drow >= 3 && cur.drow < 6 && !aboveInBand) {
+    const first = shown.filter((w) => w.drow < 3)
+      .sort((a, b) => Math.abs(a.dcol - cur.dcol) - Math.abs(b.dcol - cur.dcol) || b.drow - a.drow);
+    if (first.length) return { w: first[0], stage: 1 };
+  }
+  if (dir === 'left' || dir === 'right') {
+    const cols = shown.filter((w) => overlapRows(w, cur.drow + Math.floor(cur.rs / 2)) && (dir === 'right' ? w.dcol >= cur.dcol + cur.cs : w.dcol + w.cs <= cur.dcol));
+    if (!cols.length) return null;
+    const col = dir === 'right' ? Math.min(...cols.map((w) => w.dcol)) : Math.max(...cols.map((w) => w.dcol + w.cs - 1));
+    const inCol = cols.filter((w) => (dir === 'right' ? w.dcol === col : w.dcol + w.cs - 1 === col));
+    const w = inCol.find((x) => overlapRows(x, wantRow)) || inCol.sort((a, b) => Math.abs(a.drow - wantRow) - Math.abs(b.drow - wantRow))[0];
+    return { w, stage };
+  }
+  const cands = shown.filter((w) => overlapCols(w, cur) && (dir === 'down' ? w.drow >= cur.drow + cur.rs : w.drow + w.rs <= cur.drow));
+  if (!cands.length) return null;
+  const w = cands.sort((a, b) => (dir === 'down' ? a.drow - b.drow : b.drow - a.drow))[0];
+  return { w, stage };
+}
+
 export class ExploreHub {
   /**
    * @param {{ openView(name: string, params?: object): void, focusGame(id: string): void, onFocusRequest(i: number, how: string): void }} host
@@ -207,12 +244,12 @@ export class ExploreHub {
       { id: 'activity', rs: 2, setting: 'exploreMostPlayed', build: () => this.buildActivity(), run: () => this.openMostPlayed() },
       { id: 'yearreview', rs: 2, setting: 'exploreYearReview', build: () => this.buildYearReview(), run: () => this.openYearReview() },
       { id: 'pc', rs: 3, setting: 'explorePc', build: () => this.buildPc(), run: () => host.openView('settings', { category: 'system' }) },
-      { id: 'friends', rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
-      { id: 'downloads', rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
-      { id: 'storage', rs: 1, build: () => this.buildStorage(), run: () => host.openView('settings', { category: 'storage' }) },
-      { id: 'recent', rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
-      { id: 'pad', rs: 1, build: () => this.buildPad(), run: () => host.openView('settings', { category: 'accessories' }) },
-      { id: 'captures', rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
+      { id: 'friends', setting: 'exploreFriends', rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
+      { id: 'downloads', setting: 'exploreDownloads', rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
+      { id: 'storage', setting: 'exploreStorage', rs: 1, build: () => this.buildStorage(), run: () => host.openView('settings', { category: 'storage' }) },
+      { id: 'recent', setting: 'exploreRecent', rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
+      { id: 'pad', setting: 'explorePad', rs: 1, build: () => this.buildPad(), run: () => host.openView('settings', { category: 'accessories' }) },
+      { id: 'captures', setting: 'exploreCaptures', rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
     ];
     this.widgets = applyExploreOrder(this.widgets, state.settings.exploreOrder);
     for (const w of this.widgets) { w.col = 0; w.row = 0; w.cs = 1; }
@@ -264,7 +301,7 @@ export class ExploreHub {
       if (k === null || k === 'profileName') this.paintWelcome();
       if (k === 'showControllerBattery') this.paint('pad');
       if (k === null || k === 'exploreAutoCards') this.autoDue = { news: 0, gamenews: 0, activity: 0 };
-      if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'exploreYearReview', 'explorePc'].includes(k)) {
+      if (k === null || ['exploreNews', 'exploreGameNews', 'exploreMostPlayed', 'exploreYearReview', 'explorePc', 'exploreFriends', 'exploreDownloads', 'exploreStorage', 'exploreRecent', 'explorePad', 'exploreCaptures'].includes(k)) {
         this.layout();
         this.render();
         this.refocus();
@@ -1310,7 +1347,8 @@ export class ExploreHub {
     this.loadNews(); // focus in the widgets means Explore is expanded
     this.loadPc(); // and This PC's live numbers start ticking
     i = clamp(i, 0, this.widgets.length - 1);
-    if (!this.widgets[i].shown) i = this.widgets.findIndex((w) => w.shown);
+    if (!this.widgets[i] || !this.widgets[i].shown) i = this.widgets.findIndex((w) => w.shown);
+    if (i < 0) { this.blur(); return; } // every card off: honest empty Explore
     this.index = Math.max(0, i);
     const w = this.current;
     if (how !== 'keep-row') this.wantRow = w.drow;
@@ -1348,30 +1386,25 @@ export class ExploreHub {
 
   /** Move: true when there was somewhere to go. */
   move(dir) {
-    // Display coordinates in both modes: sideways walks the packed
-    // columns, grid walks the wrapped bands — left/right along the
-    // row, up/down between rows keeping the column where it can.
     const cur = this.current;
-    if (this.gridMode && dir === 'down' && this.stage === 1 && cur.drow < 3) {
-      // Second press down: show the rest — focus jumps to the next
-      // band in the same column and the grid scrolls to it.
-      const rest = this.widgets.filter((w) => w.shown && w.drow >= 3);
-      if (rest.length) {
-        this.stage = 2;
-        this.el.classList.remove('stage1');
-        const best = rest.sort((a, b) => Math.abs(a.dcol - cur.dcol) - Math.abs(b.dcol - cur.dcol) || a.drow - b.drow)[0];
-        this.set(this.widgets.indexOf(best));
+    if (this.gridMode) {
+      const hit = gridMoveTarget(this.widgets, cur, dir, this.stage, this.wantRow);
+      if (!hit) return false;
+      if (hit.stage !== this.stage) {
+        this.stage = hit.stage;
+        this.el.classList.toggle('stage1', this.stage === 1);
+      }
+      if (dir === 'left' || dir === 'right') {
+        this.index = this.widgets.indexOf(hit.w);
+        this.refocus();
+        this.scrollTo(hit.w);
+        this.loadPc();
         return true;
       }
+      this.set(this.widgets.indexOf(hit.w));
+      return true;
     }
-    if (this.gridMode && dir === 'up' && this.stage === 2 && cur.drow >= 3 && cur.drow < 6) {
-      // Up undoes in stages too: back to the first information first.
-      this.stage = 1;
-      this.el.classList.add('stage1');
-      const first = this.widgets.filter((w) => w.shown && w.drow < 3)
-        .sort((a, b) => Math.abs(a.dcol - cur.dcol) - Math.abs(b.dcol - cur.dcol) || a.drow - b.drow)[0];
-      if (first) { this.set(this.widgets.indexOf(first)); return true; }
-    }
+    // Sideways mode, untouched: display coordinates walk packed columns.
     const overlapRows = (w, row) => row >= w.drow && row < w.drow + w.rs;
     const overlapCols = (a, b) => a.dcol < b.dcol + b.cs && b.dcol < a.dcol + a.cs;
     let best = null;
@@ -1384,7 +1417,7 @@ export class ExploreHub {
       this.index = this.widgets.indexOf(best);
       this.refocus();
       this.scrollTo(best);
-      this.loadPc(); // This PC may have scrolled back into view
+      this.loadPc();
       return true;
     }
     const cands = this.widgets.filter((w) => w.shown && overlapCols(w, cur) && (dir === 'down' ? w.drow >= cur.drow + cur.rs : w.drow + w.rs <= cur.drow));
@@ -1459,9 +1492,32 @@ export class ExploreHub {
           icon: 'sliders',
           run: () => setSetting('exploreDirection', this.gridMode ? 'side' : 'grid'),
         },
+        { label: 'Explore Cards', icon: 'sliders', run: () => this.cardToggles() },
+        { label: 'Show All Explore Cards', icon: 'restart', run: () => this.showAllCards() },
         custom ? { label: 'Restore Explore Order', icon: 'restart', run: () => this.restoreOrder() } : null,
       ].filter(Boolean),
     });
+  }
+
+  /** Every Explore card on/off, originals included (Edley, 2027-01-01).
+   *  Same settings as Configurações › Cartões do Explorar. */
+  async cardToggles() {
+    const labels = { news: 'What’s New Card', gamenews: 'Game News Card', activity: 'Most Played Card', yearreview: 'Year Review Card', pc: 'This PC Card', friends: 'Friends Card', downloads: 'Downloads Card', storage: 'Storage Card', recent: 'Recently Played Card', pad: 'Controller Card', captures: 'Captures Card' };
+    const items = this.widgets.map((w) => ({ id: w.id, label: labels[w.id] || w.id, checked: state.settings[w.setting] !== false }));
+    await checkMenu({
+      anchor: this.current && this.current.el,
+      items,
+      onChange: (list) => {
+        for (const it of list) {
+          const w = this.widgets.find((x) => x.id === it.id);
+          if (w && (state.settings[w.setting] !== false) !== it.checked) setSetting(w.setting, it.checked);
+        }
+      },
+    });
+  }
+
+  showAllCards() {
+    for (const w of this.widgets) if (state.settings[w.setting] === false) setSetting(w.setting, true);
   }
 
   enterCustomize() {

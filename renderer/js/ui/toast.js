@@ -28,7 +28,7 @@ const DURATIONS = { short: 3000, default: 5000, long: 8000, xlong: 20000 };
 // The kinds whose title says what happened and whose text is a detail of it
 // (TemplateA). The others name who or what it's from over the message
 // (TemplateB), as the PS5's messages and game notifications do.
-const TEMPLATE_A = new Set(['controller', 'capture', 'downloads', 'library']);
+const TEMPLATE_A = new Set(['controller', 'capture', 'downloads', 'library', 'store']);
 
 // Breeze, the PS5's curve for its pop-ups (as base.css has it).
 let breeze = null;

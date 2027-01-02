@@ -8,7 +8,7 @@ import { pickImage } from './ui/filebrowser.js';
 const uid = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function fromSettings(s) {
-  return { id: s.profileId || 'p1', name: s.profileName || 'Player', avatar: s.avatar || 0, image: s.avatarImage || null };
+  return { id: s.profileId || 'p1', name: s.profileName || 'Player', avatar: s.avatar || 0, image: s.avatarImage || null, glyph: s.avatarGlyph || null };
 }
 
 export function profiles() {
@@ -37,12 +37,12 @@ export async function useProfile(id) {
   const list = profiles();
   const p = list.find((x) => x.id === id);
   if (!p) return;
-  await save({ profiles: list, profileId: p.id, profileName: p.name, avatar: p.avatar, avatarImage: p.image || null });
+  await save({ profiles: list, profileId: p.id, profileName: p.name, avatar: p.avatar, avatarImage: p.image || null, avatarGlyph: p.glyph || null });
 }
 
 export async function addProfile(name) {
   const list = profiles();
-  const p = { id: uid(), name: name || 'Player', avatar: list.length % 8, image: null };
+  const p = { id: uid(), name: name || 'Player', avatar: list.length % 8, image: null, glyph: null };
   list.push(p);
   await save({ profiles: list, profileId: state.settings.profileId || list[0].id });
   return p;
@@ -53,7 +53,7 @@ export async function updateProfile(id, patch) {
   const extra = {};
   if (id === activeProfileId()) {
     const p = list.find((x) => x.id === id);
-    Object.assign(extra, { profileName: p.name, avatar: p.avatar, avatarImage: p.image || null });
+    Object.assign(extra, { profileName: p.name, avatar: p.avatar, avatarImage: p.image || null, avatarGlyph: p.glyph || null });
   }
   await save({ profiles: list, ...extra });
 }
@@ -66,8 +66,20 @@ export async function removeProfile(id) {
   if (gone && gone.image) api.removeProfileImage(gone.image).catch(() => {});
   if (id === activeProfileId()) {
     const p = rest[0];
-    await save({ profiles: rest, profileId: p.id, profileName: p.name, avatar: p.avatar, avatarImage: p.image || null });
+    await save({ profiles: rest, profileId: p.id, profileName: p.name, avatar: p.avatar, avatarImage: p.image || null, avatarGlyph: p.glyph || null });
   } else await save({ profiles: rest });
+}
+
+/**
+ * Apply a chosen profile picture (picker tile): { image } for a copied
+ * picture, or { avatar, glyph } for a classic. The replaced picture file
+ * is removed; the choice persists in settings + the profiles list.
+ */
+export async function applyProfilePicture(id, patch) {
+  const old = profiles().find((p) => p.id === id);
+  const next = { image: null, glyph: null, ...patch };
+  await updateProfile(id, next);
+  if (old && old.image && old.image !== next.image) api.removeProfileImage(old.image).catch(() => {});
 }
 
 /** Ask for a picture file; returns its app:// URL or null. */
@@ -77,7 +89,7 @@ export async function pickProfileImage(id) {
   const url = await api.pickProfileImage(file);
   if (!url) return null;
   const old = profiles().find((p) => p.id === id);
-  await updateProfile(id, { image: url });
+  await updateProfile(id, { image: url, glyph: null });
   if (old && old.image && old.image !== url) api.removeProfileImage(old.image).catch(() => {});
   return url;
 }
@@ -85,7 +97,7 @@ export async function pickProfileImage(id) {
 // Settings edits to the active profile (Settings › Users and Accounts) are
 // copied back into the list.
 on('settings', (k) => {
-  if (!['profileName', 'avatar', 'avatarImage'].includes(k)) return;
+  if (!['profileName', 'avatar', 'avatarImage', 'avatarGlyph'].includes(k)) return;
   const s = state.settings;
   if (!Array.isArray(s.profiles) || !s.profiles.length) return;
   const list = profiles();

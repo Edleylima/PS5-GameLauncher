@@ -32,6 +32,8 @@ import { renderHints } from '../ui/glyphs.js';
 import { launchGame } from '../ui/gameactions.js';
 import { openGameVideo, trailersEnabled, playableMovies } from '../ui/gamevideo.js';
 import { startInstall, startUpdate, resumable } from '../ui/downloads.js';
+import { isWishlisted, toggleWishlist, wishlistForStore, wishlistItem, checkWishlistPrices } from '../ui/wishlist.js';
+import { playersNow, fmtPlayers, ptBrSupport } from '../ui/gameinfo.js';
 import { t, language } from '../i18n.js';
 
 /* ------------------------------------------------------------------ */
@@ -72,9 +74,40 @@ async function withRetry(fn) {
   }
 }
 
-/** Steam's sort orders (IStoreQueryService). */
-const SORT = { topSellers: 10, mostPlayed: 30, trending: 20, name: 1 };
+/** Steam's sort orders (IStoreQueryService). 40 is release date, newest
+ * first (the New Releases row and sort). There is no verified biggest-
+ * discount or lowest-price sort in this API, and no price cap in its
+ * price filters (only free / not-free / minimum discount), so neither
+ * is offered for Steam rather than faked on the loaded page. */
+const SORT = { topSellers: 10, mostPlayed: 30, trending: 20, name: 1, newest: 40 };
 const games = { include_games: true };
+
+/**
+ * The IStoreQueryService filters for a Deals/Browse state. Pure, for
+ * tests. Verified fields only: tagids_must_match (genre), price_filters
+ * (only_free_items / min_discount_percent), review_score_filter
+ * (min_score is Steam's review tier: 6 mostly positive, 8 very
+ * positive, 9 overwhelmingly positive), categoryids_must_match
+ * (category 28 = full controller support), released/coming-soon.
+ */
+export function steamStoreFilters(f, { deals = false } = {}) {
+  const filters = { type_filters: games };
+  if (deals || f.release !== 'coming' ) filters.released_only = true;
+  if (!deals && f.release === 'coming') {
+    delete filters.released_only;
+    filters.coming_soon_only = true;
+  }
+  if (!deals && f.release === 'all') delete filters.released_only;
+  const price = {};
+  if (!deals && f.price === 'free') price.only_free_items = true;
+  const minDiscount = deals ? Math.max(1, f.minDiscount || 1) : f.price === 'sale' ? Math.max(1, f.minDiscount || 1) : f.minDiscount || 0;
+  if (minDiscount > 0 && !(f.price === 'free' && !deals)) price.min_discount_percent = minDiscount;
+  if (Object.keys(price).length) filters.price_filters = price;
+  if (f.tag) filters.tagids_must_match = [{ tagids: [f.tag] }];
+  if (f.review) filters.review_score_filter = { min_score: f.review, allow_unreviewed: false };
+  if (f.controller) filters.categoryids_must_match = [{ categoryids: [28] }];
+  return filters;
+}
 
 /** A store list. `refresh` (Try Again / Refresh Store) tells the backend to
  * drop its cached answers first, so the reload really asks the store again
@@ -135,6 +168,18 @@ const GENRES = [
   [1685, 'Co-op'],
   [1662, 'Survival'],
   [1716, 'Roguelike'],
+];
+
+/** Epic's genre tags, by Epic's own numeric tag id (searchStore's `tag`
+ * variable; only ids verified against Epic's tag list are offered). */
+const EPIC_GENRES = [
+  [1216, 'Action'],
+  [1117, 'Adventure'],
+  [1367, 'RPG'],
+  [1210, 'Shooter'],
+  [1264, 'Strategy'],
+  [1083, 'Indie'],
+  [1203, 'Multiplayer'],
 ];
 
 let tagNames = null;
@@ -325,7 +370,16 @@ export function priceHtml(item, { owned = true, timer = true } = {}) {
   if (item.freeNow || (p && p.free) || w) return `<span class="sp-final">${escapeHtml(t('price|Free'))}</span>${tick}`;
   if ((!p || !p.final) && item.comingSoon) return `<span class="sp-soon">${escapeHtml(releaseLabel(item))}</span>`;
   if (!p) return '';
-  return `${p.discount ? `<span class="sp-disc">-${p.discount}%</span>` : ''}${p.original ? `<s class="sp-orig">${escapeHtml(p.original)}</s>` : ''}<span class="sp-final">${escapeHtml(p.final || '')}</span>`;
+  const main = `${p.discount ? `<span class="sp-disc">-${p.discount}%</span>` : ''}${p.original ? `<s class="sp-orig">${escapeHtml(p.original)}</s>` : ''}<span class="sp-final">${escapeHtml(p.final || '')}</span>`;
+  // On the wishlist: which store it is saved from, and what it cost when
+  // it was added (only when that differs from today's price).
+  if (item.wishlistStore) {
+    const added = item.wishlistAddedFinal && item.wishlistAddedFinal !== p.final
+      ? `<span class="sp-wish-added">${escapeHtml(t('Added at {price}', { price: item.wishlistAddedFinal }))}</span>`
+      : '';
+    return `${main}<span class="sp-wish-store">${escapeHtml(item.wishlistStore)}</span>${added}`;
+  }
+  return main;
 }
 
 /** kind: 'tall' (the library capsule, 2:3), 'wide' (the store capsule, 616 × 353). */
@@ -370,6 +424,7 @@ class Strand {
   }
 
   loading() {
+    this.pending = false;
     this.failed = false;
     this.retryBtn = null;
     this.items = [];
@@ -479,15 +534,43 @@ class StrandsPage {
     }
   }
 
+  /**
+   * Queue one row without asking the store yet. Only the first rows load
+   * when the tab opens; the rest load as focus approaches them (pump),
+   * so opening Latest is never a burst of 15+ requests and image trees
+   * on the little Xeon. A queued row shows its label and ghost tiles,
+   * and focus can land on it — that is what asks for it.
+   */
+  queue(strand, load, refresh = false) {
+    strand.load = load;
+    strand.refresh = refresh;
+    strand.pending = true;
+    this.pump();
+  }
+
+  /** Load every queued row up to two below the focused one. */
+  pump() {
+    this.strands.forEach((strand, i) => {
+      if (strand.pending && i <= this.r + 2) {
+        strand.pending = false;
+        this.fill(strand, strand.load, strand.refresh);
+      }
+    });
+  }
+
   /** Load one row. `load(refresh)` is a factory, not a promise, so Try Again
    * can ask again for real (refresh drops the backend cache first). */
   fill(strand, load, refresh = false) {
     strand.load = load;
+    strand.pending = false;
     const gen = (strand.gen = (strand.gen || 0) + 1);
     load(refresh)
       .then((r) => {
         if (gen !== strand.gen) return;
-        strand.setItems((r && r.items) || [], (how, i) => this.pick(strand, how, i));
+        // One game once per row, whatever the store answered.
+        const seen = new Set();
+        const items = ((r && r.items) || []).filter((it) => it && !seen.has(String(it.appid)) && seen.add(String(it.appid)));
+        strand.setItems(items, (how, i) => this.pick(strand, how, i));
         if (this.view.active && this.view.page === this && this.strands[this.r] === strand) this.focus(this.r, null, true);
         if (this.featured && strand === this.strands[0]) this.showPromo(strand.item);
       })
@@ -515,9 +598,9 @@ class StrandsPage {
     return s ? s.item : null;
   }
 
-  /** Has something to focus. */
+  /** Has something to focus (a queued row counts: landing on it loads it). */
   get ready() {
-    return this.strands.some((s) => s.els.length);
+    return this.strands.some((s) => s.els.length || s.pending);
   }
 
   focus(r = this.r, i = null, silent = false) {
@@ -532,6 +615,7 @@ class StrandsPage {
     s.scroll();
     this.place();
     if (changed && !silent) sfx.move();
+    this.pump();
     this.view.focused(s.item, { promo: this.featured && r === 0 });
     if (this.featured && r === 0) this.showPromo(s.item);
   }
@@ -589,7 +673,9 @@ class StrandsPage {
     if (action === 'up' || action === 'down') {
       const d = action === 'up' ? -1 : 1;
       let n = this.r + d;
-      while (n >= 0 && n < this.strands.length && !this.strands[n].els.length) n += d;
+      // Skip rows that loaded empty; a queued row is a stop, not a skip:
+      // landing on it is what loads it (its ghosts show meanwhile).
+      while (n >= 0 && n < this.strands.length && !this.strands[n].els.length && !this.strands[n].pending) n += d;
       if (n < 0) return 'up';
       if (n >= this.strands.length) {
         sfx.bump();
@@ -713,10 +799,10 @@ class GridPage {
       this.nav = new FocusList(this.els, { index: Math.max(0, keep) });
       if (!(this.view.zone === 'page' && this.zone === 'grid' && this.view.page === this)) this.nav.blur();
       else this.view.focused(this.item);
-      this.countEl.textContent = this.total ? t('All: {n}', { n: Math.max(this.found || 0, this.items.length).toLocaleString() }) : '';
+      this.countEl.textContent = this.total ? t('All: {n}', { n: Math.max(this.found || 0, this.items.length).toLocaleString(language() === 'pt' ? 'pt-BR' : language()) }) : '';
       this.failed = false;
       this.retryBtn = null;
-      this.note.textContent = this.items.length ? '' : t(this.empty);
+      this.note.textContent = this.items.length ? '' : t(typeof this.empty === 'function' ? this.empty() : this.empty);
       if (this.zone === 'retry') this.setZone('grid');
     } catch (e) {
       if (gen !== this.gen) return;
@@ -875,6 +961,7 @@ const TABS = [
   { key: 'latest', label: 'Latest' },
   { key: 'collections', label: 'Collections' },
   { key: 'deals', label: 'Deals' },
+  { key: 'wishlist', label: 'Wishlist' },
   { key: 'browse', label: 'Browse' },
 ];
 
@@ -882,17 +969,52 @@ const BROWSE_SORTS = [
   { value: 'topSellers', label: 'Top Sellers' },
   { value: 'mostPlayed', label: 'Most Played' },
   { value: 'trending', label: 'Trending' },
+  { value: 'newest', label: 'Newest First' },
   { value: 'name', label: 'Name (A–Z)' },
 ];
 const EPIC_BROWSE_SORTS = [
   { value: 'newest', label: 'New Releases' },
   { value: 'deals', label: 'Special Offers' },
+  { value: 'priceAsc', label: 'Lowest Price' },
+  { value: 'name', label: 'Name (A–Z)' },
+];
+const EPIC_DEALS_SORTS = [
+  { value: 'deals', label: 'Special Offers' },
+  { value: 'priceAsc', label: 'Lowest Price' },
+  { value: 'newest', label: 'New Releases' },
   { value: 'name', label: 'Name (A–Z)' },
 ];
 const BROWSE_PRICES = [
   { value: 'all', label: 'All' },
   { value: 'free', label: 'Free to Play' },
   { value: 'sale', label: 'On Sale' },
+];
+const MIN_DISCOUNTS = [
+  { value: 0, label: 'Any Discount' },
+  { value: 25, label: '25% or More' },
+  { value: 50, label: '50% or More' },
+  { value: 75, label: '75% or More' },
+  { value: 90, label: '90% or More' },
+];
+const REVIEW_MINIMUMS = [
+  { value: 0, label: 'Any Reviews' },
+  { value: 6, label: 'Mostly Positive or Better' },
+  { value: 8, label: 'Very Positive or Better' },
+  { value: 9, label: 'Overwhelmingly Positive' },
+];
+const RELEASE_STATES = [
+  { value: 'released', label: 'Already Released' },
+  { value: 'coming', label: 'Coming Soon' },
+  { value: 'all', label: 'All' },
+];
+/** Epic price caps in cents (its priceRange variable); Steam's query API
+ * has no price cap, so Steam gets no such control. */
+const EPIC_PRICE_CAPS = [
+  { value: null, label: 'Any Price' },
+  { value: 2000, label: 'Up to R$ 20' },
+  { value: 5000, label: 'Up to R$ 50' },
+  { value: 10000, label: 'Up to R$ 100' },
+  { value: 20000, label: 'Up to R$ 200' },
 ];
 
 export class StoreView {
@@ -904,7 +1026,8 @@ export class StoreView {
     this.tab = 'latest';
     this.zone = 'page';
     this.pages = {};
-    this.browse = { sort: provider === 'epic' ? 'newest' : 'topSellers', price: 'all', tag: null };
+    this.browse = { sort: provider === 'epic' ? 'newest' : 'topSellers', price: 'all', tag: null, minDiscount: 0, review: 0, controller: false, release: 'released', priceCap: null };
+    this.deals = { sort: provider === 'epic' ? 'deals' : 'topSellers', tag: null, minDiscount: 1, review: 0, controller: false, priceCap: null };
     this.build();
     on('games', () => this.active && this.repaintPrices());
   }
@@ -972,24 +1095,43 @@ export class StoreView {
   makePage(key, refresh = false) {
     if (this.pages[key]) return this.pages[key];
     let page;
+    // The wishlist tab: this store's saved games, from the local list
+    // (no request of its own; prices were checked when the store opened).
+    if (key === 'wishlist') {
+      page = new GridPage(this, {
+        load: async (start, count) => {
+          const items = wishlistForStore(this.provider).map(wishlistItem);
+          return { total: items.length, items: items.slice(start, start + count) };
+        },
+        empty: 'Your wishlist is empty. Open a game and choose Add to Wishlist, or use Options on its tile.',
+      });
+      page.reload(refresh);
+      this.pages[key] = page;
+      return page;
+    }
     if (this.provider === 'epic') {
-      // Same layout as Steam: each row is one cached request made only when
-      // this tab is first opened (24 a row; the "More" rows page the same
-      // lists from 24 on, A–Z is the browse list by name).
+      // Same layout as Steam: rows are queued and load as focus
+      // approaches them (24 a row; the "More" rows page the same lists
+      // from 24 on, A–Z is the browse list by name, genre rows ask Epic
+      // for that genre tag).
       const rows = (list) => {
         for (const [title, kind, extra] of list) {
           const strand = page.add(new Strand({ title: t(title) }));
-          page.fill(strand, (r) => epicQuery(kind, extra || {}, r), refresh);
+          page.queue(strand, (r) => epicQuery(kind, extra || {}, r), refresh);
         }
       };
+      const genreRows = EPIC_GENRES.map(([id, title]) => [title, 'browse', { sort: 'newest', tag: id }]);
       if (key === 'latest') {
         page = new StrandsPage(this, { featured: true });
         const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
-        page.fill(feat, (r) => epicQuery('featured', {}, r), refresh);
+        page.queue(feat, (r) => epicQuery('featured', {}, r), refresh);
         rows([
           ['Free Games', 'free'],
           ['Special Offers', 'deals'],
           ['New Releases', 'new'],
+          ['Action', 'browse', { sort: 'newest', tag: 1216 }],
+          ['RPG', 'browse', { sort: 'newest', tag: 1367 }],
+          ['Indie', 'browse', { sort: 'newest', tag: 1083 }],
           ['Coming Soon', 'upcoming'],
           ['More Deals', 'deals', { start: 24 }],
           ['More New Releases', 'new', { start: 24 }],
@@ -1001,20 +1143,22 @@ export class StoreView {
           ['Free Games', 'free'],
           ['Special Offers', 'deals'],
           ['New Releases', 'new'],
+          ...genreRows,
           ['Coming Soon', 'upcoming'],
-          ['More Deals', 'deals', { start: 24 }],
           ['Name (A–Z)', 'browse', { sort: 'name' }],
         ]);
       } else if (key === 'deals') {
         page = new GridPage(this, {
-          load: (start, count, r) => epicQuery('deals', { start, count }, r),
-          empty: 'No deals right now.',
+          load: (start, count, r) => epicQuery('deals', { start, count, sort: this.deals.sort, tag: this.deals.tag, priceCap: this.deals.priceCap }, r),
+          filter: (anchor) => this.storeFilters(anchor, 'deals'),
+          empty: () => (this.deals.tag || this.deals.priceCap ? 'No deals match these filters. Try widening them.' : 'No deals right now.'),
         });
         page.reload(refresh);
       } else {
         page = new GridPage(this, {
-          load: (start, count, r) => epicQuery('browse', { start, count, sort: this.browse.sort, price: this.browse.price }, r),
-          filter: (anchor) => this.browseFilters(anchor),
+          load: (start, count, r) => epicQuery('browse', { start, count, sort: this.browse.sort, price: this.browse.price, tag: this.browse.tag, priceCap: this.browse.priceCap }, r),
+          filter: (anchor) => this.storeFilters(anchor, 'browse'),
+          empty: () => (this.browse.tag || this.browse.priceCap || this.browse.price !== 'all' ? 'No games match these filters. Try widening them.' : 'Nothing here right now.'),
         });
         page.reload(refresh);
       }
@@ -1024,7 +1168,7 @@ export class StoreView {
     if (key === 'latest') {
       page = new StrandsPage(this, { featured: true });
       const feat = page.add(new Strand({ title: t('Featured'), kind: 'wide', cls: 'featured' }));
-      page.fill(feat, (r) => featuredItems(r).then((items) => ({ items })), refresh);
+      page.queue(feat, (r) => featuredItems(r).then((items) => ({ items })), refresh);
       const genre = (id, fallback) => [fallback, { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, id];
       const rows = [
         ['Top Sellers', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games } }],
@@ -1032,41 +1176,42 @@ export class StoreView {
         ['Special Offers', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 1 } } }],
         ['Big Discounts', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 50 } } }],
         ['Most Played', { sort: SORT.mostPlayed, filters: { released_only: true, type_filters: games } }],
+        ['New Releases', { sort: SORT.newest, filters: { released_only: true, type_filters: games } }],
         ['Free to Play', { sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { only_free_items: true } } }],
         genre(19, 'Action'),
+        genre(21, 'Adventure'),
         genre(122, 'RPG'),
         genre(492, 'Indie'),
+        genre(1695, 'Open World'),
+        genre(699, 'Racing'),
+        genre(1667, 'Horror'),
+        genre(9, 'Strategy'),
         ['Coming Soon', { sort: SORT.topSellers, filters: { coming_soon_only: true, type_filters: games } }],
       ];
       for (const [title, q, genreId] of rows) {
         const s = page.add(new Strand({ title: t(title) }));
         if (genreId) genreName(genreId, title).then((n) => (s.title = n));
-        page.fill(s, (r) => query({ start: 0, count: 24, ...q }, r), refresh);
+        page.queue(s, (r) => query({ start: 0, count: 24, ...q }, r), refresh);
       }
     } else if (key === 'collections') {
       page = new StrandsPage(this);
       for (const [id, fallback] of GENRES) {
         const s = page.add(new Strand({ title: t(fallback) }));
         genreName(id, fallback).then((n) => (s.title = n));
-        page.fill(s, (r) => query({ start: 0, count: 24, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, r), refresh);
+        page.queue(s, (r) => query({ start: 0, count: 24, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }, r), refresh);
       }
     } else if (key === 'deals') {
       page = new GridPage(this, {
-        load: (start, count, r) => query({ start, count, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 1 } } }, r),
-        empty: 'No deals right now.',
+        load: (start, count, r) => query({ start, count, sort: SORT[this.deals.sort] || SORT.topSellers, filters: steamStoreFilters(this.deals, { deals: true }) }, r),
+        filter: (anchor) => this.storeFilters(anchor, 'deals'),
+        empty: () => (this.deals.tag || this.deals.minDiscount > 1 || this.deals.review || this.deals.controller ? 'No deals match these filters. Try widening them.' : 'No deals right now.'),
       });
       page.reload(refresh);
     } else {
       page = new GridPage(this, {
-        load: (start, count, r) => {
-          const b = this.browse;
-          const filters = { released_only: true, type_filters: games };
-          if (b.price === 'free') filters.price_filters = { only_free_items: true };
-          if (b.price === 'sale') filters.price_filters = { min_discount_percent: 1 };
-          if (b.tag) filters.tagids_must_match = [{ tagids: [b.tag] }];
-          return query({ start, count, sort: SORT[b.sort] || SORT.topSellers, filters }, r);
-        },
-        filter: (anchor) => this.browseFilters(anchor),
+        load: (start, count, r) => query({ start, count, sort: SORT[this.browse.sort] || SORT.topSellers, filters: steamStoreFilters(this.browse) }, r),
+        filter: (anchor) => this.storeFilters(anchor, 'browse'),
+        empty: () => (this.browse.tag || this.browse.price !== 'all' || this.browse.minDiscount || this.browse.review || this.browse.controller || this.browse.release !== 'released' ? 'No games match these filters. Try widening them.' : 'Nothing here right now.'),
       });
       page.reload(refresh);
     }
@@ -1139,7 +1284,9 @@ export class StoreView {
   storeOptions(item, anchor) {
     sfx.select();
     if (item) {
-      storeItemOptions(item, anchor, () => this.refreshStore());
+      storeItemOptions(item, anchor, () => this.refreshStore(), () => {
+        if (this.pages.wishlist) this.pages.wishlist.reload();
+      });
       return;
     }
     optionsMenu({
@@ -1167,68 +1314,129 @@ export class StoreView {
     page.focus();
   }
 
-  async browseFilters(anchor) {
+  /**
+   * The sort/filter panel for Deals and Browse, both stores. Only
+   * filters the store's own API really takes are shown: Steam has genre,
+   * minimum discount, review tier, full-controller and release state
+   * (no price cap in its query API); Epic has genre, a price cap and a
+   * lowest-price sort (no discount-percent or review filter). Filters
+   * combine; Reset clears them all (the sort stays, as before).
+   */
+  async storeFilters(anchor, which) {
     sfx.select();
-    const page = this.pages.browse;
-    const sorts = this.provider === 'epic' ? EPIC_BROWSE_SORTS : BROWSE_SORTS;
-    const tags = this.provider === 'epic' ? [] : await Promise.all(GENRES.map(async ([id, fb]) => ({ value: id, label: await genreName(id, fb) })));
+    const page = this.pages[which];
+    const f = which === 'deals' ? this.deals : this.browse;
+    const epic = this.provider === 'epic';
+    const sorts = epic ? (which === 'deals' ? EPIC_DEALS_SORTS : EPIC_BROWSE_SORTS) : BROWSE_SORTS;
+    const genreList = epic ? EPIC_GENRES : GENRES;
+    const tags = await Promise.all(genreList.map(async ([id, fb]) => ({ value: id, label: epic ? t(fb) : await genreName(id, fb) })));
     const genres = [{ value: null, label: t('All Genres') }, ...tags];
+    const pick = (options, current, apply) => async (el) => {
+      const c = await optionsMenu({
+        anchor: el,
+        index: Math.max(0, options.findIndex((o) => o.value === current())),
+        items: options.map((o) => ({ ...o, checked: o.value === current() })),
+      });
+      if (c && c.value !== current()) {
+        apply(c.value);
+        page.reload();
+      }
+    };
+    const valueOf = (options, current, blank) => () => {
+      const found = options.find((o) => o.value === current());
+      return !found || found.value === blank ? '' : found.label;
+    };
+    const filtered = () =>
+      !!f.tag ||
+      (which === 'deals' ? f.minDiscount > 1 : f.price !== 'all' || f.minDiscount > 0 || f.release !== 'released') ||
+      !!f.review ||
+      !!f.controller ||
+      !!f.priceCap;
     await filterPanel({
       anchor,
       rows: () => [
         {
           type: 'value',
           label: 'Sort by',
-          value: () => (sorts.find((s) => s.value === this.browse.sort) || sorts[0]).label,
-          run: async (el) => {
-            const c = await optionsMenu({ anchor: el, index: Math.max(0, sorts.findIndex((s) => s.value === this.browse.sort)), items: sorts.map((s) => ({ ...s, checked: s.value === this.browse.sort })) });
-            if (c && c.value !== this.browse.sort) {
-              this.browse.sort = c.value;
-              page.reload();
-            }
-          },
+          value: () => (sorts.find((x) => x.value === f.sort) || sorts[0]).label,
+          run: pick(sorts, () => f.sort, (v) => (f.sort = v)),
         },
         { type: 'divider' },
         { type: 'header', label: 'Filters' },
-        ...(this.provider === 'epic'
-          ? []
-          : [{
-          type: 'value',
-          label: 'Genre',
-          value: () => (this.browse.tag ? (genres.find((g) => g.value === this.browse.tag) || {}).label : ''),
-          run: async (el) => {
-            const c = await optionsMenu({ anchor: el, index: Math.max(0, genres.findIndex((g) => g.value === this.browse.tag)), items: genres.map((g) => ({ ...g, checked: g.value === this.browse.tag })) });
-            if (c && c.value !== this.browse.tag) {
-              this.browse.tag = c.value;
-              page.reload();
-            }
-          },
-        }]),
         {
           type: 'value',
-          label: 'Price',
-          value: () => (this.browse.price === 'all' ? '' : BROWSE_PRICES.find((p) => p.value === this.browse.price).label),
-          run: async (el) => {
-            const c = await optionsMenu({ anchor: el, index: BROWSE_PRICES.findIndex((p) => p.value === this.browse.price), items: BROWSE_PRICES.map((p) => ({ ...p, checked: p.value === this.browse.price })) });
-            if (c && c.value !== this.browse.price) {
-              this.browse.price = c.value;
-              page.reload();
-            }
-          },
+          label: 'Genre',
+          value: valueOf(genres, () => f.tag, null),
+          run: pick(genres, () => f.tag, (v) => (f.tag = v)),
         },
+        ...(which === 'browse'
+          ? [{
+              type: 'value',
+              label: 'Price',
+              value: valueOf(BROWSE_PRICES, () => f.price, 'all'),
+              run: pick(BROWSE_PRICES, () => f.price, (v) => (f.price = v)),
+            }]
+          : []),
+        ...(!epic
+          ? [{
+              type: 'value',
+              label: 'Minimum Discount',
+              value: valueOf(MIN_DISCOUNTS, () => f.minDiscount, which === 'deals' ? 1 : 0),
+              run: pick(which === 'deals' ? MIN_DISCOUNTS.map((o) => (o.value === 0 ? { value: 1, label: 'Any Discount' } : o)) : MIN_DISCOUNTS, () => f.minDiscount, (v) => (f.minDiscount = v)),
+            },
+            {
+              type: 'value',
+              label: 'Reviews',
+              value: valueOf(REVIEW_MINIMUMS, () => f.review, 0),
+              run: pick(REVIEW_MINIMUMS, () => f.review, (v) => (f.review = v)),
+            },
+            {
+              type: 'value',
+              label: 'Controller',
+              value: () => (f.controller ? t('Full Controller Support Only') : ''),
+              run: pick(
+                [
+                  { value: false, label: 'Any' },
+                  { value: true, label: 'Full Controller Support Only' },
+                ],
+                () => f.controller,
+                (v) => (f.controller = v)
+              ),
+            }]
+          : [{
+              type: 'value',
+              label: 'Maximum Price',
+              value: valueOf(EPIC_PRICE_CAPS, () => f.priceCap, null),
+              run: pick(EPIC_PRICE_CAPS, () => f.priceCap, (v) => (f.priceCap = v)),
+            }]),
+        ...(!epic && which === 'browse'
+          ? [{
+              type: 'value',
+              label: 'Release',
+              value: valueOf(RELEASE_STATES, () => f.release, 'released'),
+              run: pick(RELEASE_STATES, () => f.release, (v) => (f.release = v)),
+            }]
+          : []),
         {
           type: 'button',
           label: 'Reset Filters',
-          disabled: () => this.browse.price === 'all' && !this.browse.tag,
+          disabled: () => !filtered(),
           run: () => {
-            this.browse.price = 'all';
-            this.browse.tag = null;
+            f.tag = null;
+            f.minDiscount = which === 'deals' ? 1 : 0;
+            f.review = 0;
+            f.controller = false;
+            f.priceCap = null;
+            if (which === 'browse') {
+              f.price = 'all';
+              f.release = 'released';
+            }
             page.reload();
           },
         },
       ],
     });
-    if (page.filterBtn) page.filterBtn.classList.toggle('filtered', this.browse.price !== 'all' || !!this.browse.tag);
+    if (page.filterBtn) page.filterBtn.classList.toggle('filtered', filtered());
   }
 
   openSearch() {
@@ -1294,6 +1502,11 @@ export class StoreView {
     this.setTab(this.tab, null);
     if (!first && this.page) this.page.focus();
     this.repaintPrices();
+    // Wishlist prices, checked when a store opens (throttled inside,
+    // never while a game runs); the wishlist tab repaints with them.
+    checkWishlistPrices({ force: true }).then(() => {
+      if (this.active && this.pages.wishlist) this.pages.wishlist.reload();
+    });
   }
 
   hide() {
@@ -1309,7 +1522,7 @@ export class StoreView {
 /** Options on a store tile: its page, the store's page, a download for owned
  * games, and (from the store screen) Refresh Store. Search passes no
  * onRefresh, so its menu stays as it was. */
-export function storeItemOptions(item, anchor, onRefresh = null) {
+export function storeItemOptions(item, anchor, onRefresh = null, onWishlist = null) {
   const g = ownedGame(item);
   const epic = item.store === 'epic';
   return optionsMenu({
@@ -1320,6 +1533,19 @@ export function storeItemOptions(item, anchor, onRefresh = null) {
       g && isInstalled(g) ? { label: 'Play', icon: 'play', run: () => launchGame(g, { from: anchor }) } : null,
       g && !isInstalled(g) ? (resumable(downloadFor(g)) ? { label: 'Resume Download', icon: 'download', run: () => startUpdate(g) } : { label: 'Download', icon: 'download', run: () => startInstall(g) }) : null,
       !epic && !g && item.price && item.price.free ? { label: 'Download', icon: 'download', run: () => installFree(item) } : null,
+      // The wishlist is for games not owned yet; an owned game already
+      // says In Your Library and gets no duplicate-looking entry. It is
+      // not the library Favorite, and the label says so.
+      !g
+        ? {
+            label: isWishlisted(item) ? 'Remove from Wishlist' : 'Add to Wishlist',
+            icon: 'heart',
+            run: () => {
+              toggleWishlist(item);
+              if (onWishlist) onWishlist();
+            },
+          }
+        : null,
       epic
         ? { label: 'View in Epic Games', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(item.appid)}`) }
         : { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${item.appid}`) },
@@ -1403,8 +1629,18 @@ export class StoreAppView {
     this.details = null;
     this.error = null;
     this.r = 0;
+    this.players = null;
     this.render();
     const my = (this.gen = (this.gen || 0) + 1);
+    // Players right now (Steam only; Epic publishes no count): one small
+    // ask when the page opens, never polled. Failure just omits the row.
+    if (this.provider !== 'epic') {
+      playersNow(this.appid).then((n) => {
+        if (my !== this.gen || !this.active || n == null) return;
+        this.players = n;
+        if (this.details) this.render(true);
+      }).catch(() => {});
+    }
     try {
       const epicId = (item && item.epicId) || '';
       let first = true;
@@ -1503,7 +1739,7 @@ export class StoreAppView {
   topKeyOf(it) {
     const d = this.details || {};
     const showVideo = trailersEnabled() && (this.provider === 'epic' || !this.details || playableMovies(d.movies).length > 0);
-    return `${this.primary().label}|${priceHtml(it, { timer: false })}|${it.freeUntil || ''}|${it.freeFrom || ''}|${showVideo}|${d.about ? 1 : 0}|${this.error ? 1 : 0}`;
+    return `${this.primary().label}|${priceHtml(it, { timer: false })}|${it.freeUntil || ''}|${it.freeFrom || ''}|${showVideo}|${d.about ? 1 : 0}|${this.error ? 1 : 0}|${isWishlisted(it) ? 1 : 0}`;
   }
 
   renderTop() {
@@ -1543,6 +1779,19 @@ export class StoreAppView {
     this.topKey = this.topKeyOf(freeIt);
     const actions = [
       p,
+      // Wishlist, for a game not owned yet (owned already reads In Your
+      // Library above the buttons). Local list; the store warns on sale.
+      !ownedGame(freeIt) && freeIt.appid
+        ? {
+            label: isWishlisted(freeIt) ? 'Remove from Wishlist' : 'Add to Wishlist',
+            icon: 'heart',
+            withIcon: true,
+            run: () => {
+              toggleWishlist({ ...freeIt, store: this.provider === 'epic' ? 'epic' : freeIt.store });
+              this.renderTop();
+            },
+          }
+        : null,
       this.error ? { label: 'Try Again', icon: 'refresh', withIcon: true, run: () => this.reloadDetails() } : null,
       showVideo ? { label: 'Watch Video', icon: 'play', withIcon: true, run: () => this.watchVideo() } : null,
       { label: 'Options', icon: 'more', round: true, run: (el) => this.options(el) },
@@ -1687,7 +1936,9 @@ export class StoreAppView {
       };
       if (d.about) card('About This Game', textHtml(cleanDesc(d.about).split('\n').slice(0, 14).join('\n')), () => infoDialog({ title: 'About This Game', html: `<div class="sa-about">${textHtml(cleanDesc(d.about))}</div>` }));
       const review = (it && it.review) || d.review;
+      const ptbr = ptBrSupport(d.languages);
       const facts = [
+        ['Players Now', this.provider !== 'epic' && this.players != null ? t('{n} playing now', { n: fmtPlayers(this.players) }) : ''],
         ['Release Date', d.released],
         ['Developer', (d.developers || []).join(', ') || (it && it.developer)],
         ['Publisher', (d.publishers || []).join(', ') || (it && it.publisher)],
@@ -1698,6 +1949,8 @@ export class StoreAppView {
         ['Metacritic', d.metacritic],
         ['Achievements', d.achievements],
         ['Controller Support', d.controller === 'full' ? t('controller|Full') : d.controller === 'partial' ? t('controller|Partial') : ''],
+        ['Portuguese (Brazil)', ptbr === 'dubbed' ? t('Yes, with dubbing') : ptbr === 'text' ? t('Yes, no dubbing') : ptbr === 'absent' ? t('Not available') : ''],
+        ['Free Until', it && it.freeNow && it.freeUntil ? new Date(it.freeUntil).toLocaleString(language() === 'pt' ? 'pt-BR' : language(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''],
       ].filter(([, v]) => v !== undefined && v !== null && v !== '');
       const factsHtml = facts.map(([k, v]) => `<div class="sa-fact"><span>${escapeHtml(t(k))}</span><b>${escapeHtml(String(v))}</b></div>`).join('');
       if (facts.length) card('Game Info', factsHtml, () => infoDialog({ title: 'Game Info', html: `${factsHtml}${d.features ? `<div class="sa-fact wide"><span>${escapeHtml(t('Features'))}</span><b>${escapeHtml(d.features)}</b></div>` : ''}${d.legal ? `<p class="sa-legal">${escapeHtml(d.legal)}</p>` : ''}` }));

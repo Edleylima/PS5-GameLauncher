@@ -189,6 +189,8 @@ fn slim(item: &Value) -> Option<Value> {
             "final": fin,
             "original": if pct > 0 { str_of(b, "formatted_original_price") } else { None },
             "discount": if pct > 0 && !hide { pct } else { 0 },
+            "finalCents": b["final_price_in_cents"].as_i64(),
+            "originalCents": b["original_price_in_cents"].as_i64(),
             "ends": b["active_discounts"][0]["discount_end_date"].as_i64().map(|s| s * 1000),
         })
     } else {
@@ -792,6 +794,24 @@ async fn translate_news(text: &str, target: &str) -> Option<String> {
 /// summary are translated (ISteamNews itself has no language parameter);
 /// an item that cannot be translated stays, flagged `untranslated`,
 /// rather than emptying the card.
+/// How many people are playing this game on Steam right now, from
+/// Steam's public keyless ISteamUserStats/GetNumberOfCurrentPlayers.
+/// Only the current count exists there (no peak/history), and an
+/// unknown app answers 404: both become `players: null`, never an
+/// error the page has to show. Cached five minutes; asked only when
+/// a game's page opens.
+pub async fn players(appid: &str) -> Result<Value, String> {
+    if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(json!({ "players": Value::Null }));
+    }
+    let url = format!("https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid={appid}");
+    let count = get(&url, Duration::from_secs(300)).await.ok().and_then(|j| {
+        let r = &j["response"];
+        if r["result"] == 1 { r["player_count"].as_i64().filter(|n| *n >= 0) } else { None }
+    });
+    Ok(json!({ "players": count }))
+}
+
 pub async fn game_news(l: &str) -> Result<Value, String> {
     // "Press to try again" is a real reload (V43): drop the cached
     // answers first instead of replaying the same empty result.

@@ -2603,7 +2603,7 @@ test('V54: Downloads screen like Epic, top-bar button while downloading', async 
   for (const f of ['../main/steamdownloads.js', '../src-tauri/src/steamdownloads.rs', '../src-tauri/src/epicdownloads.rs']) {
     assert.match(await read(f), /writeSpeed/, f);
   }
-  assert.match(await read('../src-tauri/src/epicdownloads.rs'), /writtenBytes/);
+  assert.match(await read('../src-tauri/src/epicdownloads.rs'), /written_of/);
   // The screen: big card, round buttons, graph, queue, drives.
   const view = await read('../renderer/js/views/downloads.js');
   // The speed graph is Epic's wave: smooth filled curves following
@@ -3155,11 +3155,14 @@ test('V61: information centre picks only real, current data', async () => {
   const { readFile } = await import('node:fs/promises');
   const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
   const quick = await read('../renderer/js/views/quickmenu.js');
-  // Read on open only; free games view-only; news never claims wishlist.
+  // Read on open only; free games view-only. (V7.1: the wishlist card
+  // is real now — his own saved games on sale take the News card's
+  // place; the News card itself still never claims to be a wishlist.)
   assert.match(quick, /if \(!prewarm && this\.openStyle === 'info'\) this\.loadInfo\(\)/);
   assert.match(quick, /epicStoreQuery\(\{ kind: 'free'/);
   assert.match(quick, /router\.open\('epicstoreapp'/);
-  assert.doesNotMatch(quick, /wishlist/i);
+  assert.match(quick, /Wishlist on Sale/);
+  assert.doesNotMatch(quick, /Steam deal: \{name\}.*[Ww]ishlist/);
   assert.match(quick, /Steam deal: \{name\}/);
   const explore = await read('../renderer/js/ui/explore.js');
   assert.doesNotMatch(explore, /freegames|exploreFreeGames|loadFreeGames/);
@@ -3881,4 +3884,482 @@ test('V70: dark matching opening, no spheres, colored fireworks, wifi in range o
   assert.equal(fmtDl(25.8 * 1024 ** 3, 'epic'), '25,8 GB');
   assert.equal(fmtDl(10.7 * 1024 ** 3, 'epic'), '10,7 GB');
   assert.equal(fmtDl(38.1 * 1024 ** 3, 'epic'), '38,1 GB');
+});
+
+test('V71: wishlist add/remove/persist shape, alert once, deeper discount, sale end', async () => {
+  const { wishlistEntryFrom, applyWishlistPrices, priceCents, wishlistItem } = await import('../renderer/js/ui/wishlist.js');
+  const item = { appid: '1238840', name: 'Battlefield 1', art: { capsule: 'c.jpg', header: 'h.jpg', hasCapsule: true }, price: { final: 'R$ 199,00', original: null, discount: 0, finalCents: 19900 } };
+  const entry = wishlistEntryFrom(item, 1000);
+  assert.equal(entry.store, 'steam');
+  assert.equal(entry.addedFinal, 'R$ 199,00');
+  assert.equal(entry.addedCents, 19900);
+  assert.equal(entry.alertedDiscount, 0);
+  // Persisted shape is plain JSON (settings survive restart/update).
+  assert.deepEqual(JSON.parse(JSON.stringify(entry)), entry);
+  assert.equal(priceCents({ final: 'R$ 1.234,56' }), 123456);
+  assert.equal(priceCents({ free: true }), 0);
+  // Enters a sale: one alert. Same sale again: no repeat.
+  let r = applyWishlistPrices([entry], { 'steam:1238840': { final: 'R$ 9,95', original: 'R$ 199,00', discount: 95, finalCents: 995 } });
+  assert.equal(r.alerts.length, 1);
+  assert.equal(r.entries[0].lastDiscount, 95);
+  r = applyWishlistPrices(r.entries, { 'steam:1238840': { final: 'R$ 9,95', original: 'R$ 199,00', discount: 95, finalCents: 995 } });
+  assert.equal(r.alerts.length, 0);
+  // Discount grows past the announced one: alerts again.
+  r = applyWishlistPrices(r.entries, { 'steam:1238840': { final: 'R$ 4,97', original: 'R$ 199,00', discount: 98, finalCents: 497 } });
+  assert.equal(r.alerts.length, 1);
+  // Sale ends: announced discount clears, next sale alerts again.
+  r = applyWishlistPrices(r.entries, { 'steam:1238840': { final: 'R$ 199,00', original: null, discount: 0, finalCents: 19900 } });
+  assert.equal(r.alerts.length, 0);
+  assert.equal(r.entries[0].alertedDiscount, 0);
+  r = applyWishlistPrices(r.entries, { 'steam:1238840': { final: 'R$ 99,50', original: 'R$ 199,00', discount: 50, finalCents: 9950 } });
+  assert.equal(r.alerts.length, 1);
+  // Added while already on sale: that sale does not alert.
+  const onSale = wishlistEntryFrom({ ...item, price: { final: 'R$ 99,50', original: 'R$ 199,00', discount: 50, finalCents: 9950 } });
+  assert.equal(applyWishlistPrices([onSale], { 'steam:1238840': { final: 'R$ 99,50', original: 'R$ 199,00', discount: 50, finalCents: 9950 } }).alerts.length, 0);
+  // No answer from the store: entry untouched, no alert.
+  assert.equal(applyWishlistPrices([entry], {}).alerts.length, 0);
+  // Tile item carries store mark + added price.
+  const tile = wishlistItem(r.entries[0]);
+  assert.equal(tile.wishlistStore, 'Steam');
+  assert.equal(tile.wishlistAddedFinal, 'R$ 199,00');
+  assert.equal(tile.price.discount, 50);
+});
+
+test('V71: wishlist check never runs in game; store filters and lazy rows wired', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const wish = await read('../renderer/js/ui/wishlist.js');
+  assert.match(wish, /state\.running\.size > 0/);
+  assert.match(wish, /wishlistAlerts === false/);
+  assert.doesNotMatch(wish, /setInterval/);
+  const store = await read('../renderer/js/views/store.js');
+  // Lazy rows: queued, pumped near focus, no immediate fill in makePage.
+  assert.match(store, /queue\(strand, load, refresh = false\)/);
+  assert.match(store, /i <= this\.r \+ 2/);
+  assert.doesNotMatch(store, /page\.fill\(/);
+  // Bigger showcase rows, Coming Soon last.
+  for (const row of ['Top Sellers', 'Trending', 'Special Offers', 'Big Discounts', 'Most Played', 'New Releases', 'Free to Play', 'Adventure', 'Open World', 'Racing', 'Horror', 'Strategy', 'Coming Soon']) {
+    assert.match(store, new RegExp(`'${row}'`), row);
+  }
+  // Deals/Browse filters: verified Steam fields only, no invented cap.
+  assert.match(store, /review_score_filter/);
+  assert.match(store, /categoryids_must_match = \[\{ categoryids: \[28\] \}\]/);
+  assert.match(store, /min_discount_percent/);
+  assert.doesNotMatch(store, /max_price|price_cap|maxprice/);
+  assert.match(store, /key: 'wishlist', label: 'Wishlist'/);
+  assert.match(store, /Add to Wishlist/);
+  assert.match(store, /Remove from Wishlist/);
+  const epic = await read('../src-tauri/src/epicstore.rs');
+  assert.match(epic, /priceRange/);
+  assert.match(epic, /"currentPrice", "ASC"/);
+  assert.match(epic, /"tag": tag\.clone\(\)/);
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /id: 'store'/);
+  assert.match(schema, /Wishlist Sale Alerts/);
+  const quick = await read('../renderer/js/views/quickmenu.js');
+  assert.match(quick, /Wishlist on Sale/);
+  assert.match(quick, /checkWishlistPrices\(\)/);
+  const home = await read('../renderer/js/views/home.js');
+  assert.match(home, /checkWishlistPrices\(\)/);
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  assert.deepEqual(defaults.storeWishlist, []);
+  assert.equal(defaults.wishlistAlerts, true);
+  // Version naming and notes: V7.1, pt-BR, accumulated chain intact.
+  const { releaseNotes, displayVersion } = (await import('../scripts/release-notes.js')).default;
+  assert.equal(displayVersion('2.71.0'), 'V7.1');
+  assert.match(releaseNotes('2.71.0'), /Novidades da V7\.1/);
+  assert.match(releaseNotes('2.71.0'), /Vitrine maior/);
+  assert.match(releaseNotes('2.71.0'), /Lista de desejos com aviso de promoção/);
+  assert.doesNotMatch(releaseNotes('2.71.0'), /A Bigger Showcase|Wishlist With Sale Alerts/);
+  const { notesSince } = await import('../renderer/js/patchnotes.js');
+  assert.deepEqual(notesSince('2.68.0', '2.71.0').versions.map((v) => v.version), ['2.69.0', '2.70.0', '2.71.0']);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Add to Wishlist'], 'Adicionar à lista de desejos');
+  assert.equal(pt['Wishlist'], 'Lista de desejos');
+});
+
+test('V71: players now formatting, pt-BR support, omission on failure', async () => {
+  const { fmtPlayers, ptBrSupport, playersNow } = await import('../renderer/js/ui/gameinfo.js');
+  assert.equal(fmtPlayers(12345), '12,345'); // en in tests; pt-BR groups with dots
+  assert.equal(fmtPlayers(0), '0');
+  assert.equal(fmtPlayers(null), null);
+  assert.equal(fmtPlayers(-3), null);
+  assert.equal(fmtPlayers('x'), null);
+  assert.equal(ptBrSupport('English*, Portuguese - Brazil*, Spanish'), 'dubbed');
+  assert.equal(ptBrSupport('English, Portuguese - Brazil'), 'text');
+  assert.equal(ptBrSupport('English*, Spanish*'), 'absent');
+  assert.equal(ptBrSupport(''), null);
+  assert.equal(ptBrSupport(null), null);
+  // No backend in tests: failure omits, never throws, never invents.
+  assert.equal(await playersNow('1238840'), null);
+  assert.equal(await playersNow('epic:abc'), null);
+  assert.equal(await playersNow(''), null);
+
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const info = await read('../renderer/js/ui/gameinfo.js');
+  assert.doesNotMatch(info, /setInterval|setTimeout/); // no polling loop
+  const store = await read('../renderer/js/views/store.js');
+  assert.match(store, /playersNow\(this\.appid\)/);
+  assert.match(store, /provider !== 'epic' && this\.players != null/); // Epic omits honestly
+  const hub = await read('../renderer/js/ui/gamehub.js');
+  assert.match(hub, /playersNow\(g\.steamAppId\)/);
+  assert.match(hub, /fillGameInfo/);
+  const rs = await read('../src-tauri/src/steamstore.rs');
+  assert.match(rs, /GetNumberOfCurrentPlayers/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Players Now'], 'Jogando agora');
+  assert.equal(pt['{n} playing now'], '{n} jogando agora');
+});
+
+test('V71: paused/queued downloads remembered after restart, finished/cancelled drop, dismissal kept', async () => {
+  const { reconcileMemory, noticeFor, pctOf } = await import('../renderer/js/ui/downloadmemory.js');
+  const farming = { appid: 'epic:FarmingSimulator22', source: 'epic', gameId: 'epic-fs22', name: 'Farming Simulator 22', status: 'paused', total: 25.8e9, done: 8.0e9, stageTotal: 38.1e9, staged: 10.7e9, since: 100, order: 0 };
+  const jurassic = { appid: 'epic:JurassicWorldEvolution2', source: 'epic', gameId: 'epic-jwe2', name: 'Jurassic World Evolution 2', status: 'queued', total: 18e9, done: 0, since: 200, order: 1 };
+  const steamPaused = { appid: '578080', source: 'steam', gameId: 'pubg', name: 'PUBG', status: 'paused', total: 40e9, done: 32e9, since: 50, order: 0 };
+
+  // After restart, stores closed/reporting nothing: remembered rows show.
+  let r = reconcileMemory([], [farming, jurassic], new Set());
+  assert.deepEqual(r.display.map((d) => d.name), ['Jurassic World Evolution 2', 'Farming Simulator 22']); // queued rank before paused
+  assert.equal(r.display.find((d) => d.name.startsWith('Farming')).remembered, true);
+  assert.equal(pctOf(farming), 31);
+  // Queue order remembered in persisted memory.
+  assert.deepEqual(r.memory.map((m) => m.order), [0, 1]);
+
+  // Steam paused after restart (manifest row live) wins over memory.
+  r = reconcileMemory([{ ...steamPaused, done: 33e9 }], [steamPaused], new Set());
+  assert.equal(r.display.length, 1);
+  assert.equal(r.display[0].done, 33e9);
+  assert.equal(r.display[0].remembered, undefined);
+
+  // Finished (installed, no live row) and cancelled drop off: no ghosts.
+  r = reconcileMemory([], [farming, jurassic], new Set(['epic-fs22']));
+  assert.deepEqual(r.display.map((d) => d.name), ['Jurassic World Evolution 2']);
+  r = reconcileMemory([], [farming, jurassic], new Set(), new Set(['epic:FarmingSimulator22']));
+  assert.deepEqual(r.display.map((d) => d.name), ['Jurassic World Evolution 2']);
+  assert.equal(r.memory.length, 1);
+
+  // Notice once; dismissal remembered until state changes.
+  const n = noticeFor([farming, jurassic], '');
+  assert.equal(n.pct, 31);
+  assert.equal(noticeFor([farming, jurassic], n.sig), null);
+  assert.ok(noticeFor([{ ...farming, done: 12e9 }, jurassic], n.sig)); // percent band changed
+
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const epic = await read('../src-tauri/src/epicdownloads.rs');
+  assert.match(epic, /Once at start, even with Epic closed/);
+  const home = await read('../renderer/js/views/home.js');
+  assert.match(home, /checkPausedDownload/);
+  const pt = (await import('../renderer/js/locales/pt.js')).default;
+  assert.equal(pt['Paused download: {name} — {pct}%'], 'Download pausado: {name} — {pct}%');
+});
+
+test('V71: Epic Gravados beside downloaded count (his Jurassic/Farming numbers)', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { writtenOf } = require('../main/epicdownloads.js');
+  // Jurassic, his photos 2027-01-01: 4,3/10,3 GB downloaded,
+  // Gravados 4,6/10,8 GB — whatever nesting/spelling Epic uses.
+  assert.deepEqual(writtenOf({ bpsOngoingStats: { downloadedBytes: 4.3e9, downloadSize: 10.3e9 }, disk: { bytes_written: 4.6e9, install_size: 10.8e9 } }),
+    { written: 4.6e9, writeTotal: 10.8e9 });
+  // Farming: 8,0/25,8 + Gravados 10,7/38,1.
+  assert.deepEqual(writtenOf({ bpsOngoingStats: { downloadedBytes: 8.0e9, downloadSize: 25.8e9, stagedBytes: 10.7e9, totalBuildSize: 38.1e9 } }),
+    { written: 10.7e9, writeTotal: 38.1e9 });
+  // Not reported: zeroes, line omitted, downloaded never mistaken.
+  assert.deepEqual(writtenOf({ bpsOngoingStats: { downloadedBytes: 4.3e9, downloadSize: 10.3e9 } }), { written: 0, writeTotal: 0 });
+  const { readFile } = await import('node:fs/promises');
+  const view = await readFile(new URL('../renderer/js/views/downloads.js', import.meta.url), 'utf8');
+  assert.match(view, /d\.staged > 0/); // Gravados shows with written bytes even without a total
+});
+
+test('V71: Explore grade focus walks every card, Downloads selectable', async () => {
+  const { gridMoveTarget, EXPLORE_DEFAULT_ORDER } = await import('../renderer/js/ui/explore.js');
+  const rs = { news: 2, gamenews: 2, activity: 2, yearreview: 2, pc: 3, friends: 2, downloads: 1, storage: 1, recent: 1, pad: 1, captures: 3 };
+  // Same first-fit packing as layout(), grid wraps columns 3 to a band.
+  const cols = [];
+  const widgets = EXPLORE_DEFAULT_ORDER.map((id) => ({ id, rs: rs[id], cs: 1, shown: true }));
+  for (const w of widgets) {
+    for (let c = 0; ; c++) {
+      cols[c] ||= [false, false, false];
+      let placed = false;
+      for (let r = 0; r + w.rs <= 3; r++) {
+        if (cols[c].slice(r, r + w.rs).some(Boolean)) continue;
+        for (let k = r; k < r + w.rs; k++) cols[c][k] = true;
+        w.dcol = c % 3; w.drow = Math.floor(c / 3) * 3 + r; placed = true; break;
+      }
+      if (placed) break;
+    }
+  }
+  const byId = Object.fromEntries(widgets.map((w) => [w.id, w]));
+  let cur = byId.news; let stage = 1;
+  const go = (dir) => { const hit = gridMoveTarget(widgets, cur, dir, stage, cur.drow); assert.ok(hit, `${dir} from ${cur.id}`); cur = hit.w; stage = hit.stage; return cur.id; };
+  // First down lands ON Downloads (the skipped card), confirmable there.
+  assert.equal(go('down'), 'downloads');
+  assert.equal(stage, 1);
+  assert.equal(go('right'), 'storage');
+  assert.equal(go('right'), 'recent');
+  assert.equal(go('up'), 'activity');
+  assert.equal(go('left'), 'gamenews');
+  assert.equal(go('left'), 'news');
+  // Down through the bottom row, then descend keeping column.
+  assert.equal(go('down'), 'downloads');
+  assert.equal(go('down'), 'yearreview');
+  assert.equal(stage, 2);
+  assert.equal(go('right'), 'pc');
+  assert.equal(go('right'), 'friends');
+  assert.equal(go('left'), 'pc');
+  assert.equal(go('left'), 'yearreview');
+  assert.equal(go('down'), 'pad');
+  assert.equal(go('down'), 'captures');
+  // Up walks back step by step, landing on Downloads again.
+  assert.equal(go('up'), 'pad');
+  assert.equal(go('up'), 'yearreview');
+  assert.equal(go('up'), 'downloads');
+  assert.equal(stage, 1);
+  assert.equal(go('up'), 'news');
+  // Every card reachable from news by some walk (BFS over moves).
+  const seen = new Set(['news:1']);
+  const queue = [[byId.news, 1]];
+  while (queue.length) {
+    const [w, st] = queue.shift();
+    for (const dir of ['up', 'down', 'left', 'right']) {
+      const hit = gridMoveTarget(widgets, w, dir, st, w.drow);
+      if (!hit) continue;
+      const key = `${hit.w.id}:${hit.stage}`;
+      if (!seen.has(key)) { seen.add(key); queue.push([hit.w, hit.stage]); }
+    }
+  }
+  for (const id of EXPLORE_DEFAULT_ORDER) assert.ok([...seen].some((k) => k.startsWith(id + ':')), id + ' reachable');
+});
+
+test('V71: circled row Downloads/Recent/Windows reachable in his order', async () => {
+  const { gridMoveTarget } = await import('../renderer/js/ui/explore.js');
+  // His photo order: Downloads | Jogados recentemente | Windows 11 (C:)
+  const order = ['news', 'gamenews', 'activity', 'yearreview', 'pc', 'friends', 'downloads', 'recent', 'storage', 'pad', 'captures'];
+  const rs = { news: 2, gamenews: 2, activity: 2, yearreview: 2, pc: 3, friends: 2, downloads: 1, recent: 1, storage: 1, pad: 1, captures: 3 };
+  const cols = [];
+  const widgets = order.map((id) => ({ id, rs: rs[id], cs: 1, shown: true }));
+  for (const w of widgets) {
+    for (let c = 0; ; c++) {
+      cols[c] ||= [false, false, false];
+      let placed = false;
+      for (let r = 0; r + w.rs <= 3; r++) {
+        if (cols[c].slice(r, r + w.rs).some(Boolean)) continue;
+        for (let k = r; k < r + w.rs; k++) cols[c][k] = true;
+        w.dcol = c % 3; w.drow = Math.floor(c / 3) * 3 + r; placed = true; break;
+      }
+      if (placed) break;
+    }
+  }
+  const byId = Object.fromEntries(widgets.map((w) => [w.id, w]));
+  const go = (from, dir, stage = 1) => gridMoveTarget(widgets, byId[from], dir, stage, byId[from].drow).w.id;
+  assert.equal(go('news', 'down'), 'downloads');
+  assert.equal(go('gamenews', 'down'), 'recent');
+  assert.equal(go('activity', 'down'), 'storage');
+  assert.equal(go('downloads', 'right'), 'recent');
+  assert.equal(go('recent', 'right'), 'storage');
+  assert.equal(go('storage', 'left'), 'recent');
+  assert.equal(go('downloads', 'down'), 'yearreview');
+  assert.equal(go('recent', 'down'), 'pc');
+  assert.equal(go('storage', 'down'), 'friends');
+  assert.equal(go('yearreview', 'up', 2), 'downloads');
+  assert.equal(go('pc', 'up', 2), 'recent');
+  assert.equal(go('friends', 'up', 2), 'storage');
+});
+
+test('V71: every Explore card has its own on/off', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const explore = await read('../renderer/js/ui/explore.js');
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  const defaults = JSON.parse(await read('../src-tauri/src/default_settings.json'));
+  const keys = ['exploreNews','exploreGameNews','exploreMostPlayed','exploreYearReview','explorePc','exploreFriends','exploreDownloads','exploreStorage','exploreRecent','explorePad','exploreCaptures'];
+  for (const k of keys) {
+    assert.match(explore, new RegExp(`setting: '${k}'`), k + ' widget');
+    assert.match(schema, new RegExp(`onOff\\('${k}'`), k + ' settings toggle');
+    assert.equal(defaults[k], true, k + ' default on');
+  }
+  assert.match(explore, /cardToggles/);
+  assert.match(explore, /showAllCards/);
+  // Focus skips hidden cards in grid moves.
+  const { gridMoveTarget } = await import('../renderer/js/ui/explore.js');
+  const w = (id, dcol, drow, rs = 1, shown = true) => ({ id, dcol, drow, rs, cs: 1, shown });
+  const widgets = [w('news',0,0,2), w('downloads',0,2,1,false), w('yearreview',0,3,2)];
+  assert.equal(gridMoveTarget(widgets, widgets[0], 'down', 1, 0).w.id, 'yearreview');
+  assert.equal(gridMoveTarget(widgets, widgets[2], 'up', 2, 3).w.id, 'news');
+});
+
+test('V71: per-game cover/info refresh rematches corrected name only', async () => {
+  const { normalizeGameName, exactNameMatch } = await import('../renderer/js/ui/gameactions.js');
+  assert.equal(normalizeGameName('Jurassic World Evolution 2'), 'jurassic world evolution 2');
+  assert.equal(exactNameMatch('Jurassic World Evolution 2', [{ name: 'Jurassic World Evolution', appid: 1 }, { name: 'Jurassic World Evolution 2', appid: 2 }]).appid, 2);
+  assert.equal(exactNameMatch('JWE2', [{ name: 'Jurassic World Evolution 2', appid: 2 }]), null);
+  assert.equal(exactNameMatch('Doom', [{ name: 'Doom', appid: 1 }, { name: 'DOOM', appid: 2 }]), null); // ambiguous -> picker
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const ga = await read('../renderer/js/ui/gameactions.js');
+  assert.match(ga, /Find Cover and Information for This Game/);
+  assert.match(ga, /refreshGameInfo/);
+  assert.match(await read('../src-tauri/src/ipc.rs'), /game:refreshInfo/);
+});
+
+test('V71: Telltale Batman variant fuzzy-matches, placeholder pt-BR', async () => {
+  const { fuzzyNameMatch } = await import('../renderer/js/ui/gameactions.js');
+  const results = [{ name: 'Batman - The Telltale Series', appid: 498240 }, { name: 'Batman: The Enemy Within - The Telltale Series', appid: 675260 }];
+  assert.equal(fuzzyNameMatch('Telltale Batman Season 1', results).appid, 498240);
+  assert.equal(fuzzyNameMatch('Jurassic World Evolution 2', [{ name: 'Jurassic World Evolution 2', appid: 1244460 }]).appid, 1244460);
+  const { readFile } = await import('node:fs/promises');
+  const hub = await readFile(new URL('../renderer/js/ui/gamehub.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(hub, /No description available yet/);
+});
+
+test('V71: Alien Isolation partial match completes art on open', async () => {
+  const { fuzzyNameMatch, exactNameMatch } = await import('../renderer/js/ui/gameactions.js');
+  assert.equal(exactNameMatch('Alien: Isolation', [{ name: 'Alien: Isolation', appid: 214490 }]).appid, 214490);
+  assert.equal(fuzzyNameMatch('Alien Isolation', [{ name: 'Alien: Isolation', appid: 214490 }]).appid, 214490);
+  const { readFile } = await import('node:fs/promises');
+  const hub = await readFile(new URL('../renderer/js/ui/gamehub.js', import.meta.url), 'utf8');
+  assert.match(hub, /completedArt/);
+  assert.match(hub, /refreshInfo/);
+});
+
+test('V71: profile picture picker shows thumbnails, classics offline, library art', async () => {
+  const { profileImageCategories, AVATAR_GLYPHS, isAvatarGlyph } = await import('../renderer/js/ui/profileimages.js');
+  const games = [
+    { id: 'g1', name: 'Jurassic World Evolution 2', source: 'epic', installed: true, playtime: 10, art: { grid: 'grid.jpg', capsule: 'cap.jpg', hero: 'hero.jpg' } },
+    { id: 'g2', name: 'Jurassic World Evolution 2', source: 'steam', installed: true, art: { grid: 'grid.jpg' } },
+    { id: 'g3', name: 'Sem Arte', source: 'steam', installed: true, art: {} },
+    { id: 'g4', name: 'Oculto', hidden: true, art: { grid: 'grid.jpg' } },
+    { id: 'a1', name: 'App', category: 'app', art: { grid: 'grid.jpg' } },
+  ];
+  const cats = profileImageCategories(games, (g, k) => `app://art/${g.id}/${g.art[k]}`);
+  assert.deepEqual(cats.map((c) => c.id), ['characters', 'covers', 'classics']);
+  // One tile per game (dedupe by name), thumbnail src present, file kept
+  // for the copy into the profile folder.
+  assert.equal(cats[0].items.length, 1);
+  assert.equal(cats[0].items[0].src, 'app://art/g1/grid.jpg');
+  assert.equal(cats[0].items[0].file, 'grid.jpg');
+  assert.equal(cats[1].items[0].file, 'cap.jpg');
+  // Classics always there (empty library / offline): 8 colours + glyphs.
+  const empty = profileImageCategories([], () => null);
+  assert.deepEqual(empty.map((c) => c.id), ['classics']);
+  assert.equal(empty[0].items.length, 8 + AVATAR_GLYPHS.length);
+  assert.equal(isAvatarGlyph('trophy'), true);
+  assert.equal(isAvatarGlyph('nope'), false);
+});
+
+test('V71: picture pickers visual everywhere, choice persists, missing image falls back', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const picker = await read('../renderer/js/ui/imagepicker.js');
+  assert.match(picker, /ip-preview/);
+  assert.match(picker, /loading: 'lazy'/);
+  assert.match(picker, /action === 'back'/);
+  assert.match(picker, /action === 'confirm'/);
+  // Profile: settings + welcome open the visual picker, no name-only list.
+  const schema = await read('../renderer/js/views/settingsSchema.js');
+  assert.match(schema, /openProfilePicturePicker/);
+  assert.doesNotMatch(schema, /label: 'Avatar Color'/);
+  assert.match(schema, /openWallpaperPicker\('explore'\)/);
+  assert.match(schema, /openDesignPicker/);
+  const boot = await read('../renderer/js/views/boot.js');
+  assert.match(boot, /openProfilePicturePicker\(p\.id\)/);
+  assert.doesNotMatch(boot, /Change Color/);
+  // Persistence: glyph/image ride settings + profiles list; Home refreshes.
+  const profiles = await read('../renderer/js/profiles.js');
+  assert.match(profiles, /avatarGlyph/);
+  assert.match(profiles, /applyProfilePicture/);
+  assert.match(await read('../renderer/js/views/home.js'), /'avatarImage', 'avatarGlyph'/);
+  // Copy routes in both backends, plain file name only.
+  assert.match(await read('../main/main.js'), /profile:pickArt/);
+  assert.match(await read('../main/main.js'), /background:fromArt/);
+  const ipc = await read('../src-tauri/src/ipc.rs');
+  assert.match(ipc, /"profile:pickArt"/);
+  assert.match(ipc, /"background:fromArt"/);
+  // Wallpaper: library + Explore categories; Steam art results visual.
+  const wp = await read('../renderer/js/ui/wallpaperpicker.js');
+  assert.match(wp, /My Games/);
+  assert.match(wp, /exploreWallpapers/);
+  assert.match(wp, /backgroundFromArt/);
+  const tb = await read('../renderer/js/ui/themebackground.js');
+  assert.match(tb, /openImagePicker/);
+  assert.match(tb, /library_hero\.jpg/);
+  assert.match(tb, /Wallpapers From My Games/);
+  // File browser: image thumbnails + big preview of the focused file.
+  const fb = await read('../renderer/js/ui/filebrowser.js');
+  assert.match(fb, /fb-preview/);
+  assert.match(fb, /pickingImages/);
+  // Missing profile image falls back to initial/glyph under it.
+  const av = await read('../renderer/js/ui/avatar.js');
+  assert.match(av, /av-img/);
+  assert.match(av, /el\.remove\(\)/);
+  assert.match(av, /av-glyph/);
+});
+
+test('V71: white-box prop animations detected, transparent ones untouched', async () => {
+  const { isWhiteBoxSamples, snapshotUrl } = await import('../renderer/js/ui/sona.js');
+  const white = [255, 255, 255, 255], clear = [0, 0, 0, 0], dark = [20, 30, 40, 255];
+  assert.equal(isWhiteBoxSamples([white, white, white, white, white, white, white, white]), true);
+  assert.equal(isWhiteBoxSamples([clear, clear, clear, clear, clear, clear, clear, clear]), false);
+  assert.equal(isWhiteBoxSamples([dark, dark, dark, dark, dark, dark, dark, dark]), false);
+  assert.equal(isWhiteBoxSamples([white, clear, clear, clear]), false);
+  assert.equal(isWhiteBoxSamples([]), false);
+  assert.equal(snapshotUrl({ snapshot: 'data:image/png;base64,AA' }), 'data:image/png;base64,AA');
+  assert.equal(snapshotUrl({ png: 'data:image/png;base64,BB' }), 'data:image/png;base64,BB');
+  assert.equal(snapshotUrl({}), null);
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const host = await read('../renderer/js/ui/sonahost.js');
+  assert.match(host, /avatarPropWhiteBox/);
+  assert.match(host, /frame\.whiteBox\(\)/);
+  assert.match(await read('../renderer/js/ui/sonaoffline.js'), /setClearColor\(0x000000, 0\)/);
+});
+
+test('V71: SteamGridDB resolution filter options, counts and matching', async () => {
+  const { matchesResolution, resolutionOptions, resolutionLabel } = await import('../renderer/js/ui/sgdbfilter.js');
+  const tv = { width: 1920, height: 1080 };
+  const items = [
+    { width: 3840, height: 1240 }, { width: 3840, height: 1240 },
+    { width: 1920, height: 620 }, { width: 1920, height: 1080 },
+    { width: 600, height: 900 }, { width: 3840, height: 2160 },
+  ];
+  assert.equal(matchesResolution(items[0], 'all', tv), true);
+  assert.equal(matchesResolution(items[2], 'tv', tv), true); // 1920 wide hero for Full HD TV
+  assert.equal(matchesResolution(items[0], 'tv', tv), false);
+  assert.equal(matchesResolution(items[3], 'exact:1920x1080', tv), true);
+  assert.equal(matchesResolution(items[5], 'exact:3840x2160', tv), true);
+  assert.equal(matchesResolution(items[0], 'min:3840', tv), true);
+  assert.equal(matchesResolution(items[4], 'min:1920', tv), false);
+  const opts = resolutionOptions(items, tv);
+  const byId = Object.fromEntries(opts.map((o) => [o.id, o]));
+  assert.equal(byId.all.count, 6);
+  assert.equal(byId.tv.count, 2);
+  assert.equal(byId['exact:3840x1240'].count, 2);
+  assert.equal(byId['exact:1920x620'].count, 1);
+  assert.equal(byId['min:1920'].count, 5);
+  assert.equal(resolutionLabel('tv', tv), 'My TV (1920×1080)');
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
+  const picker = await read('../renderer/js/ui/steamgriddb.js');
+  assert.match(picker, /sgdbResolutionFilter/);
+  assert.match(picker, /action === 'y'\) askResolution/);
+  assert.match(picker, /No \{filter\} artwork for this game/);
+});
+
+test('V71: empty resolution falls back to nearest same-aspect larger, then Todas', async () => {
+  const { nearestFallbacks } = await import('../renderer/js/ui/sgdbfilter.js');
+  const items = [
+    { width: 3840, height: 1240 }, { width: 3840, height: 1240 },
+    { width: 1920, height: 620 }, { width: 600, height: 900 },
+  ];
+  const fb = nearestFallbacks(items, 'exact:1920x1080', { width: 1920, height: 1080 });
+  assert.equal(fb[0].id, 'exact:3840x1240'); // larger, closest aspect among larger
+  assert.equal(fb[0].count, 2);
+  assert.ok(fb.some((f) => f.id === 'exact:1920x620'));
+  const { readFile } = await import('node:fs/promises');
+  const picker = await readFile(new URL('../renderer/js/ui/steamgriddb.js', import.meta.url), 'utf8');
+  assert.match(picker, /No \{filter\} artwork for this game/);
+  assert.match(picker, /nearestFallbacks/);
+  assert.match(picker, /page < 9/); // counts load pages first
 });

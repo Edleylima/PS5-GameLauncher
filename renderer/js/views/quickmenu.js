@@ -20,6 +20,7 @@ import { renderHints, glyph } from '../ui/glyphs.js';
 import { applyQuickOrder, quickOrderIds, moveQuickItem, isAnchored, sanitizeQuickMenuStyle, splitQuickPanel, quickConfigForStyle, QM_FIXED, QM_STYLES } from '../ui/quickorder.js';
 import { activeDownloadItems, updateDownloadItems, currentFreeGames, achievementInfoSummary, storageInfoSummary } from '../ui/quickinfo.js';
 import { newYearCountdown } from '../newyear.js';
+import { wishlistDeals, checkWishlistPrices } from '../ui/wishlist.js';
 import { achievementsFor, cachedAchievements, openAchievements } from '../ui/achievements.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t, language } from '../i18n.js';
@@ -1238,7 +1239,34 @@ export class QuickMenu {
       },
     };
 
-    const cards = [updatesCard, freeCard, friendsCard, downloadsCard, achievementsCard, newsCard, systemCard];
+    // A wishlist game on sale takes the News card's place (V7.1): the
+    // panel's own deal is less important than yours. Read from the
+    // saved list only — prices were checked when Home/a store opened,
+    // never behind a game. No sale, no change to the panel.
+    const wishDeals = wishlistDeals();
+    const wishlistCard = wishDeals.length
+      ? {
+          id: 'wishlist', x: 2, y: 1, icon: 'heart', title: 'Wishlist on Sale',
+          badge: String(wishDeals.length), badgeClass: 'green',
+          body: [
+            line(
+              wishDeals[0].name,
+              t('-{discount}% · {price} on {store}', {
+                discount: wishDeals[0].lastDiscount,
+                price: wishDeals[0].lastFinal || '',
+                store: wishDeals[0].store === 'epic' ? 'Epic' : 'Steam',
+              })
+            ),
+          ].filter(Boolean),
+          action: 'Open Wishlist',
+          run: () => {
+            this.close();
+            this.router.open(wishDeals[0].store === 'epic' ? 'epicstore' : 'store', { tab: 'wishlist' });
+          },
+        }
+      : null;
+
+    const cards = [updatesCard, freeCard, friendsCard, downloadsCard, achievementsCard, wishlistCard || newsCard, systemCard];
     // New Year countdown (V69): only on December 31, worked out when the
     // menu opens — no clock watcher, nothing behind a game. After
     // midnight the card simply is not there. It takes the bottom row's
@@ -1453,6 +1481,11 @@ export class QuickMenu {
   /** Read the centre's data once, as the menu opens. Nothing polls. */
   loadInfo() {
     const token = this.infoToken;
+    // Wishlist prices as the menu opens — the check itself refuses
+    // while a game runs, so opening the menu over a game asks nothing.
+    checkWishlistPrices().then(() => {
+      if (this.infoAlive(token)) this.renderInfo();
+    });
     loadFriends();
     this.loadInfoFree(token);
     this.loadInfoNews(token);

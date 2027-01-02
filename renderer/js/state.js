@@ -2,6 +2,7 @@
 // process goes through window.api (see main/preload.js).
 
 import { t } from './i18n.js';
+import { reconcileMemory } from './ui/downloadmemory.js';
 
 export const api = window.api;
 
@@ -35,6 +36,39 @@ export function emit(evt, data) {
       console.error(`[bus] ${evt} handler failed`, err);
     }
   }
+}
+
+let memorySig = '';
+/** Downloads from the stores, reconciled with the remembered list
+ *  (ui/downloadmemory.js): a paused/queued download from before a
+ *  restart still shows, finished/cancelled entries drop off, and the
+ *  last-known list is persisted (only when it really changes, by
+ *  percent band, so a running download does not write settings every
+ *  second — and a power cut still leaves a recent memory). */
+function applyDownloads(d) {
+  const data = d || { items: [] };
+  const mem = (state.settings && state.settings.downloadMemory) || { items: [], dismissed: '' };
+  const installed = new Set(state.games.filter((g) => g.installed).map((g) => g.id));
+  const { display, memory } = reconcileMemory(data.items || [], mem.items || [], installed);
+  state.downloads = { ...data, items: display };
+  const sig = JSON.stringify(memory.map((m) => [m.appid, m.status, m.total > 0 ? Math.floor((m.done / m.total) * 20) : 0]));
+  if (sig !== memorySig && state.settings && Object.keys(state.settings).length) {
+    memorySig = sig;
+    setSetting('downloadMemory', { items: memory, dismissed: mem.dismissed || '' }).catch(() => {});
+  }
+  emit('downloads');
+}
+
+/** Forget a remembered download (cancelled here): no ghost row. */
+export function forgetDownload(appid) {
+  const mem = (state.settings && state.settings.downloadMemory) || { items: [], dismissed: '' };
+  const items = (mem.items || []).filter((m) => String(m.appid) !== String(appid));
+  if (items.length !== (mem.items || []).length) {
+    memorySig = '';
+    setSetting('downloadMemory', { items, dismissed: mem.dismissed || '' }).catch(() => {});
+  }
+  state.downloads = { ...state.downloads, items: (state.downloads.items || []).filter((d) => String(d.appid) !== String(appid)) };
+  emit('downloads');
 }
 
 export async function loadState() {
@@ -81,15 +115,8 @@ export async function loadState() {
   });
   api.captureLast().then((c) => c && !state.lastCapture && (state.lastCapture = c)).catch(() => {});
   api.on('game:exited', (e) => emit('game-exited', e));
-  api.on('downloads:state', (d) => {
-    state.downloads = d || { items: [] };
-    emit('downloads');
-  });
-  api.downloadsState().then((d) => {
-    if (!d) return;
-    state.downloads = d;
-    emit('downloads');
-  }).catch(() => {});
+  api.on('downloads:state', (d) => applyDownloads(d));
+  api.downloadsState().then((d) => { if (d) applyDownloads(d); }).catch(() => {});
   // A game is in front and nothing of ours is on screen: drop audio output and polling.
   api.on('app:sleep', (on) => {
     state.asleep = !!on;
@@ -156,7 +183,7 @@ export async function setSettings(patch) {
 }
 
 /** Notification kinds, for Settings › Notifications. */
-export const NOTIFICATION_KINDS = ['discord', 'party', 'controller', 'game', 'capture', 'downloads', 'library', 'system'];
+export const NOTIFICATION_KINDS = ['discord', 'party', 'controller', 'game', 'capture', 'downloads', 'library', 'store', 'system'];
 
 function kindOf(n) {
   if (n.kind) return n.kind;

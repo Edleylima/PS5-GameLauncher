@@ -976,6 +976,15 @@ async fn steam_local_assets(appid: &str) -> Vec<(&'static str, String)> {
 /* Per-game actions                                                  */
 /* ---------------------------------------------------------------- */
 
+pub fn clear_match_mark(app: &AppHandle, id: &str) {
+    with_game(app, id, |g| {
+        g.insert("noSteamMatch".into(), json!(false));
+        if g.get("source").and_then(|v| v.as_str()) != Some("steam") {
+            g.insert("steamAppId".into(), Value::Null);
+        }
+    });
+}
+
 pub async fn set_match(app: &AppHandle, id: &str, appid: Option<String>) -> Value {
     let found = with_game(app, id, |g| {
         match &appid {

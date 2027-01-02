@@ -218,7 +218,23 @@ pub fn icon_of(file: &str) -> Option<String> {
     if let Some(v) = ICONS.lock().unwrap().get(&key) {
         return v.clone();
     }
-    let url = crate::winapi::file_icon_png(Path::new(file)).map(|png| format!("data:image/png;base64,{}", crate::util::base64(&png)));
+    // A picture file shows itself (thumbnail in the row, preview beside
+    // the list). No decoder in this tree, so the file itself travels as a
+    // data URL, capped: a huge photo keeps the generic icon instead of
+    // weighing the page down.
+    let lower = file.to_lowercase();
+    let mime = if lower.ends_with(".png") { Some("image/png") }
+        else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { Some("image/jpeg") }
+        else if lower.ends_with(".webp") { Some("image/webp") }
+        else if lower.ends_with(".gif") { Some("image/gif") }
+        else if lower.ends_with(".bmp") { Some("image/bmp") } else { None };
+    let url = match mime {
+        Some(mime) => fs::metadata(file).ok()
+            .filter(|m| m.is_file() && m.len() <= 3_000_000)
+            .and_then(|_| fs::read(file).ok())
+            .map(|bytes| format!("data:{mime};base64,{}", crate::util::base64(&bytes))),
+        None => crate::winapi::file_icon_png(Path::new(file)).map(|png| format!("data:image/png;base64,{}", crate::util::base64(&png))),
+    };
     let mut cache = ICONS.lock().unwrap();
     if cache.len() > 500 {
         cache.clear();

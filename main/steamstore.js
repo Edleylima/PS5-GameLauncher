@@ -124,6 +124,8 @@ function slim(item) {
       final: b.formatted_final_price,
       original: pct > 0 ? str(b.formatted_original_price) : null,
       discount: pct > 0 && !b.hide_discount_pct_for_compliance ? pct : 0,
+      finalCents: Number.isFinite(b.final_price_in_cents) ? b.final_price_in_cents : null,
+      originalCents: Number.isFinite(b.original_price_in_cents) ? b.original_price_in_cents : null,
       ends: end ? end * 1000 : null,
     };
   }
@@ -461,6 +463,18 @@ async function translateNews(text, target) {
   return parse(v);
 }
 
+/** Players on Steam right now (keyless GetNumberOfCurrentPlayers);
+ *  null when Steam has no answer. Mirror of steamstore.rs. */
+async function players(appid) {
+  if (!/^\d+$/.test(String(appid || ''))) return { players: null };
+  const url = `https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appid}`;
+  const j = await get(url, 5 * 60 * 1000).catch(() => null);
+  const r = j && j.response;
+  const n = r && r.result === 1 && Number.isFinite(Number(r.player_count)) && Number(r.player_count) >= 0
+    ? Math.round(Number(r.player_count)) : null;
+  return { players: n };
+}
+
 /** Real news about games in general (ISteamNews, no key), newest first. */
 async function gameNews(l) {
   // "Press to try again" is a real reload (V43), mirror of steamstore.rs.
@@ -546,4 +560,4 @@ async function gameNews(l) {
   return { items, untranslated: items.some((n) => n.untranslated) };
 }
 
-module.exports = { query, items, featured, search, tags, app, htmlText, moviesOf, gameNews, newsCandidates, cleanNewsText, looksLocalised, NEWS_TARGETS };
+module.exports = { query, items, featured, search, tags, app, htmlText, moviesOf, gameNews, players, newsCandidates, cleanNewsText, looksLocalised, NEWS_TARGETS };

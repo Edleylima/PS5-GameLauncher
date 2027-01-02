@@ -55,6 +55,9 @@ struct Product {
     /// The attempt under way (Download.Started), so its own bytes aren't counted as earlier traffic.
     attempt: String,
     since: i64,
+    /// Written ("Gravados") bytes from the log, when it reports them.
+    written: f64,
+    write_total: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +137,14 @@ pub fn start(app: &AppHandle) {
     let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        // Once at start, even with Epic closed: a download paused or
+        // queued before the PC/launcher went off (power cut included)
+        // is in the previous session's log, and Downloads must list it
+        // as resumable instead of forgetting it until Epic is opened
+        // by hand. Bounded: the log tail only, then the loop below
+        // goes back to skipping scans while Epic is closed.
+        let _ = tauri::async_runtime::spawn_blocking(read_log).await;
+        publish(&app);
         loop {
             if GEN.load(Ordering::SeqCst) != gen || STOPPED.load(Ordering::SeqCst) {
                 return;
@@ -314,6 +325,9 @@ fn parse_line(s: &mut State, line: &str) {
         let Some(key) = f.get("app_id") else { return };
         let p = s.products.entry(key.to_string()).or_default();
         p.total = f.get("bytes").and_then(|b| b.parse().ok()).unwrap_or(0.0);
+        for k in ["install_bytes", "install_size", "written_total", "total_written_bytes"] {
+            if let Some(n) = f.get(k).and_then(|b| b.parse::<f64>().ok()).filter(|n| *n > 0.0) { p.write_total = n; }
+        }
         p.install = line.contains("category=Download.InstallPrepared");
         p.prepared_at = at;
         s.live.remove(*key);
@@ -324,6 +338,14 @@ fn parse_line(s: &mut State, line: &str) {
             s.products.entry(key).or_default().attempt = attempt.to_string();
         } else {
             let bytes: f64 = f.get("bytes_transferred").and_then(|b| b.parse().ok()).unwrap_or(0.0);
+            if let Some(p) = s.products.get_mut(&key) {
+                for k in ["bytes_written", "written_bytes", "bytes_staged", "staged_bytes"] {
+                    if let Some(n) = f.get(k).and_then(|b| b.parse::<f64>().ok()).filter(|n| *n > 0.0) { p.written = p.written.max(n); }
+                }
+                for k in ["install_bytes", "install_size", "written_total", "total_written_bytes"] {
+                    if let Some(n) = f.get(k).and_then(|b| b.parse::<f64>().ok()).filter(|n| *n > 0.0) { p.write_total = n; }
+                }
+            }
             let slot = s.attempts.entry(attempt.to_string()).or_insert((key, 0.0));
             slot.1 = slot.1.max(bytes);
         }
@@ -353,6 +375,41 @@ fn launcher_running(app: &AppHandle) -> bool {
 /// downloadedBytes/downloadSize its Downloads screen shows. Only ever
 /// talks to 127.0.0.1; the machine secret from api.json goes in the
 /// header the API asks for and nowhere else.
+/// Written ("Gravados") bytes and their total from an operation's
+/// progress object, wherever Epic puts them: any nesting, camelCase
+/// or snake_case. Download fields are never mistaken for written.
+fn written_of(progress: &Value) -> (f64, f64) {
+    fn norm(k: &str) -> String { k.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(|c| c.to_lowercase()).collect() }
+    fn walk(v: &Value, written: &mut f64, total: &mut f64, depth: u32) {
+        if depth > 6 { return; }
+        match v {
+            Value::Object(map) => {
+                for (k, val) in map {
+                    let n = crate::util::num(val);
+                    if n > 0.0 {
+                        match norm(k).as_str() {
+                            "writtenbytes" | "byteswritten" | "written" | "stagedbytes" | "bytesstaged"
+                            | "committedbytes" | "bytescommitted" | "uncompressedbytes" | "bytesuncompressed"
+                            | "installedbytes" | "bytesinstalled" | "diskbytes" | "bytesondisk"
+                            | "writtenamount" | "amountwritten" => *written = written.max(n),
+                            "installsize" | "writtensize" | "writesize" | "stagedsize" | "totalwrittenbytes"
+                            | "commitsize" | "installedsize" | "uncompressedsize" | "buildsize"
+                            | "totalbuildsize" | "totalsizeondisk" | "writtentotal" | "totalwritten" => *total = total.max(n),
+                            _ => {}
+                        }
+                    }
+                    walk(val, written, total, depth + 1);
+                }
+            }
+            Value::Array(a) => { for x in a { walk(x, written, total, depth + 1); } }
+            _ => {}
+        }
+    }
+    let (mut written, mut total) = (0.0, 0.0);
+    walk(progress, &mut written, &mut total, 0);
+    (written, total)
+}
+
 async fn sample_operations() {
     let Ok(text) = fs::read_to_string(base().join("api.json")) else { return };
     let Ok(api) = serde_json::from_str::<Value>(&text) else { return };
@@ -416,19 +473,18 @@ async fn sample_operations() {
                 seen.push(key.clone());
                 let done = crate::util::num(&stats["downloadedBytes"]);
                 let total = crate::util::num(&stats["downloadSize"]);
-                // "Gravados" (written / install size): Epic's Downloads
-                // screen shows both counts; the stats object names them
-                // across versions, so accept the known spellings at the
-                // stats level and one level up, never inventing a figure.
                 let progress = &op["progress"];
-                let pick = |keys: &[&str]| {
-                    keys.iter()
-                        .map(|k| crate::util::num(&stats[*k]).max(crate::util::num(&progress[*k])))
-                        .find(|v| *v > 0.0)
-                        .unwrap_or(0.0)
-                };
-                let written = pick(&["writtenBytes", "bytesWritten", "written", "stagedBytes", "bytesStaged", "committedBytes", "bytesCommitted"]);
-                let write_total = pick(&["installSize", "writtenSize", "writeSize", "stagedSize", "totalWrittenBytes", "commitSize", "installedSize"]);
+                // Edley's TV, 2027-01-01: Epic showed "Gravados
+                // 4,6 / 10,8 GB" beside the downloaded count and the
+                // launcher showed nothing — the written figures were
+                // not under the spellings/level guessed in V7.0. The
+                // documented bpsOngoingStats carries only the download
+                // count, so search the whole progress object, any
+                // nesting/spelling, for written/install-size fields.
+                // Only Epic's own numbers; absent stays 0 and the
+                // screen omits Gravados. The downloaded number above
+                // is untouched.
+                let (written, write_total) = written_of(progress);
                 s.ops.insert(key.clone(), Op { id: op["id"].as_str().unwrap_or("").to_string(), done, total, written, write_total, at: now });
                 let samples = s.op_samples.entry(key).or_default();
                 samples.retain(|x| now - x.0 <= 30000);
@@ -555,7 +611,17 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
     let mut out = Vec::new();
     let mut taken = false; // the traffic goes to one download (the launcher fetches one at a time)
     let mut keys: Vec<String> = s.products.keys().cloned().collect();
-    keys.sort_by_key(|k| std::cmp::Reverse(s.products[k].prepared_at));
+    // Queue order: under way first, then queued in the order they were
+    // prepared, then paused — the order Epic itself shows.
+    keys.sort_by_key(|k| {
+        let p = &s.products[k];
+        let rank = match status_of(&p.state) {
+            Some("downloading" | "installing") => 0,
+            Some("queued") => 1,
+            _ => 2,
+        };
+        (rank, if p.prepared_at != 0 { p.prepared_at } else { p.since })
+    });
     for key in keys {
         let p = s.products[&key].clone();
         let Some(mut status) = status_of(&p.state) else {
@@ -632,8 +698,8 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
             "install": install,
             "total": total,
             "done": done,
-            "stageTotal": op.as_ref().map(|op| op.write_total).unwrap_or(0.0),
-            "staged": op.as_ref().map(|op| op.written.min(if op.write_total > 0.0 { op.write_total } else { op.written })).unwrap_or(0.0),
+            "stageTotal": op.as_ref().map(|op| op.write_total).filter(|n| *n > 0.0).unwrap_or(p.write_total),
+            "staged": op.as_ref().map(|op| op.written).filter(|n| *n > 0.0).unwrap_or(p.written),
             // The Install API named this download's operation, so Cancel
             // here can stop it there (progress preserved, resumable).
             "epicOp": op.as_ref().is_some_and(|op| !op.id.is_empty()),
@@ -792,6 +858,20 @@ mod tests {
     fn parses_utc_times() {
         assert_eq!(utc_ms("2026-12-05T20:19:51.676053Z  INFO"), Some(1796501991676));
         assert_eq!(utc_ms("1970-01-01T00:00:00Z"), Some(0));
+    }
+
+    #[test]
+    fn written_bytes_any_spelling_or_nesting() {
+        // Edley's numbers, 2027-01-01: downloaded 4,3/10,3 GB,
+        // Gravados 4,6/10,8 GB; Farming: 8,0/25,8 + 10,7/38,1.
+        let op = json!({"bpsOngoingStats": {"downloadedBytes": 4_300_000_000u64, "downloadSize": 10_300_000_000u64},
+                        "disk": {"bytes_written": 4_600_000_000u64, "install_size": 10_800_000_000u64}});
+        assert_eq!(written_of(&op), (4_600_000_000.0, 10_800_000_000.0));
+        let op2 = json!({"bpsOngoingStats": {"downloadedBytes": 8_000_000_000u64, "downloadSize": 25_800_000_000u64,
+                                             "stagedBytes": 10_700_000_000u64, "totalBuildSize": 38_100_000_000u64}});
+        assert_eq!(written_of(&op2), (10_700_000_000.0, 38_100_000_000.0));
+        // Nothing reported: zeroes, Gravados omitted, never invented.
+        assert_eq!(written_of(&json!({"bpsOngoingStats": {"downloadedBytes": 1, "downloadSize": 2}})), (0.0, 0.0));
     }
 
     #[test]

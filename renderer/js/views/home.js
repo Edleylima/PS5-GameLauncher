@@ -3,7 +3,8 @@
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api, HOME_TABS, adjacentHomeTab, playtimeOf } from '../state.js';
+import { state, on, emit, homeGames, gamesIn, artUrl, heroArt, sourceLabel, api, HOME_TABS, adjacentHomeTab, playtimeOf, pushNotification, setSetting } from '../state.js';
+import { noticeFor } from '../ui/downloadmemory.js';
 import { profileLevel } from '../profilelevel.js';
 import { achievementsUnlockedTotal } from '../ui/achievements.js';
 import { sfx } from '../sound.js';
@@ -12,6 +13,7 @@ import { FocusList } from '../ui/overlay.js';
 import { heroBg } from '../ui/herobg.js';
 import { setThemeFxGame } from '../ui/themefx.js';
 import { checkNewYear } from '../ui/newyearfx.js';
+import { checkWishlistPrices } from '../ui/wishlist.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads, progressOf } from '../ui/downloads.js';
@@ -103,7 +105,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => { updateTileDownloads(this.carousel); this.updateDownloadsBtn(); });
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'homeStore', 'homeEpicStore'].includes(k)) { this.refresh(true); this.layout(true); this.updateTitle(false); }
+      if (k === null || ['homeCount', 'homeSort', 'homeUninstalled', 'tileStyle', 'profileName', 'avatar', 'avatarImage', 'avatarGlyph', 'homeStore', 'homeEpicStore'].includes(k)) { this.refresh(true); this.layout(true); this.updateTitle(false); }
       else if (k === 'exploreBackground' || k === 'themeQuality' || k === 'customBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') { this.updateBanner(); this.updateHero(); }
       if (k === null || k === 'showControllerBattery') this.updateBattery();
@@ -1081,6 +1083,32 @@ export class HomeView {
     document.body.classList.toggle('home-top', !!this.active && !this.el.classList.contains('scrolled') && !this.el.classList.contains('explore-deep'));
   }
 
+  /** Once per launcher start: a download left paused (PC off, power
+   *  cut) is announced on Home with its percent, and the signature is
+   *  remembered so it does not nag every start — only a changed state
+   *  (another game, a new percent band) announces again. Resuming is
+   *  in Downloads (Retomar download), controller-only. Toggle in
+   *  Settings › Store › Downloads. */
+  checkPausedDownload() {
+    if (this.pausedNoticeDone) return;
+    this.pausedNoticeDone = true;
+    setTimeout(() => {
+      if (state.settings.pausedDownloadNotice === false || state.running.size > 0) return;
+      const mem = state.settings.downloadMemory || {};
+      const notice = noticeFor(state.downloads.items || [], mem.dismissed || '');
+      if (!notice) return;
+      const { item, pct, sig, more } = notice;
+      pushNotification({
+        title: pct != null ? t('Paused download: {name} — {pct}%', { name: item.name, pct }) : t('Paused download: {name}', { name: item.name }),
+        body: more > 0
+          ? t('Open Downloads to resume it where it stopped. {n} more waiting.', { n: more })
+          : t('Open Downloads to resume it where it stopped.'),
+        icon: 'download', kind: 'downloads', gameId: item.gameId,
+      });
+      setSetting('downloadMemory', { items: mem.items || [], dismissed: sig }).catch(() => {});
+    }, 1800);
+  }
+
   show(params = {}) {
     // Back from the library by its tabs (library.js exitToHome): it hands over in place.
     if (params.fromLibrary) {
@@ -1093,6 +1121,10 @@ export class HomeView {
     // midnight spent playing shows the greeting on the return, and
     // nothing ever watches the clock behind a game.
     checkNewYear();
+    // Wishlist sale alerts (V7.1): checked on Home visits only,
+    // throttled inside, never while a game runs — no price watcher.
+    checkWishlistPrices();
+    this.checkPausedDownload();
     this.updateDownloadsBtn(); // gone again once the download has finished
     this.sona.sync();
     this.syncTop();
